@@ -1,0 +1,517 @@
+<template>
+  <div class="my-work">
+    <!-- 用户场景：业务人员每天进入这里处理个人会话、任务、审批与人工确认，避免在多个系统间切换 -->
+    <div class="page-head">
+      <div>
+        <h1>我的工作</h1>
+        <div class="desc">会话、任务、审批与人工确认集中处理 · 一期数据来自本地 Mock，操作结果刷新后保留</div>
+      </div>
+      <div class="acts">
+        <a-button :loading="loading" @click="refresh">
+          <template #icon><icon-refresh /></template>刷新
+        </a-button>
+      </div>
+    </div>
+
+    <!-- 顶部指标：全部由下方四类 api 数据实时计算，避免手写常量 -->
+    <div class="stats">
+      <div class="stat-card">
+        <div class="k">进行中会话<div class="stat-icon"><icon-message /></div></div>
+        <div class="v">{{ activeSessions }}<small>个</small></div>
+        <div class="d" style="color: var(--ink-3)">点击「我的会话」可继续对话</div>
+      </div>
+      <div class="stat-card">
+        <div class="k">运行中任务<div class="stat-icon"><icon-thunderbolt /></div></div>
+        <div class="v">{{ runningTasks }}<small>个</small></div>
+        <div class="d" style="color: var(--ink-3)">来自工作流运行引擎</div>
+      </div>
+      <div class="stat-card">
+        <div class="k">待我审批<div class="stat-icon"><icon-check-square /></div></div>
+        <div class="v">{{ pendingApprovals }}<small>项</small></div>
+        <div class="d" :style="{ color: pendingApprovals ? 'var(--warning)' : 'var(--ink-3)' }">
+          {{ pendingApprovals ? '请及时处理，避免阻塞发布' : '暂无待审批事项' }}
+        </div>
+      </div>
+      <div class="stat-card">
+        <div class="k">待我确认<div class="stat-icon"><icon-clock-circle /></div></div>
+        <div class="v">{{ pendingHitlCount }}<small>项</small></div>
+        <div class="d" :style="{ color: pendingHitlCount ? 'var(--danger)' : 'var(--ink-3)' }">
+          {{ pendingHitlCount ? '高风险动作需人工确认' : '暂无待确认事项' }}
+        </div>
+      </div>
+    </div>
+
+    <div class="panel work-panel">
+      <a-tabs v-model:active-key="activeTab" class="work-tabs">
+        <!-- 我的会话：点击行或「打开」进入右侧聊天抽屉 -->
+        <a-tab-pane key="sessions">
+          <template #title>
+            我的会话 <span class="chip primary tab-count">{{ sessions.length }}</span>
+          </template>
+          <div class="tab-body">
+            <div v-if="!sessions.length" class="empty-box">暂无会话，去智能体广场试用后会在这里生成。</div>
+            <a-table
+              v-else
+              :data="sessions"
+              :pagination="false"
+              row-key="id"
+              :loading="loading"
+              @row-click="(r: any) => openSession(r as ChatSession)"
+            >
+              <template #columns>
+                <a-table-column title="会话" data-index="title">
+                  <template #cell="{ record }">
+                    <b>{{ record.title }}</b>
+                    <div class="tbl-sub">{{ record.agentName }}</div>
+                  </template>
+                </a-table-column>
+                <a-table-column title="状态" :width="110">
+                  <template #cell="{ record }">
+                    <span class="chip" :class="sessionClass(record.status)">{{ record.status }}</span>
+                  </template>
+                </a-table-column>
+                <a-table-column title="消息数" :width="90">
+                  <template #cell="{ record }"><span class="mono">{{ record.messages.length }}</span></template>
+                </a-table-column>
+                <a-table-column title="更新时间" data-index="updatedAt" :width="170" />
+                <a-table-column title="操作" :width="90">
+                  <template #cell="{ record }">
+                    <a-button size="mini" type="text" @click.stop="openSession(record)">打开</a-button>
+                  </template>
+                </a-table-column>
+              </template>
+            </a-table>
+          </div>
+        </a-tab-pane>
+
+        <!-- 我的任务：工作流执行记录，状态色用于快速识别异常 -->
+        <a-tab-pane key="tasks">
+          <template #title>
+            我的任务 <span class="chip tab-count">{{ tasks.length }}</span>
+          </template>
+          <div class="tab-body">
+            <div v-if="!tasks.length" class="empty-box">暂无任务记录。</div>
+            <a-table v-else :data="tasks" :pagination="false" row-key="id" :loading="loading" :scroll="{ x: 860 }">
+              <template #columns>
+                <a-table-column title="工作流" data-index="workflowName">
+                  <template #cell="{ record }">
+                    <b>{{ record.workflowName }}</b>
+                    <div class="tbl-sub mono">{{ record.workflowId }}</div>
+                  </template>
+                </a-table-column>
+                <a-table-column title="状态" :width="100">
+                  <template #cell="{ record }">
+                    <span class="chip" :class="taskClass(record.status)"><span class="dot"></span>{{ record.status }}</span>
+                  </template>
+                </a-table-column>
+                <a-table-column title="当前节点" data-index="currentNode" :width="120" />
+                <a-table-column title="发起人" data-index="initiator" :width="110" />
+                <a-table-column title="开始时间" data-index="startedAt" :width="170" />
+                <a-table-column title="耗时" data-index="duration" :width="100">
+                  <template #cell="{ record }"><span class="mono">{{ record.duration }}</span></template>
+                </a-table-column>
+              </template>
+            </a-table>
+          </div>
+        </a-tab-pane>
+
+        <!-- 我的审批：通过/驳回均需二次确认，结果写入审批列表 -->
+        <a-tab-pane key="approvals">
+          <template #title>
+            我的审批 <span class="chip warning tab-count">{{ pendingApprovals }}</span>
+          </template>
+          <div class="tab-body">
+            <div v-if="!approvals.length" class="empty-box">暂无审批事项。</div>
+            <a-table v-else :data="approvals" :pagination="false" row-key="id" :loading="loading" :scroll="{ x: 860 }">
+              <template #columns>
+                <a-table-column title="审批事项" data-index="title">
+                  <template #cell="{ record }">
+                    <b>{{ record.title }}</b>
+                    <div class="tbl-sub">{{ record.category }}</div>
+                  </template>
+                </a-table-column>
+                <a-table-column title="申请人" data-index="applicant" :width="110" />
+                <a-table-column title="提交时间" data-index="createdAt" :width="170" />
+                <a-table-column title="状态" :width="100">
+                  <template #cell="{ record }">
+                    <span class="chip" :class="approvalClass(record.status)">{{ record.status }}</span>
+                  </template>
+                </a-table-column>
+                <a-table-column title="操作" :width="170">
+                  <template #cell="{ record }">
+                    <div class="row gap8">
+                      <a-button
+                        size="mini"
+                        type="primary"
+                        status="success"
+                        :disabled="record.status !== '待审批'"
+                        @click.stop="confirmApproval(record, true)"
+                      >
+                        <template #icon><icon-check /></template>通过
+                      </a-button>
+                      <a-button
+                        size="mini"
+                        type="primary"
+                        status="danger"
+                        :disabled="record.status !== '待审批'"
+                        @click.stop="confirmApproval(record, false)"
+                      >
+                        <template #icon><icon-close /></template>驳回
+                      </a-button>
+                    </div>
+                  </template>
+                </a-table-column>
+              </template>
+            </a-table>
+          </div>
+        </a-tab-pane>
+
+        <!-- 我的待确认：仅展示 status=待确认 的 HITL，点击卡片打开确认抽屉 -->
+        <a-tab-pane key="hitl">
+          <template #title>
+            我的待确认 <span class="chip danger tab-count">{{ pendingHitlCount }}</span>
+          </template>
+          <div class="tab-body">
+            <div v-if="!pendingHitl.length" class="empty-box">暂无待确认事项，保持高效。</div>
+            <div v-else class="hitl-grid">
+              <div v-for="h in pendingHitl" :key="h.id" class="hitl-card" @click="openHitl(h)">
+                <div class="row between">
+                  <span class="chip" :class="riskClass(h.risk)"><span class="dot"></span>{{ h.risk }}风险</span>
+                  <span class="small muted">截止 {{ h.deadline }}</span>
+                </div>
+                <b class="hitl-title">{{ h.title }}</b>
+                <div class="small muted">{{ h.agentName }} · {{ h.workflowName }}</div>
+                <p class="hitl-payload">{{ h.payload }}</p>
+                <div class="row between hitl-foot">
+                  <span class="small muted">申请人 {{ h.applicant }} · {{ h.createdAt }}</span>
+                  <a-button size="mini" type="primary" @click.stop="openHitl(h)">去确认</a-button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </a-tab-pane>
+
+        <!-- 我的反馈：一期不做独立反馈中心，统一在会话内评价 -->
+        <a-tab-pane key="feedback" title="我的反馈">
+          <div class="tab-body feedback-box">
+            <a-empty description="一期暂不提供独立反馈列表" />
+            <p class="small muted mt8">
+              一期评价统一在会话内提交：打开「我的会话」，对智能体的回答进行评价即可；独立反馈中心与满意度报表将在二期开放。
+            </p>
+            <a-button class="mt12" @click="activeTab = 'sessions'">去我的会话提交评价</a-button>
+          </div>
+        </a-tab-pane>
+      </a-tabs>
+    </div>
+
+    <!-- 会话抽屉：消息流 + 输入框，发送后调用 api.sendMessage 并刷新列表与指标 -->
+    <a-drawer v-model:visible="chatVisible" :width="520" :footer="false" unmount-on-close>
+      <template #title>
+        <div class="row gap8"><icon-message /><b>{{ currentSession?.title || '会话' }}</b></div>
+      </template>
+      <div v-if="currentSession" class="chat-wrap">
+        <div class="chat-meta">
+          <div class="row gap8">
+            <b>{{ currentSession.agentName }}</b>
+            <span class="chip" :class="sessionClass(currentSession.status)">{{ currentSession.status }}</span>
+          </div>
+          <span class="small muted">{{ currentSession.updatedAt }}</span>
+        </div>
+        <div ref="chatScroll" class="chat-body">
+          <div v-for="(m, i) in currentSession.messages" :key="i" class="msg" :class="m.role">
+            <div class="msg-role">{{ m.role === 'user' ? '我' : currentSession.agentName }}</div>
+            <div class="msg-bubble">{{ m.content }}</div>
+            <div class="msg-time">{{ m.time }}</div>
+          </div>
+          <div v-if="!currentSession.messages.length" class="empty-box">暂无消息，先问一句试试。</div>
+        </div>
+        <div class="chat-input">
+          <a-textarea
+            v-model="chatInput"
+            :rows="2"
+            placeholder="输入消息，Enter 发送，Shift + Enter 换行"
+            @press-enter="onChatEnter"
+          />
+          <div class="row between mt8">
+            <span class="small muted">演示环境：回复由前端 Mock 生成</span>
+            <a-button type="primary" :loading="sending" @click="send">
+              <template #icon><icon-send /></template>发送
+            </a-button>
+          </div>
+        </div>
+      </div>
+    </a-drawer>
+
+    <!-- HITL 确认抽屉：展示 payload、风险、截止时间，意见随确认结果写入审计日志 -->
+    <a-drawer v-model:visible="hitlVisible" :width="520" :footer="false">
+      <template #title>
+        <div class="row gap8"><icon-exclamation-circle /><b>人工确认</b></div>
+      </template>
+      <div v-if="currentHitl" class="hitl-detail">
+        <div class="row between gap12">
+          <b>{{ currentHitl.title }}</b>
+          <span class="chip" :class="riskClass(currentHitl.risk)">{{ currentHitl.risk }}风险</span>
+        </div>
+        <div class="kv mt12">
+          <div class="kv-row"><span>智能体</span><b>{{ currentHitl.agentName }}</b></div>
+          <div class="kv-row"><span>所属工作流</span><b>{{ currentHitl.workflowName }}</b></div>
+          <div class="kv-row"><span>申请人</span><b>{{ currentHitl.applicant }}</b></div>
+          <div class="kv-row"><span>提交时间</span><b class="mono">{{ currentHitl.createdAt }}</b></div>
+          <div class="kv-row"><span>截止时间</span><b class="mono" style="color: var(--danger)">{{ currentHitl.deadline }}</b></div>
+        </div>
+        <div class="notice danger mt12">
+          <icon-exclamation-circle />
+          请在截止时间前完成确认；驳回将终止后续动作并通知发起人，确认意见将写入审计日志。
+        </div>
+        <div class="payload-box">
+          <div class="small muted">待确认内容（payload）</div>
+          <p>{{ currentHitl.payload }}</p>
+        </div>
+        <a-textarea v-model="hitlOpinion" :rows="3" placeholder="填写确认意见（驳回时必填，将写入审计日志）" />
+        <div class="hitl-actions">
+          <a-button status="danger" :loading="hitlSubmitting" @click="decideHitlAction(false)">
+            <template #icon><icon-close /></template>驳回
+          </a-button>
+          <a-button type="primary" :loading="hitlSubmitting" @click="decideHitlAction(true)">
+            <template #icon><icon-check /></template>确认通过
+          </a-button>
+        </div>
+      </div>
+    </a-drawer>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * 我的工作
+ * 用户场景：普通用户处理个人会话与待办；审批人/负责人处理审批与 HITL 高风险确认。
+ * 开发逻辑：四类数据统一在 onMounted 并发拉取，指标卡由数据实时计算；
+ * 所有写操作（发送消息、审批、确认）均调用 api 层并刷新对应列表，最后用 Message 反馈结果。
+ */
+import { computed, nextTick, onMounted, ref } from 'vue'
+import { Message, Modal } from '@arco-design/web-vue'
+import {
+  IconCheck, IconCheckSquare, IconClockCircle, IconClose, IconExclamationCircle,
+  IconMessage, IconRefresh, IconSend, IconThunderbolt
+} from '@arco-design/web-vue/es/icon'
+import type { ApprovalTask, ChatSession, HitlTask, WorkTask } from '@/types'
+import { api } from '@/api'
+
+const activeTab = ref('sessions')
+const loading = ref(true)
+
+const sessions = ref<ChatSession[]>([])
+const tasks = ref<WorkTask[]>([])
+const approvals = ref<ApprovalTask[]>([])
+const hitlTasks = ref<HitlTask[]>([])
+
+/** 指标卡：直接从列表计算，保证与下方表格一致 */
+const activeSessions = computed(() => sessions.value.filter(s => s.status === '进行中').length)
+const runningTasks = computed(() => tasks.value.filter(t => t.status === '运行中').length)
+const pendingApprovals = computed(() => approvals.value.filter(a => a.status === '待审批').length)
+const pendingHitl = computed(() => hitlTasks.value.filter(h => h.status === '待确认'))
+const pendingHitlCount = computed(() => pendingHitl.value.length)
+
+/* ============ 会话抽屉 ============ */
+const chatVisible = ref(false)
+const currentSession = ref<ChatSession | null>(null)
+const chatInput = ref('')
+const sending = ref(false)
+const chatScroll = ref<HTMLElement | null>(null)
+
+/* ============ HITL 确认抽屉 ============ */
+const hitlVisible = ref(false)
+const currentHitl = ref<HitlTask | null>(null)
+const hitlOpinion = ref('')
+const hitlSubmitting = ref(false)
+
+function sessionClass(s: ChatSession['status']) {
+  return s === '进行中' ? 'primary' : ''
+}
+
+function taskClass(s: WorkTask['status']) {
+  const map: Record<WorkTask['status'], string> = {
+    '运行中': 'primary', '待确认': 'warning', '成功': 'success', '失败': 'danger'
+  }
+  return map[s]
+}
+
+function approvalClass(s: ApprovalTask['status']) {
+  const map: Record<ApprovalTask['status'], string> = {
+    '待审批': 'primary', '已通过': 'success', '已驳回': 'danger'
+  }
+  return map[s]
+}
+
+function riskClass(r: HitlTask['risk']) {
+  const map: Record<HitlTask['risk'], string> = { '高': 'danger', '中': 'warning', '低': 'primary' }
+  return map[r]
+}
+
+async function loadAll(showTip = false) {
+  loading.value = true
+  const [s, t, a, h] = await Promise.all([
+    api.listSessions(),
+    api.listTasks(),
+    api.listApprovals(),
+    api.listHitl()
+  ])
+  sessions.value = s
+  tasks.value = t
+  approvals.value = a
+  hitlTasks.value = h
+  loading.value = false
+  if (showTip) Message.success('已刷新我的工作数据')
+}
+
+function refresh() {
+  return loadAll(true)
+}
+
+function scrollChatToBottom() {
+  if (chatScroll.value) chatScroll.value.scrollTop = chatScroll.value.scrollHeight
+}
+
+function openSession(row: ChatSession) {
+  currentSession.value = row
+  chatVisible.value = true
+  Message.info(`已打开会话：${row.title}`)
+  nextTick(scrollChatToBottom)
+}
+
+async function send() {
+  const session = currentSession.value
+  if (!session) return
+  const content = chatInput.value.trim()
+  if (!content) {
+    Message.warning('请输入消息内容')
+    return
+  }
+  sending.value = true
+  const updated = await api.sendMessage(session.id, content)
+  sending.value = false
+  if (!updated) {
+    Message.error('会话不存在，请刷新后重试')
+    return
+  }
+  currentSession.value = updated
+  chatInput.value = ''
+  sessions.value = await api.listSessions()
+  Message.success('消息已发送，智能体已回复')
+  await nextTick()
+  scrollChatToBottom()
+}
+
+/** Enter 发送，Shift+Enter 保留换行 */
+function onChatEnter(ev: KeyboardEvent) {
+  if (!ev.shiftKey) {
+    ev.preventDefault()
+    send()
+  }
+}
+
+/** 审批二次确认：结果写入列表后刷新指标卡 */
+function confirmApproval(row: ApprovalTask, approved: boolean) {
+  Modal.confirm({
+    title: approved ? '确认通过该审批？' : '确认驳回该审批？',
+    content: `《${row.title}》 · 申请人 ${row.applicant}。操作结果将写入审批记录与审计日志。`,
+    okButtonProps: { status: approved ? 'success' : 'danger' },
+    onOk: async () => {
+      approvals.value = await api.decideApproval(row.id, approved)
+      Message.success(approved ? '已通过审批' : '已驳回审批')
+    }
+  })
+}
+
+function openHitl(row: HitlTask) {
+  currentHitl.value = row
+  hitlOpinion.value = ''
+  hitlVisible.value = true
+  Message.info(`已打开待确认事项：${row.title}`)
+}
+
+/** 确认 / 驳回 HITL：驳回必须填写意见，便于审计追责 */
+async function decideHitlAction(approved: boolean) {
+  const task = currentHitl.value
+  if (!task || hitlSubmitting.value) return
+  const opinion = hitlOpinion.value.trim()
+  if (!approved && !opinion) {
+    Message.warning('驳回时请填写意见，便于留痕追溯')
+    return
+  }
+  hitlSubmitting.value = true
+  hitlTasks.value = await api.decideHitl(task.id, approved, opinion)
+  hitlSubmitting.value = false
+  hitlVisible.value = false
+  currentHitl.value = null
+  hitlOpinion.value = ''
+  Message.success(approved ? '已确认通过，流程将继续执行' : '已驳回，已通知发起人')
+}
+
+onMounted(() => loadAll())
+</script>
+
+<style scoped>
+.work-panel { overflow: hidden; }
+.work-tabs :deep(.arco-tabs-nav) { padding: 0 16px; }
+.work-tabs :deep(.arco-tabs-content) { padding: 0 16px 16px; }
+.tab-body { padding-top: 4px; }
+.tab-count { margin-left: 4px; }
+
+/* 会话抽屉 */
+.chat-wrap { display: flex; flex-direction: column; height: calc(100vh - 140px); }
+.chat-meta {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding-bottom: 10px; border-bottom: 1px solid var(--line-2);
+}
+.chat-body {
+  flex: 1; min-height: 200px; overflow-y: auto;
+  margin-top: 12px; padding: 10px; border-radius: 8px; background: #f7f8fa;
+}
+.msg { display: flex; flex-direction: column; margin-bottom: 14px; }
+.msg.user { align-items: flex-end; }
+.msg-role { font-size: 11px; color: var(--ink-3); margin-bottom: 4px; }
+.msg-bubble {
+  max-width: 88%; padding: 9px 12px; border-radius: 10px;
+  background: #fff; border: 1px solid var(--line);
+  font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; word-break: break-word;
+}
+.msg.user .msg-bubble { background: var(--brand); border-color: transparent; color: #fff; }
+.msg-time { font-size: 10.5px; color: var(--ink-3); margin-top: 4px; }
+.chat-input { padding-top: 10px; border-top: 1px solid var(--line-2); margin-top: 10px; }
+
+/* HITL 卡片与抽屉 */
+.hitl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.hitl-card {
+  border: 1px solid var(--line); border-radius: 10px;
+  padding: 14px; cursor: pointer; transition: 0.18s; background: #fff;
+}
+.hitl-card:hover { border-color: #f9b4a9; box-shadow: 0 6px 18px rgba(20, 32, 57, 0.07); }
+.hitl-title { display: block; font-size: 13.5px; margin: 10px 0 4px; }
+.hitl-payload {
+  margin: 9px 0; font-size: 12px; line-height: 1.65; color: var(--ink-2);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.hitl-foot { padding-top: 9px; border-top: 1px solid var(--line-2); }
+.hitl-detail { font-size: 13px; }
+.kv { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.kv-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 12px; font-size: 12.5px; border-bottom: 1px solid var(--line-2);
+}
+.kv-row:last-child { border-bottom: none; }
+.kv-row > span { color: var(--ink-3); flex: 0 0 auto; }
+.kv-row > b { font-weight: 500; text-align: right; word-break: break-all; }
+.payload-box {
+  margin: 12px 0; border: 1px solid var(--line); background: #fafbfc;
+  border-radius: 8px; padding: 10px 12px;
+}
+.payload-box p { margin-top: 6px; font-size: 12.5px; line-height: 1.7; color: var(--ink-1); }
+.hitl-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+
+.feedback-box { padding: 40px 0; text-align: center; }
+
+@media (max-width: 1100px) {
+  .hitl-grid { grid-template-columns: 1fr; }
+}
+</style>

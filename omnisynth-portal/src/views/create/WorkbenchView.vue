@@ -1,0 +1,703 @@
+<template>
+  <div class="workbench-page">
+    <!-- 加载态与异常态：避免直接渲染空对象导致模板报错 -->
+    <div v-if="loading" class="panel empty-box"><a-spin /> 正在加载工作台配置…</div>
+    <div v-else-if="!agent" class="panel empty-box">
+      <icon-info-circle :size="24" />
+      <div class="mt8">未找到该智能体，可能已被删除或当前角色无权限。</div>
+      <a-link class="mt8" @click="router.push('/create/agents')">返回智能体创建</a-link>
+    </div>
+
+    <template v-else-if="agent">
+      <!-- 头部：名称、版本、状态与发布动作 -->
+      <div class="page-head">
+        <div class="head-left">
+          <a-button size="small" @click="router.push('/create/agents')">
+            <template #icon><icon-left /></template>
+          </a-button>
+          <div>
+            <div class="row gap8 title-row">
+              <h1>{{ agent.name }}</h1>
+              <span class="chip" :class="statusClass(agent.status)"><span class="dot"></span>{{ agent.status }}</span>
+              <a-select v-model="version" size="small" style="width: 96px">
+                <a-option v-for="v in VERSIONS" :key="v" :value="v">{{ v }}</a-option>
+              </a-select>
+            </div>
+            <div class="desc">{{ agent.domain }} · {{ agent.group }} · 责任人 {{ agent.owner }} · 最近更新 {{ agent.updatedAt }}</div>
+          </div>
+        </div>
+        <div class="acts">
+          <a-button @click="saveDraft"><template #icon><icon-save /></template>保存草稿</a-button>
+          <a-button @click="submitReview"><template #icon><icon-send /></template>提交审核</a-button>
+          <a-button type="primary" @click="grayPublish">
+            <template #icon><icon-thunderbolt /></template>灰度发布
+          </a-button>
+        </div>
+      </div>
+
+      <!-- 高风险提示：含高风险动作的智能体在运行链路中强制插入 HITL -->
+      <div v-if="agent.hitl" class="notice warn">
+        <icon-safe />
+        该智能体登记了高风险动作（用印 / 派单 / 发布 / 资金 / 合规初筛），平台强制启用 HITL 人工确认节点，未确认的动作不得执行。
+      </div>
+
+      <!-- 三栏工作台：左配置项 → 中表单 → 右在线调试 -->
+      <div class="workbench-grid">
+        <!-- 左：配置项导航 -->
+        <div class="panel side">
+          <div class="panel-h"><b>配置项</b></div>
+          <div class="panel-b tight">
+            <div
+              v-for="s in SECTIONS"
+              :key="s.key"
+              class="nav-row"
+              :class="{ active: activeSection === s.key }"
+              @click="activeSection = s.key"
+            >
+              <div class="nav-ic"><component :is="s.icon" /></div>
+              <div class="flex1">
+                <div class="nav-t">
+                  {{ s.label }}
+                  <span v-if="s.required" class="req">必选</span>
+                </div>
+                <div class="nav-s">{{ sectionState(s.key) }}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 中：当前配置项表单 -->
+        <div class="panel main">
+          <div class="panel-h">
+            <div class="row gap8">
+              <b>{{ sectionTitle }}</b>
+              <span v-if="activeRequired" class="chip danger">必选</span>
+            </div>
+            <span class="small muted">配置保存在草稿版本，发布后生效</span>
+          </div>
+          <div class="panel-b">
+            <!-- Prompt 编排 -->
+            <template v-if="activeSection === 'prompt'">
+              <div class="field">
+                <div class="field-h">
+                  <b>系统提示词</b>
+                  <span class="small muted">支持双花括号变量，如 biz_context</span>
+                </div>
+                <a-textarea v-model="systemPrompt" :rows="9" placeholder="描述角色、任务、约束与输出格式" />
+                <div class="acts-row">
+                  <a-button size="small" @click="insertVariable">
+                    <template #icon><icon-code /></template>插入变量
+                  </a-button>
+                  <a-button size="small" @click="saveVersion">
+                    <template #icon><icon-save /></template>保存版本
+                  </a-button>
+                  <a-button size="small" @click="compareVersion">
+                    <template #icon><icon-swap /></template>版本对比
+                  </a-button>
+                </div>
+              </div>
+
+              <div class="field">
+                <div class="field-h">
+                  <b>Few-shot 示例</b>
+                  <span class="small muted">用于稳定输出格式与业务口径</span>
+                </div>
+                <div class="shot-list">
+                  <div v-for="(s, i) in fewShots" :key="i" class="shot-card">
+                    <span class="chip primary">示例 {{ i + 1 }}</span>
+                    <div class="mt8">
+                      <span class="small muted">输入</span>
+                      <p class="shot-text">{{ s.input }}</p>
+                    </div>
+                    <div class="mt8">
+                      <span class="small muted">期望输出</span>
+                      <p class="shot-text">{{ s.output }}</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </template>
+
+            <!-- 模型选择 -->
+            <template v-else-if="activeSection === 'model'">
+              <div class="notice info">
+                <icon-info-circle />
+                模型调用统一经 LiteLLM 路由：按租户配额、合规等级与灰度策略自动选择供应商，禁止机密数据流向境外模型。
+              </div>
+              <div class="model-grid">
+                <div
+                  v-for="m in models"
+                  :key="m.id"
+                  class="model-card"
+                  :class="{ active: selectedModelId === m.id, disabled: m.status !== '启用' }"
+                  @click="selectModel(m)"
+                >
+                  <div class="row between">
+                    <a-radio v-model="selectedModelId" :value="m.id" :disabled="m.status !== '启用'" />
+                    <span class="chip" :class="m.status === '启用' ? 'success' : ''">{{ m.status }}</span>
+                  </div>
+                  <b class="model-name">{{ m.name }}</b>
+                  <div class="small muted">{{ m.provider }} · 上下文 {{ m.contextWindow }}</div>
+                  <div class="model-tags">
+                    <span class="chip">{{ m.compliance }}</span>
+                    <span v-if="m.privateDeploy" class="chip cyan">私有化</span>
+                  </div>
+                  <div class="small muted mono">¥{{ m.priceIn }} / ¥{{ m.priceOut }} 每千 Token</div>
+                </div>
+              </div>
+
+              <div class="field mt16">
+                <div class="field-h"><b>生成参数</b><span class="small muted">调试面板将使用当前参数试运行</span></div>
+                <div class="param-row">
+                  <span>Temperature</span>
+                  <a-slider v-model="params.temperature" :min="0" :max="2" :step="0.1" class="flex1" />
+                  <span class="mono param-val">{{ params.temperature.toFixed(1) }}</span>
+                </div>
+                <div class="param-row">
+                  <span>Top P</span>
+                  <a-slider v-model="params.topP" :min="0" :max="1" :step="0.05" class="flex1" />
+                  <span class="mono param-val">{{ params.topP.toFixed(2) }}</span>
+                </div>
+                <div class="param-row">
+                  <span>最大 Token</span>
+                  <a-input-number v-model="params.maxTokens" :min="256" :max="32768" :step="256" class="flex1" />
+                </div>
+                <div class="param-row">
+                  <span>频率惩罚</span>
+                  <a-input-number v-model="params.frequencyPenalty" :min="-2" :max="2" :step="0.1" class="flex1" />
+                </div>
+              </div>
+            </template>
+
+            <!-- 工具挂载 -->
+            <template v-else-if="activeSection === 'tools'">
+              <div class="row between mb12">
+                <span class="small muted">已挂载 {{ mountedCount }} 个 MCP 服务，工具调用全部经 MCP 网关注册与鉴权</span>
+                <a-button size="small" @click="openToolCatalog">
+                  <template #icon><icon-plus /></template>从 MCP 服务目录选择工具
+                </a-button>
+              </div>
+              <div class="mcp-list">
+                <div v-for="m in mcpMounts" :key="m.service.id" class="mcp-card" :class="{ mounted: m.mounted }">
+                  <div class="flex1">
+                    <div class="row gap8">
+                      <b>{{ m.service.name }}</b>
+                      <span class="chip" :class="m.service.status === '已上架' ? 'success' : 'warning'">{{ m.service.status }}</span>
+                    </div>
+                    <div class="small muted mt8">
+                      {{ m.service.system }} · {{ m.service.transport }} · {{ m.service.auth }} · {{ m.service.tools }} 个工具
+                    </div>
+                  </div>
+                  <a-switch v-model="m.mounted" />
+                </div>
+              </div>
+            </template>
+
+            <!-- 知识库绑定 -->
+            <template v-else-if="activeSection === 'knowledge'">
+              <div class="row between mb12">
+                <span class="small muted">已绑定 {{ knowledgeIds.length }} 个知识库，检索结果将带引用溯源</span>
+                <span class="chip primary">多选</span>
+              </div>
+              <a-checkbox-group v-model="knowledgeIds" class="kb-list">
+                <a-checkbox v-for="kb in knowledge" :key="kb.id" :value="kb.id" class="kb-item">
+                  <div class="kb-main">
+                    <b>{{ kb.name }}</b>
+                    <div class="small muted">{{ kb.department }} · {{ kb.docs }} 文档 · {{ kb.retrieval }}</div>
+                    <div class="mt8">
+                      <span class="chip" :class="kb.visibility === '机密' ? 'danger' : ''">{{ kb.visibility }}</span>
+                    </div>
+                  </div>
+                </a-checkbox>
+              </a-checkbox-group>
+
+              <div class="field mt16">
+                <div class="field-h"><b>检索策略</b></div>
+                <a-radio-group v-model="retrievalStrategy" type="button" size="small">
+                  <a-radio value="混合检索">混合检索</a-radio>
+                  <a-radio value="向量检索">向量检索</a-radio>
+                  <a-radio value="关键词检索">关键词检索</a-radio>
+                </a-radio-group>
+              </div>
+              <div class="field">
+                <div class="field-h">
+                  <b>召回权重</b>
+                  <span class="small muted">向量召回占比 {{ Math.round(weight * 100) }}%</span>
+                </div>
+                <a-slider v-model="weight" :min="0" :max="1" :step="0.1" />
+              </div>
+            </template>
+
+            <!-- 工作流引用 -->
+            <template v-else-if="activeSection === 'workflow'">
+              <div class="field">
+                <div class="field-h"><b>选择已发布工作流</b><span class="small muted">流程即智能体，复杂多节点任务优先用工作流编排</span></div>
+                <a-select v-model="workflowId" placeholder="选择一条已发布工作流" allow-clear style="width: 100%">
+                  <a-option v-for="w in publishedWorkflows" :key="w.id" :value="w.id">
+                    {{ w.name }}（{{ w.version }} · {{ w.status }}）
+                  </a-option>
+                </a-select>
+              </div>
+              <div v-if="referencedWorkflow" class="ref-card">
+                <div class="row between">
+                  <b>{{ referencedWorkflow.name }}</b>
+                  <a-link @click="workflowId = ''">解除引用</a-link>
+                </div>
+                <div class="small muted mt8">{{ referencedWorkflow.description }}</div>
+                <div class="row gap8 mt12 wrap">
+                  <span class="chip primary">{{ referencedWorkflow.version }}</span>
+                  <span class="chip">{{ referencedWorkflow.nodes.length }} 个节点</span>
+                  <span class="chip">{{ referencedWorkflow.trigger }}</span>
+                  <span v-if="referencedWorkflow.hitl" class="chip danger">含人工确认</span>
+                </div>
+              </div>
+              <div v-else class="empty-box small">尚未引用工作流，智能体将按「Prompt + 模型 + 工具」单轮执行</div>
+            </template>
+
+            <!-- HITL 节点 -->
+            <template v-else>
+              <div v-if="hitlEnabled" class="notice warn">
+                <icon-safe />
+                高风险动作已开启人工确认：平台在工作流与运行引擎双侧校验，确认记录写入审计日志。
+              </div>
+              <div v-else class="notice info">
+                <icon-info-circle />
+                当前未开启 HITL。若智能体涉及对外发送、名单生成、超期转人工等动作，建议开启强制人工确认。
+              </div>
+
+              <div class="field">
+                <div class="field-h"><b>开启高风险动作强制人工确认</b></div>
+                <a-switch v-model="hitlEnabled">
+                  <template #checked>已开启</template>
+                  <template #unchecked>未开启</template>
+                </a-switch>
+              </div>
+
+              <template v-if="hitlEnabled">
+                <div class="field">
+                  <div class="field-h"><b>确认点</b><span class="small muted">命中任一确认点时暂停并创建待确认任务</span></div>
+                  <a-checkbox-group v-model="confirmPoints" class="confirm-points">
+                    <a-checkbox value="对外发送前">对外发送前</a-checkbox>
+                    <a-checkbox value="生成名单后">生成名单后</a-checkbox>
+                    <a-checkbox value="超期转人工">超期转人工</a-checkbox>
+                  </a-checkbox-group>
+                </div>
+                <div class="grid2">
+                  <div class="field">
+                    <div class="field-h"><b>确认人</b></div>
+                    <a-select v-model="confirmer" style="width: 100%">
+                      <a-option value="会议发起人">会议发起人</a-option>
+                      <a-option value="部门负责人">部门负责人</a-option>
+                      <a-option value="合规专员">合规专员</a-option>
+                    </a-select>
+                  </div>
+                  <div class="field">
+                    <div class="field-h"><b>超时时间（分钟）</b></div>
+                    <a-input-number v-model="hitlTimeout" :min="5" :max="120" :step="5" style="width: 100%" />
+                  </div>
+                </div>
+              </template>
+            </template>
+          </div>
+        </div>
+
+        <!-- 右：在线调试 -->
+        <div class="panel debug">
+          <div class="panel-h">
+            <b>在线调试</b>
+            <a-link @click="clearDebug">清空</a-link>
+          </div>
+          <div class="panel-b">
+            <div class="field">
+              <div class="field-h"><b>测试输入</b><span class="small muted">调试不消耗生产配额</span></div>
+              <a-textarea
+                v-model="debugInput"
+                :rows="5"
+                placeholder="例如：为明日季度经营分析会生成通知，24 人参会，5 人未回执"
+              />
+            </div>
+            <a-button type="primary" long :loading="debugRunning" class="mt8" @click="runDebug">
+              <template #icon><icon-play-arrow /></template>试运行
+            </a-button>
+
+            <div v-if="timeline.length" class="timeline">
+              <div
+                v-for="(t, i) in timeline"
+                :key="i"
+                class="tl-item"
+                :class="{ wait: t.state === 'wait' }"
+              >
+                <div class="tl-label">{{ t.label }}</div>
+                <div class="tl-detail">{{ t.detail }}</div>
+              </div>
+            </div>
+            <div v-else class="empty-box small">输入测试内容后点击「试运行」，查看触发 → 检索 → 生成 → 确认链路</div>
+
+            <div v-if="debugCostMs > 0" class="debug-metrics">
+              <div class="metric">
+                <span>Token 消耗</span>
+                <b class="mono">{{ debugTokens.toLocaleString() }}</b>
+              </div>
+              <div class="metric">
+                <span>耗时</span>
+                <b class="mono">{{ debugCostMs }} ms</b>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </template>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * 智能体工作台
+ * 用户场景：开发者对单个智能体做 Prompt、模型、工具、知识库、工作流与 HITL 的低代码编排，
+ * 并在右侧调试面板完成「试运行 → 看链路 → 调参 → 再试」的闭环。
+ * 逻辑：按 route.params.id 拉取智能体；左侧导航切换中间表单；配置项仅保存在前端草稿态，
+ *      发布动作通过 Message 模拟审批流反馈。
+ * 后续接口：getAgent 替换为 GET /api/v1/agents/:id；模型/工具/知识库/工作流为只读资源；
+ *          保存草稿 → PUT /api/v1/agents/:id/draft；试运行 → POST /api/v1/agents/:id/debug。
+ */
+import { computed, onMounted, reactive, ref } from 'vue'
+import type { Component } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { Message } from '@arco-design/web-vue'
+import {
+  IconBook, IconBranch, IconCode, IconInfoCircle, IconLeft, IconPlayArrow,
+  IconPlus, IconSafe, IconSave, IconSend, IconSettings, IconSwap,
+  IconThunderbolt, IconTool
+} from '@arco-design/web-vue/es/icon'
+import type { Agent, KnowledgeBase, McpService, ModelItem, Workflow } from '@/types'
+import { api } from '@/api'
+
+const route = useRoute()
+const router = useRouter()
+const agentId = String(route.params.id || '')
+
+const loading = ref(true)
+const agent = ref<Agent | null>(null)
+const version = ref('v1.4')
+const VERSIONS = ['v1.4', 'v1.3', 'v1.2']
+
+/* ---------------- 左侧配置项 ---------------- */
+type SectionKey = 'prompt' | 'model' | 'tools' | 'knowledge' | 'workflow' | 'hitl'
+
+interface SectionItem {
+  key: SectionKey
+  label: string
+  icon: Component
+  required?: boolean
+}
+
+const SECTIONS: SectionItem[] = [
+  { key: 'prompt', label: 'Prompt 编排', icon: IconCode, required: true },
+  { key: 'model', label: '模型选择', icon: IconSettings, required: true },
+  { key: 'tools', label: '工具挂载', icon: IconTool },
+  { key: 'knowledge', label: '知识库绑定', icon: IconBook },
+  { key: 'workflow', label: '工作流引用', icon: IconBranch },
+  { key: 'hitl', label: 'HITL 节点', icon: IconSafe }
+]
+
+const activeSection = ref<SectionKey>('prompt')
+const sectionTitle = computed(() => SECTIONS.find(s => s.key === activeSection.value)?.label || '')
+const activeRequired = computed(() => !!SECTIONS.find(s => s.key === activeSection.value)?.required)
+
+/* ---------------- Prompt 配置 ---------------- */
+const systemPrompt = ref('')
+const fewShots = ref<{ input: string; output: string }[]>([])
+
+/** 默认提示词：把智能体名称注入角色设定，保持一期演示可读性 */
+function buildPrompt(name: string) {
+  return `你是${name}，请严格依据输入完成任务…
+【执行约束】
+1. 只输出与任务相关的内容，不编造事实；
+2. 优先引用已绑定知识库的检索结果，并标注引用来源；
+3. 涉及对外发送、名单生成等高风险动作时，等待人工确认后再执行。`
+}
+
+function insertVariable() {
+  systemPrompt.value += '\n{{biz_context}}'
+  Message.success('已插入变量 {{biz_context}}，运行时可注入业务上下文')
+}
+
+function saveVersion() {
+  Message.success(`已保存版本 ${version.value}，变更进入版本链并记录操作人`)
+}
+
+function compareVersion() {
+  Message.info('v1.4 与 v1.3 差异：系统提示词新增 2 条 Few-shot，模型切换为 DeepSeek-V3，其余配置一致')
+}
+
+/* ---------------- 模型配置 ---------------- */
+const models = ref<ModelItem[]>([])
+const selectedModelId = ref('')
+const currentModel = computed(() => models.value.find(m => m.id === selectedModelId.value))
+const params = reactive({
+  temperature: 0.7,
+  topP: 0.9,
+  maxTokens: 2048,
+  frequencyPenalty: 0
+})
+
+function selectModel(m: ModelItem) {
+  if (m.status !== '启用') { Message.warning(`${m.name} 当前${m.status}，暂不可选`); return }
+  selectedModelId.value = m.id
+}
+
+/* ---------------- 工具 / 知识库 / 工作流 ---------------- */
+/** 用对象数组而非索引字典保存挂载态，避免 noUncheckedIndexedAccess 下的模板类型告警 */
+const mcpMounts = ref<{ service: McpService; mounted: boolean }[]>([])
+const mountedCount = computed(() => mcpMounts.value.filter(m => m.mounted).length)
+
+const knowledge = ref<KnowledgeBase[]>([])
+const knowledgeIds = ref<string[]>([])
+const retrievalStrategy = ref<KnowledgeBase['retrieval']>('混合检索')
+const weight = ref(0.6)
+
+const workflows = ref<Workflow[]>([])
+const workflowId = ref('')
+const publishedWorkflows = computed(() => workflows.value.filter(w => w.status === '已上线'))
+const referencedWorkflow = computed(() => workflows.value.find(w => w.id === workflowId.value) || null)
+
+function openToolCatalog() {
+  // 后续接口：GET /api/v1/mcp/tools 返回工具目录，按工具粒度勾选后申请授权
+  Message.info('二期将在此打开 MCP 工具目录，支持按工具粒度勾选并申请挂载授权')
+}
+
+/* ---------------- HITL 配置 ---------------- */
+const hitlEnabled = ref(false)
+const confirmPoints = ref<string[]>(['对外发送前', '生成名单后', '超期转人工'])
+const confirmer = ref('会议发起人')
+const hitlTimeout = ref(15)
+
+/* ---------------- 右侧在线调试 ---------------- */
+interface DebugStep {
+  label: string
+  detail: string
+  state: 'done' | 'wait'
+}
+
+const debugInput = ref('')
+const debugRunning = ref(false)
+const timeline = ref<DebugStep[]>([])
+const debugTokens = ref(0)
+const debugCostMs = ref(0)
+
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
+
+/** 模拟运行链路：真实环境由运行引擎返回 SSE 事件流，这里用定时器逐段回放 */
+async function runDebug() {
+  if (debugRunning.value) return
+  if (!debugInput.value.trim()) { Message.warning('请先输入测试内容'); return }
+  debugRunning.value = true
+  timeline.value = []
+  debugTokens.value = 0
+  debugCostMs.value = 0
+
+  const input = debugInput.value.trim()
+  timeline.value.push({
+    label: '触发',
+    detail: `接收输入：${input.slice(0, 32)}${input.length > 32 ? '…' : ''}`,
+    state: 'done'
+  })
+  await sleep(280)
+  timeline.value.push({
+    label: 'RAG 检索',
+    detail: `命中 ${knowledgeIds.value.length} 个已绑定知识库，按「${retrievalStrategy.value}」召回 Top-5 片段`,
+    state: 'done'
+  })
+  await sleep(320)
+  timeline.value.push({
+    label: 'LLM 生成',
+    detail: `模型 ${currentModel.value?.name || '未选择'} 生成结构化结果（Temperature ${params.temperature}）`,
+    state: 'done'
+  })
+  await sleep(360)
+  timeline.value.push({
+    label: '人工确认等待',
+    detail: hitlEnabled.value ? '命中高风险动作，已创建 HITL 待确认任务，等待确认人处理' : '未命中高风险动作，结果直接返回调用方',
+    state: hitlEnabled.value ? 'wait' : 'done'
+  })
+  debugTokens.value = 680 + input.length * 2
+  debugCostMs.value = 1180 + timeline.value.length * 90
+  debugRunning.value = false
+  Message.success('试运行完成（模拟数据，真实结果以运行引擎返回为准）')
+}
+
+function clearDebug() {
+  debugInput.value = ''
+  timeline.value = []
+  debugTokens.value = 0
+  debugCostMs.value = 0
+}
+
+/* ---------------- 发布动作（一期以 Message 模拟审批流） ---------------- */
+function saveDraft() {
+  Message.success(`草稿已保存（${version.value}），可在版本对比中查看变更`)
+}
+function submitReview() {
+  Message.info('已提交审核，平台管理员审批通过后可进入灰度发布')
+}
+function grayPublish() {
+  Message.warning('灰度发布申请已提交：先按 10% 流量观测 24 小时，指标达标后全量')
+}
+
+function statusClass(s: Agent['status']) {
+  return s === '已上线' ? 'success' : s === '灰度中' ? 'warning' : s === '待审核' ? 'primary' : ''
+}
+
+/** 左侧配置项完成状态：给开发者明确的编排进度感知 */
+function sectionState(key: SectionKey) {
+  switch (key) {
+    case 'prompt': return `已配置 ${fewShots.value.length} 条 Few-shot`
+    case 'model': return currentModel.value?.name || '未选择'
+    case 'tools': return `${mountedCount.value} 个服务已挂载`
+    case 'knowledge': return `${knowledgeIds.value.length} 个知识库`
+    case 'workflow': return referencedWorkflow.value?.name || '未引用'
+    case 'hitl': return hitlEnabled.value ? '强制人工确认' : '未开启'
+  }
+}
+
+onMounted(async () => {
+  loading.value = true
+  try {
+    // 并行拉取工作台所需资源，减少等待时间
+    const [detail, modelList, mcpList, kbList, wfList] = await Promise.all([
+      api.getAgent(agentId),
+      api.listModels(),
+      api.listMcp(),
+      api.listKnowledge(),
+      api.listWorkflows()
+    ])
+    if (!detail) { agent.value = null; return }
+
+    agent.value = detail
+    version.value = detail.version || 'v1.4'
+    systemPrompt.value = buildPrompt(detail.name)
+    fewShots.value = [
+      {
+        input: '明日 9:30 召开季度经营分析会，24 人参会，5 人未回执',
+        output: '生成分级推送通知：已回执人员静默同步；未回执人员按「部门负责人 → 分管领导」两级催办，并附回执截止时间。'
+      },
+      {
+        input: '整理本次会议纪要，提取待办并分派责任人',
+        output: '输出结构化纪要：议题结论、待办事项（责任部门 / 责任人 / 截止时间）、风险提示，并创建督办任务。'
+      }
+    ]
+
+    models.value = modelList
+    selectedModelId.value = modelList.find(m => m.status === '启用')?.id || ''
+
+    mcpMounts.value = mcpList
+      .filter(s => s.status !== '已下架')
+      .map((s, i) => ({ service: s, mounted: i < 2 }))
+
+    knowledge.value = kbList
+    knowledgeIds.value = kbList.slice(0, 2).map(k => k.id)
+
+    workflows.value = wfList
+    workflowId.value = detail.workflowId && wfList.some(w => w.id === detail.workflowId && w.status === '已上线')
+      ? detail.workflowId
+      : ''
+
+    hitlEnabled.value = detail.hitl
+  } finally {
+    loading.value = false
+  }
+})
+</script>
+
+<style scoped>
+.head-left { display: flex; align-items: flex-start; gap: 10px; }
+.title-row { flex-wrap: wrap; }
+.workbench-grid { display: grid; grid-template-columns: 198px minmax(0, 1fr) 328px; gap: 14px; align-items: start; }
+
+/* 左侧配置项 */
+.nav-row {
+  display: flex; align-items: center; gap: 9px; padding: 9px 8px;
+  border-radius: 7px; cursor: pointer; margin-bottom: 2px;
+}
+.nav-row:hover { background: #f7f8fa; }
+.nav-row.active { background: var(--brand-bg); }
+.nav-ic {
+  width: 26px; height: 26px; border-radius: 7px; flex: 0 0 26px;
+  display: flex; align-items: center; justify-content: center;
+  background: #f2f3f5; color: var(--ink-2); font-size: 14px;
+}
+.nav-row.active .nav-ic { background: var(--brand); color: #fff; }
+.nav-t { font-size: 12.5px; font-weight: 600; display: flex; align-items: center; gap: 5px; }
+.nav-s { font-size: 10.5px; color: var(--ink-3); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.req { font-size: 10px; color: var(--danger); background: #ffece8; border-radius: 4px; padding: 0 4px; font-weight: 400; }
+
+/* 中间表单 */
+.main { min-height: 560px; }
+.field { margin-bottom: 16px; }
+.field:last-child { margin-bottom: 0; }
+.field-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.field-h b { font-size: 13px; }
+.acts-row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.shot-list { display: grid; gap: 10px; }
+.shot-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: #fafbfc; }
+.shot-text { font-size: 12px; color: var(--ink-2); line-height: 1.65; margin-top: 3px; }
+
+/* 模型卡片 */
+.model-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.model-card {
+  border: 1.5px solid var(--line); border-radius: 9px; padding: 11px 12px;
+  cursor: pointer; transition: 0.16s; display: grid; gap: 6px;
+}
+.model-card:hover { border-color: #b9d3ff; }
+.model-card.active { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(22, 93, 255, 0.1); }
+.model-card.disabled { opacity: 0.55; cursor: not-allowed; }
+.model-name { font-size: 13.5px; }
+.model-tags { display: flex; gap: 5px; flex-wrap: wrap; }
+.param-row { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; font-size: 12.5px; color: var(--ink-2); }
+.param-row > span:first-child { width: 96px; flex: 0 0 96px; }
+.param-val { width: 44px; text-align: right; color: var(--ink-1); }
+
+/* 工具 / 知识库 */
+.mcp-list { display: grid; gap: 8px; }
+.mcp-card { display: flex; align-items: center; gap: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 11px 12px; }
+.mcp-card.mounted { border-color: #b9d3ff; background: #f7faff; }
+.kb-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.kb-item {
+  width: 100%; margin: 0; padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: 8px; align-items: flex-start; background: #fff;
+}
+.kb-item :deep(.arco-checkbox-text) { margin-left: 8px; width: 100%; }
+.kb-main b { font-size: 12.5px; display: block; }
+.confirm-points { display: flex; flex-direction: column; gap: 8px; }
+.ref-card { border: 1px solid #b9d3ff; background: #f7faff; border-radius: 9px; padding: 13px 14px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+
+/* 右侧调试 */
+.debug { position: sticky; top: 0; }
+.timeline { margin-top: 14px; }
+.tl-item { position: relative; padding: 0 0 14px 18px; border-left: 2px dashed var(--line); }
+.tl-item:last-child { border-left-color: transparent; padding-bottom: 0; }
+.tl-item::before {
+  content: ''; position: absolute; left: -5px; top: 2px; width: 8px; height: 8px;
+  border-radius: 50%; background: var(--brand);
+}
+.tl-item.wait::before { background: var(--warning); }
+.tl-label { font-size: 12.5px; font-weight: 600; }
+.tl-detail { font-size: 11.5px; color: var(--ink-3); line-height: 1.6; margin-top: 2px; }
+.debug-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+.metric {
+  border: 1px solid var(--line-2); background: #fafbfc; border-radius: 8px;
+  padding: 9px 10px; display: flex; flex-direction: column; gap: 3px;
+}
+.metric span { font-size: 11px; color: var(--ink-3); }
+.metric b { font-size: 14px; }
+
+@media (max-width: 1400px) {
+  .workbench-grid { grid-template-columns: 190px minmax(0, 1fr); }
+  .debug { grid-column: 1 / -1; position: static; }
+}
+@media (max-width: 1100px) {
+  .workbench-grid { grid-template-columns: 1fr; }
+  .model-grid, .kb-list { grid-template-columns: 1fr; }
+}
+</style>

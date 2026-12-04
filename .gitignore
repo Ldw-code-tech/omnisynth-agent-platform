@@ -1,0 +1,13 @@
+# 依赖与构建产物
+node_modules/
+dist/
+dist-ssr/
+coverage/
+*.tsbuildinfo
+*.timestamp-*-*.mjs
+
+# 临时文件与打包产物
+.screenshots/
+.trae-html-share-packages/
+*.log
+.DS_Store

@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>万象智合 OmniSynth · 智能体应用门户</title>
+<style>
+:root{
+  --primary:#165DFF; --primary-hover:#4080FF; --primary-active:#0E42D2; --primary-bg:#E8F0FF;
+  --success:#00B42A; --success-bg:#E8FFEA;
+  --warning:#FF7D00; --warning-bg:#FFF3E8;
+  --danger:#F53F3F; --danger-bg:#FFECE8;
+  --ink:#1D2129; --ink2:#4E5969; --ink3:#86909C; --ink4:#A9AEB8;
+  --line:#E5E6EB; --line2:#F2F3F5;
+  --bg:#F5F7FB; --card:#FFFFFF;
+  --radius:10px; --radius-lg:16px;
+  --shadow:0 2px 10px rgba(29,33,41,.06);
+  --shadow-lg:0 14px 40px rgba(29,33,41,.14);
+  --font:"PingFang SC","Microsoft YaHei","Hiragino Sans GB","Segoe UI",system-ui,-apple-system,sans-serif;
+  --mono:"Cascadia Code","JetBrains Mono",Consolas,"Courier New",monospace;
+  --grad:linear-gradient(135deg,#165DFF,#7B61FF);
+}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{
+  font-family:var(--font);color:var(--ink);background:var(--bg);
+  font-size:15px;line-height:1.65;-webkit-font-smoothing:antialiased;
+}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:#C9CDD4;border-radius:8px;border:2px solid transparent;background-clip:content-box}
+::-webkit-scrollbar-track{background:transparent}
+a{color:inherit;text-decoration:none}
+button{font-family:inherit;cursor:pointer;border:none;background:none}
+input,select{font-family:inherit;font-size:14px;color:var(--ink);outline:none}
+.wrap{max-width:1220px;margin:0 auto;padding:0 24px}
+.grad-text{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+
+/* ===== 顶部导航 ===== */
+.pnav{
+  position:sticky;top:0;z-index:60;background:rgba(255,255,255,.86);
+  backdrop-filter:blur(12px);border-bottom:1px solid var(--line);
+}
+.pnav .bar{display:flex;align-items:center;height:64px;gap:28px;flex-wrap:nowrap;overflow-x:auto}
+.pnav .logo{display:flex;align-items:center;gap:10px}
+.pnav .logo .mk{width:36px;height:36px;border-radius:10px;background:var(--grad);display:flex;align-items:center;justify-content:center;color:#fff;box-shadow:0 6px 16px rgba(22,93,255,.28)}
+.pnav .logo b{font-size:17px;letter-spacing:.2px}
+.pnav .logo small{display:block;font-size:10.5px;color:var(--ink3);letter-spacing:.6px;line-height:1.1}
+.pnav .links{display:flex;align-items:center;gap:6px;margin-left:8px;flex-wrap:nowrap}
+.pnav .links a{padding:8px 14px;border-radius:8px;font-size:14.5px;color:var(--ink2);transition:.15s;white-space:nowrap}
+.pnav .links a:hover{color:var(--primary);background:var(--primary-bg)}
+.pnav .links a.on{color:var(--primary);font-weight:600;background:var(--primary-bg)}
+.pnav .right{margin-left:auto;display:flex;align-items:center;gap:10px}
+.pnav .search{display:flex;align-items:center;gap:8px;height:38px;padding:0 12px;width:240px;background:var(--line2);border:1px solid transparent;border-radius:999px;transition:.15s}
+.pnav .search:focus-within{background:#fff;border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-bg)}
+.pnav .search input{border:none;background:none;flex:1;font-size:13px}
+.pbtn{height:38px;padding:0 18px;border-radius:999px;font-size:14px;font-weight:600;transition:.15s;white-space:nowrap}
+.pbtn.ghost{color:var(--ink2)}
+.pbtn.ghost:hover{background:var(--line2);color:var(--ink)}
+.pbtn.primary{background:var(--grad);color:#fff;box-shadow:0 6px 16px rgba(22,93,255,.28)}
+.pbtn.primary:hover{filter:brightness(1.06);transform:translateY(-1px)}
+.pbtn.sm{height:32px;padding:0 14px;font-size:13px}
+
+/* ===== Hero ===== */
+.hero{position:relative;overflow:hidden;padding:64px 0 72px;
+  background:
+   radial-gradient(900px 420px at 8% -10%,#DCE7FF 0%,rgba(220,231,255,0) 60%),
+   radial-gradient(760px 420px at 96% 0%,#E7DEFb 0%,rgba(231,222,251,0) 55%),
+   linear-gradient(180deg,#F3F6FF 0%,#F5F7FB 100%);
+}
+.hero::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background-image:radial-gradient(rgba(22,93,255,.10) 1px,transparent 1px);background-size:22px 22px;opacity:.5}
+.hero .wrap{position:relative;z-index:2;display:grid;grid-template-columns:1.15fr .85fr;gap:48px;align-items:center}
+.capsule{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:#E64A19;background:#FFECE8;border:1px solid #FFD3C2;padding:5px 12px;border-radius:999px}
+.capsule .dot{width:6px;height:6px;border-radius:50%;background:#F53F3F}
+.hero h1{font-size:42px;line-height:1.22;font-weight:800;letter-spacing:-.5px;margin:20px 0 16px}
+.hero h1 em{font-style:normal;color:var(--primary)}
+.hero p.lead{font-size:16px;color:var(--ink2);max-width:34rem}
+.hero .cta{display:flex;gap:12px;margin-top:28px}
+.hero .cta .pbtn{height:44px;padding:0 24px;font-size:15px;border-radius:10px}
+.hero .dots{display:flex;gap:7px;margin-top:30px}
+.hero .dots i{width:8px;height:8px;border-radius:50%;background:#C9CDD4}
+.hero .dots i.on{width:22px;border-radius:999px;background:var(--primary)}
+/* 右侧注册卡 */
+.hero-card{background:#fff;border-radius:20px;box-shadow:var(--shadow-lg);padding:26px;border:1px solid #EEF1F8}
+.hero-card .hc-t{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.hero-card .hc-t .ic{width:44px;height:44px;border-radius:12px;background:linear-gradient(135deg,#E8F0FF,#EEE9FF);display:flex;align-items:center;justify-content:center;color:var(--primary)}
+.hero-card .hc-t b{font-size:16px}
+.hero-card .hc-t span{display:block;font-size:12px;color:var(--ink3)}
+.hero-card .illus{height:120px;border-radius:12px;margin-bottom:18px;
+  background:linear-gradient(135deg,#EAF1FF,#F1EBFF);display:flex;align-items:center;justify-content:center}
+.hero-card .illus svg{width:88px;height:88px}
+.hero-card .kv{display:flex;justify-content:space-between;align-items:center;padding:11px 0;border-bottom:1px dashed var(--line);font-size:13.5px}
+.hero-card .kv:last-child{border-bottom:none}
+.hero-card .kv b{font-size:20px;font-variant-numeric:tabular-nums}
+.hero-card .kv .up{color:var(--success);font-size:12px}
+
+/* ===== 通用 section ===== */
+.sec{padding:56px 0}
+.sec.alt{background:#fff;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.sec-head{text-align:center;max-width:720px;margin:0 auto 34px}
+.sec-head .eyebrow{display:inline-block;font-size:12px;font-weight:700;letter-spacing:.14em;color:var(--primary);background:var(--primary-bg);padding:5px 12px;border-radius:999px;margin-bottom:14px}
+.sec-head h2{font-size:30px;font-weight:800;letter-spacing:-.4px}
+.sec-head p{color:var(--ink3);font-size:15px;margin-top:10px}
+.grid{display:grid;gap:18px}
+.g4{grid-template-columns:repeat(4,1fr)}
+.g3{grid-template-columns:repeat(3,1fr)}
+.g2{grid-template-columns:repeat(2,1fr)}
+
+/* 核心能力卡 */
+.cap{background:#fff;border:1px solid var(--line);border-radius:var(--radius-lg);padding:22px;box-shadow:var(--shadow);transition:.2s;position:relative;overflow:hidden}
+.cap::before{content:"";position:absolute;top:0;left:0;right:0;height:3px;background:var(--grad);opacity:0;transition:.2s}
+.cap:hover{transform:translateY(-4px);box-shadow:var(--shadow-lg);border-color:#D6E2FF}
+.cap:hover::before{opacity:1}
+.cap .ic{width:46px;height:46px;border-radius:12px;display:flex;align-items:center;justify-content:center;margin-bottom:14px}
+.cap b{font-size:16px;display:block}
+.cap span{font-size:13px;color:var(--ink3);display:block;margin-top:6px;line-height:1.55}
+.cap .go{margin-top:12px;display:inline-flex;align-items:center;gap:5px;font-size:13px;color:var(--primary);font-weight:600}
+
+/* ===== 智能体超市（借鉴 AI 应用超市） ===== */
+.mall-head{display:flex;align-items:flex-end;gap:24px;margin-bottom:22px;flex-wrap:wrap}
+.mall-head .txt{flex:1;min-width:280px}
+.mall-head .crumb{font-size:12.5px;color:var(--ink3);margin-bottom:10px}
+.mall-head .crumb a:hover{color:var(--primary)}
+.mall-head h2{font-size:30px;font-weight:800;letter-spacing:-.4px}
+.mall-head p{color:var(--ink3);margin-top:8px;max-width:44rem}
+.mall-search{display:flex;gap:10px}
+.mall-search .inp{display:flex;align-items:center;gap:8px;height:44px;width:300px;padding:0 14px;background:#fff;border:1px solid var(--line);border-radius:10px}
+.mall-search .inp input{border:none;background:none;flex:1;font-size:14px}
+.mall-search .grad-btn{height:44px;padding:0 20px;border-radius:10px;background:var(--grad);color:#fff;font-weight:600;font-size:14px;box-shadow:0 6px 16px rgba(22,93,255,.25);display:flex;align-items:center;gap:6px}
+.mall-search .grad-btn:hover{filter:brightness(1.06)}
+.tabs{display:flex;gap:10px;margin-bottom:18px}
+.tabs button{height:38px;padding:0 18px;border-radius:999px;font-size:14px;color:var(--ink2);background:#fff;border:1px solid var(--line);transition:.15s}
+.tabs button.on{background:var(--primary);border-color:var(--primary);color:#fff;font-weight:600;box-shadow:0 6px 14px rgba(22,93,255,.25)}
+.mall-body{display:grid;grid-template-columns:236px minmax(0,1fr);gap:22px;align-items:start}
+.filter{background:#fff;border:1px solid var(--line);border-radius:var(--radius-lg);padding:16px;box-shadow:var(--shadow)}
+.filter .ft{font-size:13px;font-weight:700;margin-bottom:10px}
+.filter .opt{display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--ink2);padding:6px 8px;border-radius:7px;cursor:pointer;transition:.12s}
+.filter .opt:hover{background:var(--line2)}
+.filter .opt.on{background:var(--primary-bg);color:var(--primary);font-weight:600}
+.filter .opt .rd{width:14px;height:14px;border-radius:50%;border:2px solid #C9CDD4;flex:0 0 14px}
+.filter .opt.on .rd{border-color:var(--primary);background:radial-gradient(circle at center,var(--primary) 0 4px,transparent 4px)}
+.filter .fsep{height:1px;background:var(--line2);margin:12px 0}
+.filter select.input{height:34px;border:1px solid var(--line);border-radius:8px;font-size:13px;background:#fff}
+.tip-card{margin-top:16px;border-radius:12px;padding:14px;background:linear-gradient(135deg,#FFF7E8,#FFECE8);border:1px solid #FFE1B0}
+.tip-card b{font-size:13px;display:block;margin-bottom:6px}
+.tip-card p{font-size:12px;color:var(--ink2);line-height:1.55}
+.tip-card .pbtn{margin-top:10px;width:100%;justify-content:center}
+.agent-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.acard{background:#fff;border:1px solid var(--line);border-radius:14px;padding:18px;box-shadow:var(--shadow);transition:.2s;display:flex;flex-direction:column}
+.acard:hover{transform:translateY(-4px);box-shadow:var(--shadow-lg);border-color:#D6E2FF}
+.acard .ah{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.acard .av{width:46px;height:46px;border-radius:12px;flex:0 0 46px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:16px}
+.acard .av img{width:100%;height:100%;border-radius:12px;object-fit:cover}
+.acard .ah b{font-size:15px;line-height:1.35;display:block}
+.acard .ah span{font-size:12px;color:var(--ink3)}
+.acard .ad{font-size:13px;color:var(--ink2);line-height:1.6;flex:1;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.acard .tags{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
+.acard .tags span{font-size:11px;padding:2px 8px;border-radius:999px;background:var(--primary-bg);color:var(--primary)}
+.acard .tags span.g{background:var(--success-bg);color:var(--success)}
+.acard .tags span.w{background:var(--warning-bg);color:var(--warning)}
+.acard .afoot{display:flex;align-items:center;gap:8px;margin-top:auto}
+.acard .afoot .price{font-size:13px;color:var(--ink3)}
+.acard .afoot .price b{font-size:18px;color:#F53F3F;font-variant-numeric:tabular-nums}
+.acard .afoot .pbtn{margin-left:auto}
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:26px}
+.cmp{border-radius:14px;padding:20px;border:1px solid var(--line);background:#fff}
+.cmp.pro{background:linear-gradient(135deg,#F2F7FF,#F6F2FF);border-color:#D6E2FF}
+.cmp .ct{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.cmp .ct .ic{width:34px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:#fff}
+.cmp .ct b{font-size:15px}
+.cmp .cd{font-size:13px;color:var(--ink2)}
+.cmp .cl{font-size:13px;color:var(--ink2);margin-top:10px;padding-left:2px}
+.cmp .cl div{display:flex;gap:7px;margin-bottom:6px}
+.cmp .cl svg{flex:0 0 14px;margin-top:3px}
+
+/* ===== 关于平台 ===== */
+.about{display:grid;grid-template-columns:1.05fr .95fr;gap:40px;align-items:center}
+.about .pic{border-radius:18px;height:320px;background:
+  radial-gradient(400px 200px at 20% 20%,#DCE7FF,transparent),
+  radial-gradient(400px 220px at 80% 80%,#E7DEFB,transparent),
+  linear-gradient(135deg,#EEF3FF,#F5F0FF);
+  border:1px solid #E3EAFB;display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}
+.about h2{font-size:28px;font-weight:800;margin-bottom:14px;letter-spacing:-.4px}
+.about p{color:var(--ink2);font-size:14.5px;margin-bottom:12px}
+.about .nums{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:22px}
+.about .num{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px;text-align:center;box-shadow:var(--shadow)}
+.about .num b{font-size:26px;font-variant-numeric:tabular-nums;color:var(--primary)}
+.about .num span{display:block;font-size:12.5px;color:var(--ink3);margin-top:4px}
+/* 感兴趣 */
+.interest{background:#fff;border:1px solid var(--line);border-radius:16px;padding:24px;box-shadow:var(--shadow);transition:.2s;display:block}
+.interest:hover{transform:translateY(-4px);box-shadow:var(--shadow-lg)}
+.interest .ic{width:48px;height:48px;border-radius:12px;display:flex;align-items:center;justify-content:center;margin-bottom:14px}
+.interest b{font-size:16px}
+.interest p{font-size:13px;color:var(--ink3);margin:8px 0 12px;line-height:1.55}
+.interest .go{color:var(--primary);font-size:13px;font-weight:600;display:inline-flex;align-items:center;gap:5px}
+
+/* ===== 页脚 ===== */
+.footer{margin-top:20px;background:#0B1020;color:#86909C;padding:48px 0 26px}
+.footer .cols{display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:32px}
+.footer .brand{display:flex;align-items:center;gap:10px;color:#fff;margin-bottom:14px}
+.footer .brand .mk{width:34px;height:34px;border-radius:9px;background:var(--grad);display:flex;align-items:center;justify-content:center}
+.footer .brand b{font-size:16px}
+.footer p{font-size:13px;line-height:1.7}
+.footer h4{color:#fff;font-size:14px;margin-bottom:12px}
+.footer ul{list-style:none}
+.footer li{margin-bottom:8px;font-size:13px}
+.footer li a:hover{color:#fff}
+.footer .copy{border-top:1px solid rgba(255,255,255,.08);margin-top:32px;padding-top:18px;font-size:12px;color:#5C6B82;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
+
+/* 弹层 */
+.mask{position:fixed;inset:0;background:rgba(15,20,35,.5);display:none;align-items:center;justify-content:center;z-index:200;backdrop-filter:blur(2px)}
+.mask.show{display:flex}
+.dlg{background:#fff;border-radius:16px;width:min(520px,92vw);padding:24px;box-shadow:var(--shadow-lg);animation:pop .2s ease}
+@keyframes pop{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
+.dlg h3{font-size:18px;margin-bottom:6px}
+.dlg .ds{font-size:13.5px;color:var(--ink2)}
+.dlg .dlist{margin:16px 0;display:flex;flex-direction:column;gap:0}
+.dlg .dlist .kv{display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px dashed var(--line);font-size:14px}
+.dlg .dlist .kv:last-child{border:none}
+.dlg .dlist .kv b{font-variant-numeric:tabular-nums}
+.dlg .df{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
+.toast{position:fixed;right:20px;bottom:20px;background:#1D2129;color:#fff;padding:11px 18px;border-radius:10px;font-size:13.5px;box-shadow:0 8px 24px rgba(0,0,0,.28);z-index:300;animation:pop .2s}
+@media(max-width:1000px){
+  .hero .wrap{grid-template-columns:1fr}
+  .g4{grid-template-columns:repeat(2,1fr)}
+  .agent-grid{grid-template-columns:repeat(2,1fr)}
+  .mall-body{grid-template-columns:1fr}
+  .about{grid-template-columns:1fr}
+  .footer .cols{grid-template-columns:1fr 1fr}
+}
+</style>
+</head>
+<body>
+<!-- ===== 顶部导航 ===== -->
+<nav class="pnav">
+  <div class="wrap bar">
+    <a class="logo" href="#top">
+      <span class="mk"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 6.8L21 11l-6.6 2.2L12 20l-2.4-6.8L3 11l6.6-2.2z"/></svg></span>
+      <span><b>万象智合</b><small>OMNISYNTH · 智能体应用门户</small></span>
+    </a>
+    <div class="links">
+      <a href="#top" class="on">首页</a>
+      <a href="#mall">智能体超市</a>
+      <a href="#cap">平台能力</a>
+      <a href="#about">关于平台</a>
+    </div>
+    <div class="right">
+      <div class="search">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+        <input id="navSearch" placeholder="搜索智能体 / 场景…" onkeydown="if(event.key==='Enter')mallSearch(this.value)">
+      </div>
+      <button class="pbtn ghost sm" onclick="toast('已打开登录入口（原型演示）')">登录</button>
+      <button class="pbtn primary sm" onclick="enterConsole()">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+        进入控制台
+      </button>
+    </div>
+  </div>
+</nav>
+
+<!-- ===== Hero ===== -->
+<header class="hero" id="top">
+  <div class="wrap">
+    <div>
+      <span class="capsule"><span class="dot"></span>限时特惠 · 新注册组织专享 1000 次免费调用</span>
+      <h1>把 <em>57 个</em>数字员工<br>装进一套 <em>可治理</em> 的智能体平台</h1>
+      <p class="lead">万象智合 OmniSynth 面向中小企业与各类组织，以智能体分类管理为核心、公共组件复用为支撑、MCP 标准协议统一接入，让智能能力像水电一样即取即用。</p>
+      <div class="cta">
+        <button class="pbtn primary" onclick="location.hash='#mall'">免费开通</button>
+        <button class="pbtn ghost" style="border:1px solid var(--line);background:#fff;height:44px;padding:0 24px;font-size:15px;border-radius:10px" onclick="enterConsole()">进入控制台</button>
+      </div>
+      <div class="dots"><i class="on"></i><i></i><i></i><i></i></div>
+    </div>
+    <div class="hero-card">
+      <div class="hc-t">
+        <span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M12 22V12M3 7l9 5 9-5"/></svg></span>
+        <div><b>企业级智能体底座</b><span>研发 · 编排 · 治理 · 运营 一体化</span></div>
+      </div>
+      <div class="illus">
+        <svg viewBox="0 0 96 96" fill="none">
+          <rect x="18" y="18" width="60" height="60" rx="14" fill="#fff" stroke="#C7D6FF" stroke-width="2"/>
+          <circle cx="38" cy="38" r="7" fill="#165DFF"/>
+          <circle cx="60" cy="38" r="7" fill="#00B42A"/>
+          <circle cx="38" cy="60" r="7" fill="#FF7D00"/>
+          <circle cx="60" cy="60" r="7" fill="#7B61FF"/>
+          <path d="M45 38h8M38 45v8M60 45v8M45 60h8" stroke="#D6E2FF" stroke-width="2"/>
+        </svg>
+      </div>
+      <div class="kv"><span>已上线智能体</span><span><b>46</b><span class="up"> /57</span></span></div>
+      <div class="kv"><span>本月调用总量</span><span><b>128.4</b><span class="up"> 万次 ▲12.6%</span></span></div>
+      <div class="kv"><span>平均成功率</span><span><b>96.8%</b></span></div>
+      <div class="kv"><span>高风险人工确认率</span><span><b>100%</b><span class="up"> 合规达标</span></span></div>
+    </div>
+  </div>
+</header>
+
+<!-- ===== 核心能力 ===== -->
+<section class="sec" id="cap">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="eyebrow">CORE CAPABILITIES</span>
+      <h2>核心产品能力</h2>
+      <p>从智能体研发到运营治理，四大核心能力支撑组织智能化落地全链路。</p>
+    </div>
+    <div class="grid g4">
+      <div class="cap" onclick="location.hash='#mall'">
+        <span class="ic" style="background:var(--primary-bg);color:var(--primary)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>
+        <b>智能体广场</b><span>统一门户与分类检索，找得到、用得上。</span>
+        <span class="go">浏览 57 个场景 →</span>
+      </div>
+      <div class="cap" onclick="enterConsole()">
+        <span class="ic" style="background:var(--success-bg);color:var(--success)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="6" height="5" rx="1.5"/><rect x="15" y="15" width="6" height="5" rx="1.5"/><rect x="15" y="4" width="6" height="5" rx="1.5"/><path d="M9 6.5h6v10"/></svg></span>
+        <b>工作流编排</b><span>可视化拖拽编排，人机协同、全程留痕。</span>
+        <span class="go">进入编排 →</span>
+      </div>
+      <div class="cap" onclick="enterConsole()">
+        <span class="ic" style="background:var(--warning-bg);color:var(--warning)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h10"/></svg></span>
+        <b>组件与原子库</b><span>知识问答、内容生成、审核检测、数据分析。</span>
+        <span class="go">查看组件 →</span>
+      </div>
+      <div class="cap" onclick="enterConsole()">
+        <span class="ic" style="background:#F3E8FF;color:#7B61FF"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19V5a2 2 0 012-2h13v16H6a2 2 0 00-2 2z"/><path d="M4 19a2 2 0 002 2h13"/></svg></span>
+        <b>知识库中心</b><span>RAG 多路召回与重排，带引用溯源与权限隔离。</span>
+        <span class="go">进入知识库 →</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 智能体超市 ===== -->
+<section class="sec" id="mall" style="padding-top:8px">
+  <div class="wrap">
+    <div class="mall-head">
+      <div class="txt">
+        <div class="crumb"><a href="#top">首页</a> / 智能体超市</div>
+        <h2>智能体超市</h2>
+        <p><b style="color:var(--ink)">260+ 企业级智能体</b>，分为「通用智能体」与「专业智能体」两类：通用即点即用、自动跳转；专业按用量计费、支持规模生产。</p>
+      </div>
+      <div class="mall-search">
+        <div class="inp">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+          <input id="mallKw" placeholder="搜索应用名称或场景" oninput="renderMall()">
+        </div>
+        <button class="grad-btn" onclick="toast('已按当前场景筛选')">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+          按场景筛选应用
+        </button>
+      </div>
+    </div>
+    <div class="tabs">
+      <button class="on" data-tab="pro" onclick="mallTab('pro')">专业智能体</button>
+      <button data-tab="gen" onclick="mallTab('gen')">通用智能体</button>
+    </div>
+    <div class="mall-body">
+      <aside class="filter">
+        <div class="ft">应用场景</div>
+        <div id="sceneOpts"></div>
+        <div class="fsep"></div>
+        <div class="ft">通用行业</div>
+        <select class="input" id="industry" onchange="renderMall()">
+          <option value="">全部行业</option><option>制造业</option><option>金融保险</option><option>零售电商</option><option>医疗健康</option><option>教育</option><option>政务与公共服务</option>
+        </select>
+        <div class="tip-card">
+          <b>找不到合适应用？</b>
+          <p>提交定制需求，我们将在 <b style="display:inline;color:var(--ink)">15 个工作日</b>内完成定制智能体交付。</p>
+          <button class="pbtn primary sm" onclick="toast('已打开定制需求表单（原型演示）')">提交定制需求</button>
+        </div>
+      </aside>
+      <div>
+        <div class="agent-grid" id="agentGrid"></div>
+        <div class="compare">
+          <div class="cmp pro">
+            <div class="ct"><span class="ic" style="background:var(--grad)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l9 5v10l-9 5-9-5V7z"/></svg></span><b>通用智能体 · 即点即用</b></div>
+            <div class="cd">面向通用问答、信息检索与日常辅助，开箱即用。</div>
+            <div class="cl">
+              <div><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#165DFF" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg>使用方式：即点即用、自动跳转</div>
+              <div><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#165DFF" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg>计费：按席位 / 包年包月</div>
+            </div>
+          </div>
+          <div class="cmp">
+            <div class="ct"><span class="ic" style="background:var(--grad)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3.2"/><ellipse cx="12" cy="12" rx="9" ry="3.6"/></svg></span><b>专业智能体 · 按量开通</b></div>
+            <div class="cd">面向专业任务与规模化生产，支持流程执行与系统集成。</div>
+            <div class="cl">
+              <div><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#165DFF" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg>使用方式：按用量开通、API 集成</div>
+              <div><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#165DFF" stroke-width="2.4"><path d="M5 13l4 4L19 7"/></svg>计费：按调用量 / 计费点</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+<!-- ===== 关于平台 ===== -->
+<section class="sec alt" id="about">
+  <div class="wrap about">
+    <div class="pic">
+      <svg width="200" height="160" viewBox="0 0 200 160" fill="none">
+        <rect x="20" y="30" width="160" height="100" rx="18" fill="#fff" stroke="#C7D6FF" stroke-width="2"/>
+        <circle cx="60" cy="70" r="14" fill="#165DFF" opacity=".9"/>
+        <circle cx="100" cy="70" r="14" fill="#00B42A" opacity=".9"/>
+        <circle cx="140" cy="70" r="14" fill="#FF7D00" opacity=".9"/>
+        <circle cx="60" cy="105" r="14" fill="#7B61FF" opacity=".9"/>
+        <circle cx="100" cy="105" r="14" fill="#165DFF" opacity=".55"/>
+        <circle cx="140" cy="105" r="14" fill="#00B42A" opacity=".55"/>
+        <path d="M74 70h12M114 70h12M60 84v6M100 84v6M140 84v6" stroke="#D6E2FF" stroke-width="2"/>
+      </svg>
+    </div>
+    <div>
+      <span class="eyebrow" style="display:inline-block;font-size:12px;font-weight:700;letter-spacing:.14em;color:var(--primary);background:var(--primary-bg);padding:5px 12px;border-radius:999px;margin-bottom:14px">ABOUT OMNISYNTH</span>
+      <h2>一个平台，承载组织全部<br>智能体研发与运营</h2>
+      <p>万象智合 OmniSynth 以「智能体分类管理」为核心，将通知协同、记录归集、合同用印、文档写作、会议协同、任务督办、知识问答、人事行政、客户服务与舆情等 9 大业务域场景，沉淀为可编排、可治理、可扩展的标准化产品。</p>
+      <p>依托 MCP 标准协议统一服务接入与原子组件复用，平台让每一个智能体都能被看见、被调用、被治理、被度量。</p>
+      <div class="nums">
+        <div class="num"><b>57</b><span>标准化业务场景</span></div>
+        <div class="num"><b>9</b><span>业务域全覆盖</span></div>
+        <div class="num"><b>4</b><span>原子组件大类</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 您可能感兴趣 ===== -->
+<section class="sec" id="more">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="eyebrow">YOU MAY ALSO LIKE</span>
+      <h2>您可能感兴趣</h2>
+      <p>进入控制台，探索智能体研发、编排、治理与运营的完整能力。</p>
+    </div>
+    <div class="grid g3">
+      <a class="interest" href="#mall">
+        <span class="ic" style="background:var(--primary-bg);color:var(--primary)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>
+        <b>智能体广场</b><p>统一门户与分类检索，57 个场景一键直达。</p>
+        <span class="go">立即浏览 →</span>
+      </a>
+      <a class="interest" onclick="enterConsole()">
+        <span class="ic" style="background:var(--success-bg);color:var(--success)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span>
+        <b>运营数据大屏</b><p>实时观测调用量、成功率与治理指标。</p>
+        <span class="go">进入控制台 →</span>
+      </a>
+      <a class="interest" onclick="enterConsole()">
+        <span class="ic" style="background:var(--warning-bg);color:var(--warning)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z"/></svg></span>
+        <b>治理与安全</b><p>观测、权限、安全与运营后台一体化治理。</p>
+        <span class="go">进入控制台 →</span>
+      </a>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 页脚 ===== -->
+<footer class="footer">
+  <div class="wrap">
+    <div class="cols">
+      <div>
+        <div class="brand"><span class="mk"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 6.8L21 11l-6.6 2.2L12 20l-2.4-6.8L3 11l6.6-2.2z"/></svg></span><b>万象智合 OmniSynth</b></div>
+        <p>面向企业与开发者的智能体研发应用管理平台，让智能能力像水电一样即取即用。</p>
+        <p style="margin-top:10px">服务热线 400-880-7733 · 工作日 9:00–18:00</p>
+      </div>
+      <div>
+        <h4>产品服务</h4>
+        <ul><li><a href="#mall">智能体超市</a></li><li><a href="#cap">工作流编排</a></li><li><a href="#cap">组件中心</a></li><li><a href="#cap">知识库中心</a></li></ul>
+      </div>
+      <div>
+        <h4>开发者</h4>
+        <ul><li><a href="#more">API 接入文档</a></li><li><a href="#more">镜像与工具链</a></li><li><a href="#more">MCP 服务网关</a></li><li><a href="#more">服务等级协议</a></li></ul>
+      </div>
+      <div>
+        <h4>支持与合规</h4>
+        <ul><li><a href="#more">等保三级测评</a></li><li><a href="#more">数据安全承诺</a></li><li><a href="#more">服务条款</a></li><li><a href="#more">发票与合同流程</a></li></ul>
+      </div>
+    </div>
+    <div class="copy"><span>© 2026 万象智合 OmniSynth · 智能体研发应用管理平台</span><span>原型演示 · 数据为示例</span></div>
+  </div>
+</footer>
+
+<div class="mask" id="mask" onclick="if(event.target===this)closeDlg()"><div class="dlg" id="dlg"></div></div>
+
+<script>
+/* ============ 门户数据 ============ */
+const SCENES = ['全部场景','智能客服','知识库与文档','研发与代码','数据分析','风控合规','会议协同','合同用印'];
+const AGENTS = [
+  {id:1,name:'合同智能审阅助手',scene:'风控合规',type:'pro',cat:'专业智能体 · 办公协作',desc:'条款风险识别、偏离提示与用印合规初筛，替代人工逐条比对。',tags:['按用量计费','SaaS','API'],price:'0.8 元/次',owner:'王主任',rate:98.6,grad:['#165DFF','#7B61FF']},
+  {id:2,name:'企业知识库智能问答',scene:'知识库与文档',type:'gen',cat:'通用智能体 · 知识问答',desc:'基于 RAG 多路召回与重排，带引用溯源与权限隔离，随问随答。',tags:['即点即用','包年'],price:'¥299/月',owner:'李工',rate:96.2,grad:['#00B42A','#165DFF']},
+  {id:3,name:'文档辅助起草',scene:'研发与代码',type:'pro',cat:'专业智能体 · 文档写作',desc:'按模板与素材自动生成公文、报告、方案初稿，风格统一。',tags:['按用量计费','API'],price:'0.6 元/次',owner:'张敏',rate:94.1,grad:['#FF7D00','#F53F3F']},
+  {id:4,name:'会议通知与回执催办',scene:'会议协同',type:'pro',cat:'专业智能体 · 会议管理',desc:'会前分级推送、回执自动核验、未回执分级催办，全程留痕。',tags:['按用量计费','HITL'],price:'0.5 元/次',owner:'王主任',rate:97.4,grad:['#165DFF','#00B42A']},
+  {id:5,name:'客服工单智能处理',scene:'智能客服',type:'gen',cat:'通用智能体 · 客户服务',desc:'工单自动分类、分派、草拟回复，复杂问题无缝转人工。',tags:['即点即用','SaaS'],price:'¥499/月',owner:'周洁',rate:93.5,grad:['#7B61FF','#165DFF']},
+  {id:6,name:'数据分析助手',scene:'数据分析',type:'pro',cat:'专业智能体 · 数据分析',desc:'自然语言取数、指标计算与图表生成，结论可追溯。',tags:['按用量计费','API'],price:'1.2 元/次',owner:'陈进',rate:95.0,grad:['#00B42A','#7B61FF']},
+  {id:7,name:'新人上岗助手',scene:'知识库与文档',type:'gen',cat:'通用智能体 · 培训',desc:'制度、流程、系统操作随问随答，带培训清单与进度跟踪。',tags:['即点即用','包年'],price:'¥199/月',owner:'李工',rate:95.7,grad:['#165DFF','#FF7D00']},
+  {id:8,name:'舆情监测与预警',scene:'风控合规',type:'pro',cat:'专业智能体 · 舆情',desc:'多平台品牌舆情采集、情感分析与分级预警，及时处置。',tags:['按用量计费','SaaS'],price:'2.0 元/次',owner:'周洁',rate:90.2,grad:['#F53F3F','#FF7D00']},
+  {id:9,name:'团队周报月报自动生成',scene:'研发与代码',type:'gen',cat:'通用智能体 · 总结',desc:'归集工作记录，自动生成周报月报并推送到指定群组。',tags:['即点即用','包年'],price:'¥99/月',owner:'陈进',rate:91.4,grad:['#7B61FF','#00B42A']}
+];
+let mallScene = '', mallType = 'pro';
+
+/* ============ 渲染 ============ */
+function renderScenes(){
+  document.getElementById('sceneOpts').innerHTML = SCENES.map(s=>`
+    <div class="opt ${mallScene===s?'on':''}" onclick="mallScene='${s==='全部场景'?'':s}';renderScenes();renderMall()">
+      <span class="rd"></span>${s}
+    </div>`).join('');
+}
+function renderMall(){
+  const kw = (document.getElementById('mallKw').value||'').trim();
+  const ind = document.getElementById('industry').value;
+  let list = AGENTS.filter(a=>{
+    if(mallType && a.type!==mallType) return false;
+    if(mallScene && a.scene!==mallScene) return false;
+    if(kw && !(a.name+a.scene+a.cat+a.desc).includes(kw)) return false;
+    return true;
+  });
+  const g = document.getElementById('agentGrid');
+  if(!list.length){ g.innerHTML = '<div style="grid-column:1/-1;text-align:center;color:var(--ink3);padding:50px 0">未找到匹配的智能体，试试调整筛选或 <a style="color:var(--primary);cursor:pointer" onclick="toast(\'已打开定制需求表单（原型演示）\')">提交定制需求</a></div>'; return; }
+  g.innerHTML = list.map(a=>`
+    <div class="acard">
+      <div class="ah">
+        <span class="av" style="background:linear-gradient(135deg,${a.grad[0]},${a.grad[1]})">${a.name.slice(0,1)}</span>
+        <div><b>${a.name}</b><span>${a.cat}</span></div>
+      </div>
+      <div class="ad">${a.desc}</div>
+      <div class="tags">${a.tags.map((t,i)=>`<span class="${i===0?'g':'w'}">${t}</span>`).join('')}<span>${a.rate}% 成功率</span></div>
+      <div class="afoot">
+        <span class="price"><b>${a.price}</b></span>
+        <button class="pbtn primary sm" onclick="openAgent(${a.id})">${a.type==='pro'?'按用量开通':'立即使用'}</button>
+      </div>
+    </div>`).join('');
+}
+function mallTab(t){ mallType=t; document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===t)); renderMall(); }
+function mallSearch(kw){ document.getElementById('mallKw').value=kw; location.hash='#mall'; renderMall(); }
+
+/* ============ 交互 ============ */
+function openAgent(id){
+  const a = AGENTS.find(x=>x.id===id);
+  document.getElementById('dlg').innerHTML = `
+    <h3>${a.name}</h3>
+    <div class="ds">${a.cat} · ${a.scene}</div>
+    <div class="dlist">
+      <div class="kv"><span>计费方式</span><b>${a.price}</b></div>
+      <div class="kv"><span>成功率</span><b>${a.rate}%</b></div>
+      <div class="kv"><span>责任人</span><b>${a.owner}</b></div>
+      <div class="kv"><span>能力标签</span><b>${a.tags.join(' / ')}</b></div>
+    </div>
+    <div class="df">
+      <button class="pbtn ghost" style="border:1px solid var(--line)" onclick="closeDlg()">取消</button>
+      <button class="pbtn primary" onclick="closeDlg();enterConsole()">${a.type==='pro'?'按用量开通':'立即使用'} →</button>
+    </div>`;
+  document.getElementById('mask').classList.add('show');
+}
+function closeDlg(){ document.getElementById('mask').classList.remove('show'); }
+function enterConsole(){ location.href = 'omnisynth-prototype.html'; }
+function toast(msg){
+  document.querySelectorAll('.toast').forEach(t=>t.remove());
+  const d = document.createElement('div'); d.className='toast'; d.textContent=msg; document.body.appendChild(d);
+  setTimeout(()=>d.remove(),2200);
+}
+renderScenes();
+renderMall();
+</script>
+</body>
+</html>
