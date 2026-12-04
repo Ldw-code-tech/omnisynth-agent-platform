@@ -19,130 +19,6 @@
     </div>
 
     <a-tabs v-model:active-key="activeTab" type="line" class="govern-tabs">
-      <!-- 用户与组织：左侧部门树 + 用户表格 -->
-      <a-tab-pane key="users" title="用户与组织">
-        <div class="user-layout">
-          <div class="panel dept-panel">
-            <div class="panel-h">
-              <b>组织架构</b>
-              <span class="small muted">{{ users.length }} 人</span>
-            </div>
-            <div class="panel-b tight">
-              <div class="dept-item" :class="{ active: !deptFilter }" @click="deptFilter = ''">
-                <icon-user-group />
-                <span class="flex1">全部部门</span>
-                <span class="count">{{ users.length }}</span>
-              </div>
-              <div
-                v-for="d in DEPARTMENTS"
-                :key="d"
-                class="dept-item"
-                :class="{ active: deptFilter === d }"
-                @click="deptFilter = d"
-              >
-                <icon-user />
-                <span class="flex1">{{ d }}</span>
-                <span class="count">{{ countByDept(d) }}</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-h">
-              <div class="row gap8">
-                <b>用户列表</b>
-                <span class="chip">{{ filteredUsers.length }} 人</span>
-                <span v-if="deptFilter" class="chip primary">{{ deptFilter }}</span>
-              </div>
-              <a-input v-model="userKw" size="small" placeholder="搜索姓名 / 账号" allow-clear style="width: 210px">
-                <template #prefix><icon-search /></template>
-              </a-input>
-            </div>
-            <a-table :data="filteredUsers" :pagination="false" row-key="id">
-              <template #columns>
-                <a-table-column title="姓名" data-index="name" :width="110">
-                  <template #cell="{ record }"><b>{{ record.name }}</b></template>
-                </a-table-column>
-                <a-table-column title="账号" data-index="account" :width="130">
-                  <template #cell="{ record }"><span class="mono">{{ record.account }}</span></template>
-                </a-table-column>
-                <a-table-column title="部门" data-index="department" :width="130" />
-                <a-table-column title="角色" :width="130">
-                  <template #cell="{ record }">
-                    <span class="chip primary">{{ roleName(record.role) }}</span>
-                  </template>
-                </a-table-column>
-                <a-table-column title="状态" :width="90">
-                  <template #cell="{ record }">
-                    <span class="chip" :class="record.status === '启用' ? 'success' : 'danger'">
-                      <span class="dot"></span>{{ record.status }}
-                    </span>
-                  </template>
-                </a-table-column>
-                <a-table-column title="最后登录" data-index="lastLogin" :width="160" />
-                <a-table-column title="操作" :width="100">
-                  <template #cell="{ record }">
-                    <a-button
-                      size="mini"
-                      :status="record.status === '启用' ? 'danger' : 'success'"
-                      @click="toggleUser(record.id)"
-                    >
-                      {{ record.status === '启用' ? '禁用' : '启用' }}
-                    </a-button>
-                  </template>
-                </a-table-column>
-              </template>
-            </a-table>
-          </div>
-        </div>
-      </a-tab-pane>
-
-      <!-- 角色权限：双轨权限卡片 -->
-      <a-tab-pane key="roles" title="角色权限">
-        <div class="role-notes">
-          <div class="note-card">
-            <icon-lock />
-            <div><b>最小权限</b><span>默认仅授予岗位必需能力，新增权限需走审批。</span></div>
-          </div>
-          <div class="note-card">
-            <icon-safe />
-            <div><b>临时授权</b><span>项目制授权需设定有效期，到期自动回收权限。</span></div>
-          </div>
-          <div class="note-card">
-            <icon-refresh />
-            <div><b>季度复核</b><span>每季度由 Owner 复核角色成员与权限范围并留痕。</span></div>
-          </div>
-        </div>
-
-        <div class="role-grid">
-          <div v-for="r in roles" :key="r.key" class="panel role-card">
-            <div class="role-head">
-              <div class="role-ic"><icon-lock /></div>
-              <div class="flex1">
-                <b>{{ r.name }}</b>
-                <div class="small muted">{{ r.description }}</div>
-              </div>
-              <span class="chip">{{ roleUserCount(r.key) }} 人</span>
-            </div>
-            <div class="role-body">
-              <div class="perm-col">
-                <div class="perm-title"><span class="chip success">使用权限</span></div>
-                <div class="perm-tags">
-                  <span v-for="p in r.usage" :key="p" class="chip">{{ p }}</span>
-                </div>
-              </div>
-              <div class="perm-col">
-                <div class="perm-title"><span class="chip warning">管理权限</span></div>
-                <div v-if="r.manage.length" class="perm-tags">
-                  <span v-for="p in r.manage" :key="p" class="chip">{{ p }}</span>
-                </div>
-                <div v-else class="small muted">无管理权限 · 纯使用角色</div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </a-tab-pane>
-
       <!-- 数据分级：四级可见范围与模型可用性 -->
       <a-tab-pane key="data" title="数据分级">
         <div class="level-grid">
@@ -389,49 +265,14 @@ import { Message } from '@arco-design/web-vue'
 import type { EChartsOption } from 'echarts'
 import {
   IconCheckCircle, IconDownload, IconExclamationCircle, IconInfoCircle, IconLock,
-  IconPlus, IconRefresh, IconSafe, IconSearch, IconUser, IconUserGroup
+  IconPlus, IconRefresh, IconSafe, IconSearch
 } from '@arco-design/web-vue/es/icon'
 import BaseChart from '@/components/BaseChart.vue'
 import { api } from '@/api'
-import type { AuditLog, Role, RoleKey, User } from '@/types'
-
-/* ============ 用户与组织 ============ */
-const DEPARTMENTS = ['董事会', '办公室', '信息技术部', '法务部', '人力资源部', '客户服务部', '审计部']
-
-const activeTab = ref('users')
-const users = ref<User[]>([])
-const roles = ref<Role[]>(api.roles())
-const deptFilter = ref('')
-const userKw = ref('')
-
-const filteredUsers = computed(() => {
-  const kw = userKw.value.trim()
-  return users.value.filter(u => {
-    if (deptFilter.value && u.department !== deptFilter.value) return false
-    if (kw && !(u.name + u.account).includes(kw)) return false
-    return true
-  })
-})
-
-function countByDept(dept: string) {
-  return users.value.filter(u => u.department === dept).length
-}
-
-function roleName(key: RoleKey) {
-  return roles.value.find(r => r.key === key)?.name || key
-}
-
-function roleUserCount(key: RoleKey) {
-  return users.value.filter(u => u.role === key).length
-}
-
-async function toggleUser(id: string) {
-  users.value = await api.toggleUser(id)
-  const target = users.value.find(u => u.id === id)
-  Message.success(target?.status === '启用' ? '账号已启用' : '账号已禁用，当前会话将失效')
-}
+import type { AuditLog } from '@/types'
 
 /* ============ 数据分级 ============ */
+const activeTab = ref('data')
 const DATA_LEVELS = [
   {
     level: '公开', cls: 'lv-public', chipCls: 'success', scope: '全员 / 可对外',
@@ -654,7 +495,6 @@ const riskEvents: RiskEvent[] = [
 const pendingRiskCount = computed(() => riskEvents.filter(e => e.status === '待处理').length)
 
 onMounted(async () => {
-  users.value = await api.listUsers()
   audits.value = await api.listAudits()
 })
 </script>

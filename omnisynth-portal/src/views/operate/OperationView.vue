@@ -12,67 +12,6 @@
     </div>
 
     <a-tabs v-model:active-key="activeTab" type="line">
-      <!-- 租户管理 -->
-      <a-tab-pane key="tenants" title="租户管理">
-        <div class="panel mb16">
-          <div class="panel-b tenant-summary">
-            <span class="chip primary">{{ tenants.length }} 个租户</span>
-            <span class="chip success">{{ activeTenantCount }} 个正常</span>
-            <span class="chip warning">{{ expiringCount }} 个即将到期</span>
-            <span class="chip danger">{{ disabledCount }} 个已停用</span>
-            <span class="small muted" style="margin-left: auto">席位与调用量按当前账期统计</span>
-          </div>
-        </div>
-
-        <div class="panel">
-          <a-table :data="tenants" :pagination="false" row-key="id">
-            <template #columns>
-              <a-table-column title="租户" :width="210">
-                <template #cell="{ record }">
-                  <b>{{ record.name }}</b>
-                  <div class="small muted mono">{{ record.id }}</div>
-                </template>
-              </a-table-column>
-              <a-table-column title="套餐" :width="110">
-                <template #cell="{ record }"><span class="chip primary">{{ record.plan }}</span></template>
-              </a-table-column>
-              <a-table-column title="席位使用" :width="210">
-                <template #cell="{ record }">
-                  <div class="seat-cell">
-                    <div class="bar">
-                      <i :style="{ width: seatPct(record) + '%', background: seatColor(record) }"></i>
-                    </div>
-                    <span class="small muted">{{ record.usedSeats }} / {{ record.seats }}（{{ seatPct(record) }}%）</span>
-                  </div>
-                </template>
-              </a-table-column>
-              <a-table-column title="调用量" :width="130">
-                <template #cell="{ record }"><span class="mono">{{ record.calls.toLocaleString() }}</span></template>
-              </a-table-column>
-              <a-table-column title="状态" :width="110">
-                <template #cell="{ record }">
-                  <span class="chip" :class="tenantStatusClass(record.status)">
-                    <span class="dot"></span>{{ record.status }}
-                  </span>
-                </template>
-              </a-table-column>
-              <a-table-column title="到期日" data-index="expireAt" :width="120" />
-              <a-table-column title="操作" :width="100">
-                <template #cell="{ record }">
-                  <a-button
-                    size="mini"
-                    :status="record.status === '已停用' ? 'success' : 'danger'"
-                    @click="toggleTenant(record.id)"
-                  >
-                    {{ record.status === '已停用' ? '启用' : '停用' }}
-                  </a-button>
-                </template>
-              </a-table-column>
-            </template>
-          </a-table>
-        </div>
-      </a-tab-pane>
-
       <!-- 用量报表 -->
       <a-tab-pane key="usage" title="用量报表">
         <div class="stats">
@@ -268,41 +207,10 @@ import {
 } from '@arco-design/web-vue/es/icon'
 import BaseChart from '@/components/BaseChart.vue'
 import { api } from '@/api'
-import type { Announcement, Tenant } from '@/types'
+import type { Announcement } from '@/types'
 
-const activeTab = ref('tenants')
+const activeTab = ref('usage')
 const metrics = api.metrics()
-
-/* ============ 租户管理 ============ */
-const tenants = ref<Tenant[]>([])
-
-const activeTenantCount = computed(() => tenants.value.filter(t => t.status === '正常').length)
-const expiringCount = computed(() => tenants.value.filter(t => t.status === '即将到期').length)
-const disabledCount = computed(() => tenants.value.filter(t => t.status === '已停用').length)
-
-function seatPct(t: Tenant) {
-  if (!t.seats) return 0
-  return Math.min(100, Math.round((t.usedSeats / t.seats) * 100))
-}
-
-function seatColor(t: Tenant) {
-  const pct = seatPct(t)
-  if (pct >= 90) return 'var(--danger)'
-  if (pct >= 70) return 'var(--warning)'
-  return 'var(--brand)'
-}
-
-function tenantStatusClass(status: Tenant['status']) {
-  if (status === '正常') return 'success'
-  if (status === '即将到期') return 'warning'
-  return 'danger'
-}
-
-async function toggleTenant(id: string) {
-  tenants.value = await api.toggleTenant(id)
-  const target = tenants.value.find(t => t.id === id)
-  Message.success(target?.status === '已停用' ? '租户已停用，席位与调用入口已冻结' : '租户已启用，可正常访问平台')
-}
 
 /* ============ 用量报表 ============ */
 const usageTrendOption = computed<EChartsOption>(() => ({
@@ -447,7 +355,6 @@ function viewTraining(title: string) {
 
 onMounted(async () => {
   announcements.value = await api.listAnnouncements()
-  tenants.value = await api.listTenants()
 })
 </script>
 

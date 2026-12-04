@@ -120,7 +120,7 @@ function currentActor(): string {
 }
 
 /** 统一写入审计日志：系统管理的新增/修改/停用等动作必须留痕 */
-function audit(action: string, resource: string, resourceType: string, detail = '') {
+function audit(action: string, resource: string, resourceType: AuditLog['resourceType'], detail = '') {
   db.audits.unshift({
     id: `log-${Date.now()}`,
     time: '2026-12-04 09:30',
