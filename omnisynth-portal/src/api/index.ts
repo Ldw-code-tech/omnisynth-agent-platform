@@ -75,13 +75,21 @@ function load(): MockDB {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (raw) {
       const parsed = JSON.parse(raw) as MockDB
-      // 兼容旧版本本地数据：补齐角色权限点，避免升级后菜单为空
-      parsed.roles = (parsed.roles?.length ? parsed.roles : clone(SEED_ROLES)).map(r => ({
-        ...r,
-        permissions: r.permissions?.length
-          ? r.permissions
-          : SEED_ROLES.find(s => s.key === r.key)?.permissions || []
-      }))
+      // 兼容旧版本本地数据：补齐角色权限点，并校正超级管理员内置信息
+      parsed.roles = (parsed.roles?.length ? parsed.roles : clone(SEED_ROLES)).map(r => {
+        const preset = SEED_ROLES.find(s => s.key === r.key)
+        const merged = {
+          ...r,
+          permissions: r.permissions?.length ? r.permissions : preset?.permissions || []
+        }
+        if (r.key === 'admin' && preset) {
+          merged.name = preset.name
+          merged.description = preset.description
+          merged.modules = preset.modules
+          merged.permissions = preset.permissions
+        }
+        return merged
+      })
       return parsed
     }
   } catch {
