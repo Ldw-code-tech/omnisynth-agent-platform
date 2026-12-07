@@ -3,9 +3,6 @@
     <div class="page-head">
       <div>
         <h1>知识库管理</h1>
-        <div class="desc">
-          企业知识的统一入库与检索入口 · 文档入库后自动切片、向量化，供智能体带引用回答
-        </div>
       </div>
       <div class="acts">
         <a-button type="primary" @click="openCreate">

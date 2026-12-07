@@ -3,7 +3,6 @@
     <div class="page-head">
       <div>
         <h1>运营中心</h1>
-        <div class="desc">租户经营 · 用量洞察 · SLA 履约 · 公告触达 · 培训赋能</div>
       </div>
       <div class="acts">
         <span class="chip success"><span class="dot"></span>平台运行平稳</span>
@@ -150,10 +149,6 @@
 
       <!-- 培训管理 -->
       <a-tab-pane key="training" title="培训管理">
-        <div class="notice info">
-          <icon-info-circle />
-          培训材料面向业务骨干与开发者，一期以文档 + 回放形式沉淀，二期接入课程中心与学时统计。
-        </div>
         <!-- 培训卡片：覆盖工作流编排、HITL 规范与知识库运营，展示时长、形式与适用人群 -->
         <div class="train-grid">
           <div v-for="t in TRAININGS" :key="t.title" class="panel train-card">

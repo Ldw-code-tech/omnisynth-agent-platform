@@ -3,9 +3,6 @@
     <div class="page-head">
       <div>
         <h1>模型管理</h1>
-        <div class="desc">
-          统一接入与治理外部大模型 · 按能力、合规、成本与延迟选择模型，异常时自动转移
-        </div>
       </div>
       <div class="acts">
         <span v-if="serverMode" class="chip success">LiteLLM · {{ modeLabel || '已接入' }}</span>

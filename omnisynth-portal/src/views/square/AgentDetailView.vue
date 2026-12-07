@@ -145,10 +145,6 @@
 
             <a-tab-pane key="permission" title="权限">
               <div class="tab-body">
-                <div class="notice info">
-                  <icon-lock />
-                  一期权限采用「使用轨 / 管理轨」双轨：使用轨决定谁能调用与检索，管理轨决定谁能编排、发布与授权，二者相互独立。
-                </div>
                 <div class="perm-grid">
                   <div class="perm-card">
                     <div class="perm-h"><icon-user />使用权限（使用轨）</div>

@@ -3,7 +3,6 @@
     <div class="page-head">
       <div>
         <h1>组件中心</h1>
-        <div class="desc">RAG、工具适配、HITL、安全脱敏等通用能力以组件形式复用，避免重复建设</div>
       </div>
     </div>
 

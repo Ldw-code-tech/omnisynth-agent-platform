@@ -4,7 +4,6 @@
     <div class="page-head">
       <div>
         <h1>我的工作</h1>
-        <div class="desc">会话、任务、审批与人工确认集中处理 · 一期数据来自本地 Mock，操作结果刷新后保留</div>
       </div>
       <div class="acts">
         <a-button :loading="loading" @click="refresh">
@@ -505,10 +504,10 @@ async function decideHitlAction(approved: boolean) {
     if (realHitlIds.has(task.id)) {
       await runtime.decideHitl(task.id, approved, opinion)
       await loadAll(false)
-    } else if (approved) {
-      hitlTasks.value = await api.decideHitl(task.id, true, opinion)
     } else {
-      hitlTasks.value = await api.decideHitl(task.id, false, opinion)
+      // Mock 待办：确认后同步刷新任务列表，保证「我的任务」状态与确认结果一致
+      hitlTasks.value = await api.decideHitl(task.id, approved, opinion)
+      tasks.value = await api.listTasks()
     }
     Message.success(approved ? '已确认通过，流程将继续执行' : '已驳回，已通知发起人')
   } catch (error) {

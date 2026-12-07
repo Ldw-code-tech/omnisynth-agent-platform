@@ -27,7 +27,6 @@
           >
             <component :is="iconOf(menu.icon)" class="nav-ic" />
             <span v-if="!collapsed" class="nav-t">{{ menu.title }}</span>
-            <span v-if="!collapsed && menu.badge" class="nav-badge">{{ menu.badge }}</span>
           </div>
           <!-- 二级菜单：仅在侧栏展开且分组处于打开状态时显示，当前路由高亮 -->
           <div v-if="!collapsed && menu.children && isGroupOpen(menu)" class="sub-list">
@@ -39,16 +38,9 @@
               @click="router.push(child.path)"
             >
               {{ child.title }}
-              <span v-if="child.badge" class="nav-badge">{{ child.badge }}</span>
             </div>
           </div>
         </template>
-      </div>
-
-      <!-- 侧栏页脚：一期范围与智能体/工作流数量提示，属静态运营口径 -->
-      <div v-if="!collapsed" class="sider-foot">
-        <div class="foot-line">一期 · 强基固本</div>
-        <div class="foot-sub">20 智能体 · 10 工作流</div>
       </div>
     </a-layout-sider>
 
@@ -80,10 +72,47 @@
             <template #prefix><icon-search /></template>
           </a-input>
 
-          <!-- 通知入口：一期红点为静态提示，通知中心尚未接入 -->
-          <a-badge :count="3" dot>
-            <a-button type="text" class="icon-btn"><icon-notification :size="17" /></a-button>
-          </a-badge>
+          <!-- 通知入口：汇总待人工确认、待审批与平台公告，支持未读数与标记已读 -->
+          <a-popover
+            v-model:popup-visible="noticeVisible"
+            trigger="click"
+            position="br"
+            :content-style="{ padding: 0 }"
+          >
+            <a-badge :count="unreadCount" :offset="[-2, 2]">
+              <a-button type="text" class="icon-btn" aria-label="消息通知">
+                <icon-notification :size="17" />
+              </a-button>
+            </a-badge>
+            <template #content>
+              <div class="notice-panel">
+                <div class="notice-head">
+                  <b>消息通知</b>
+                  <span class="small muted">{{ unreadCount }} 条未读</span>
+                  <a-button v-if="unreadCount" type="text" size="mini" @click="markAllRead">全部已读</a-button>
+                </div>
+                <div class="notice-list">
+                  <div v-if="noticeLoading" class="notice-empty">正在加载通知…</div>
+                  <div v-else-if="!notifications.length" class="notice-empty">暂无新的通知</div>
+                  <div
+                    v-for="n in notifications"
+                    :key="n.id"
+                    class="notice-item"
+                    :class="{ unread: !n.read }"
+                    @click="openNotice(n)"
+                  >
+                    <div class="notice-line">
+                      <span class="chip" :class="noticeClass(n.category)">{{ n.category }}</span>
+                      <span class="notice-time">{{ n.time }}</span>
+                    </div>
+                    <b class="notice-title">{{ n.title }}</b>
+                    <p class="notice-content">{{ n.content }}</p>
+                  </div>
+                </div>
+                <div class="notice-foot" @click="goWork">查看我的待办 →</div>
+              </div>
+            </template>
+          </a-popover>
 
           <!-- 用户菜单：展示身份与部门，提供返回门户、我的工作、重置演示数据与退出登录 -->
           <a-dropdown trigger="click">
@@ -125,7 +154,7 @@
  * 关键交互：菜单折叠、一级/二级导航切换、全局搜索跳转智能体广场、用户菜单退出或重置数据。
  * 一期边界：通知红点与页脚数据为静态展示；全局搜索仅按关键词跳转 /square，不聚合其他资源。
  */
-import { computed, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Message, Modal } from '@arco-design/web-vue'
 import {
@@ -135,6 +164,7 @@ import {
 } from '@arco-design/web-vue/es/icon'
 import { MENUS, filterMenus, type MenuItem } from '@/router/menus'
 import { useUserStore } from '@/stores/user'
+import type { Announcement, ApprovalTask, HitlTask } from '@/types'
 import { api } from '@/api'
 
 const route = useRoute()
@@ -147,6 +177,147 @@ const collapsed = ref(false)
 const keyword = ref('')
 // 当前展开的一级分组；默认展开创建中心，这是业务使用频率最高的模块
 const openGroups = ref<string[]>(['create'])
+
+// 路由变化时自动展开所属分组，保证直接访问子页面时父菜单可见；
+// 注意不与 isGroupOpen 的路由前缀判断叠加，否则用户手动收起后会被立即重新展开
+watch(() => route.path, (path) => {
+  const hit = MENUS.find(m => m.children?.length && (path === m.path || path.startsWith(`${m.path}/`)))
+  if (hit && !openGroups.value.includes(hit.key)) openGroups.value.push(hit.key)
+}, { immediate: true })
+
+/* ============ 站内消息通知 ============ */
+/** 通知条目：由待确认、待审批与公告实时汇总，避免维护独立通知表导致状态不一致 */
+interface NoticeItem {
+  id: string
+  category: '待确认' | '待审批' | '公告'
+  title: string
+  content: string
+  time: string
+  link: string
+  read: boolean
+}
+
+const NOTICE_READ_KEY = 'omnisynth:notifications-read'
+const noticeVisible = ref(false)
+const noticeLoading = ref(false)
+const noticeSource = reactive<{ hitl: HitlTask[]; approvals: ApprovalTask[]; announcements: Announcement[] }>({
+  hitl: [],
+  approvals: [],
+  announcements: []
+})
+const readIds = ref<Set<string>>(loadReadIds())
+
+/** 读取本地已读记录，存储异常时降级为空集合 */
+function loadReadIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem(NOTICE_READ_KEY)
+    return new Set<string>(raw ? (JSON.parse(raw) as string[]) : [])
+  } catch {
+    return new Set<string>()
+  }
+}
+
+function persistReadIds() {
+  try {
+    localStorage.setItem(NOTICE_READ_KEY, JSON.stringify([...readIds.value]))
+  } catch {
+    // 隐私模式或容量超限时静默失败，不影响页面使用
+  }
+}
+
+/** 汇总通知：待处理事项优先，公告最多展示 3 条，按时间倒序 */
+const notifications = computed<NoticeItem[]>(() => {
+  const list: NoticeItem[] = []
+  noticeSource.hitl
+    .filter(h => h.status === '待确认')
+    .forEach(h => list.push({
+      id: `hitl:${h.id}`,
+      category: '待确认',
+      title: `待人工确认：${h.title}`,
+      content: `${h.workflowName} · 申请人 ${h.applicant} · 截止 ${h.deadline}`,
+      time: h.createdAt,
+      link: '/work',
+      read: readIds.value.has(`hitl:${h.id}`)
+    }))
+  noticeSource.approvals
+    .filter(a => a.status === '待审批')
+    .forEach(a => list.push({
+      id: `approval:${a.id}`,
+      category: '待审批',
+      title: `待审批：${a.title}`,
+      content: `${a.category} · 申请人 ${a.applicant}`,
+      time: a.createdAt,
+      link: '/work',
+      read: readIds.value.has(`approval:${a.id}`)
+    }))
+  noticeSource.announcements.slice(0, 3).forEach(a => list.push({
+    id: `announce:${a.id}`,
+    category: '公告',
+    title: a.title,
+    content: a.content,
+    time: a.publishedAt,
+    link: '/operate',
+    read: readIds.value.has(`announce:${a.id}`)
+  }))
+  return list.sort((a, b) => (a.time < b.time ? 1 : -1))
+})
+
+const unreadCount = computed(() => notifications.value.filter(n => !n.read).length)
+
+/** 拉取通知数据；失败时保留上一次结果，不阻断导航 */
+async function loadNotifications() {
+  noticeLoading.value = true
+  try {
+    const [hitl, approvals, announcements] = await Promise.all([
+      api.listHitl(),
+      api.listApprovals(),
+      api.listAnnouncements()
+    ])
+    noticeSource.hitl = hitl
+    noticeSource.approvals = approvals
+    noticeSource.announcements = announcements
+  } catch {
+    // 静默降级：保留旧数据
+  } finally {
+    noticeLoading.value = false
+  }
+}
+
+function markRead(id: string) {
+  if (readIds.value.has(id)) return
+  readIds.value = new Set([...readIds.value, id])
+  persistReadIds()
+}
+
+function markAllRead() {
+  const next = new Set(readIds.value)
+  notifications.value.forEach(n => next.add(n.id))
+  readIds.value = next
+  persistReadIds()
+}
+
+function noticeClass(category: NoticeItem['category']) {
+  return category === '待确认' ? 'danger' : category === '待审批' ? 'warning' : 'primary'
+}
+
+/** 点击通知：标记已读并跳转到对应处理页面 */
+function openNotice(n: NoticeItem) {
+  markRead(n.id)
+  noticeVisible.value = false
+  router.push(n.link)
+}
+
+function goWork() {
+  noticeVisible.value = false
+  router.push('/work')
+}
+
+// 页面切换或打开通知面板时刷新，保证处理完待办后未读数及时更新
+watch(() => route.path, loadNotifications)
+watch(noticeVisible, visible => {
+  if (visible) loadNotifications()
+})
+onMounted(loadNotifications)
 
 // 按当前用户权限裁剪菜单：无权限模块不渲染，避免点击后才发现被拒绝
 const visibleMenus = computed(() => filterMenus(MENUS, user.canAccess))
@@ -173,9 +344,9 @@ function iconOf(name: string) {
   return (ICON_MAP[name] || IconApps) as never
 }
 
-/** 分组是否展开：用户手动展开过，或当前路由已落在该分组下，保证刷新后仍能定位 */
+/** 分组是否展开：仅由 openGroups 决定，路由自动展开在 watch 中完成，保证可手动收起 */
 function isGroupOpen(menu: MenuItem) {
-  return openGroups.value.includes(menu.key) || route.path.startsWith(menu.path)
+  return openGroups.value.includes(menu.key)
 }
 
 /** 一级菜单高亮：广场/工作/创建中心使用前缀匹配，确保子页面仍高亮所属模块 */
@@ -236,6 +407,9 @@ function resetDemo() {
     onOk: () => {
       // 重置会覆盖 localStorage 中的业务数据，延迟刷新让成功提示可见
       api.reset()
+      // 通知已读状态同属演示数据，一并清空
+      localStorage.removeItem(NOTICE_READ_KEY)
+      readIds.value = new Set()
       Message.success('演示数据已重置，正在刷新页面…')
       setTimeout(() => window.location.reload(), 600)
     }
@@ -276,10 +450,12 @@ function resetDemo() {
 .brand-text b { color: #fff; font-size: 14px; letter-spacing: 0.5px; }
 .brand-text span { color: #7a8ba8; font-size: 10px; letter-spacing: 1px; }
 
-.nav-scroll { flex: 1; overflow-y: auto; padding: 10px 10px 16px; }
+.nav-scroll { flex: 1; overflow-y: auto; padding: 12px 10px 18px; }
+.nav-scroll::-webkit-scrollbar { width: 4px; }
+.nav-scroll::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 2px; }
 .nav-item {
   display: flex; align-items: center; gap: 10px;
-  height: 40px; padding: 0 12px; margin-bottom: 3px;
+  height: 42px; padding: 0 12px; margin-bottom: 6px;
   border-radius: 8px; color: #a9b6cc; cursor: pointer;
   font-size: 13.5px; transition: 0.15s;
   border-left: 2px solid transparent;
@@ -292,24 +468,23 @@ function resetDemo() {
 }
 .nav-ic { width: 16px; height: 16px; flex: 0 0 16px; opacity: 0.9; }
 .nav-t { white-space: nowrap; }
-.nav-badge {
-  margin-left: auto; font-size: 10px; line-height: 16px;
-  background: #165dff; color: #fff; border-radius: 999px; padding: 0 6px;
+.sub-list {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 0 0 8px 30px; margin-top: -2px;
 }
-.sub-list { padding: 2px 0 6px 34px; }
 .sub-item {
-  font-size: 12.5px; color: #93a2ba; padding: 7px 10px;
-  border-radius: 6px; cursor: pointer; display: flex; align-items: center;
+  position: relative; display: flex; align-items: center;
+  height: 32px; padding: 0 10px;
+  font-size: 12.5px; color: #93a2ba;
+  border-radius: 6px; cursor: pointer; transition: 0.15s;
+}
+.sub-item::before {
+  content: ''; position: absolute; left: -14px; top: 50%;
+  width: 6px; height: 1px; background: rgba(255, 255, 255, 0.14);
 }
 .sub-item:hover { background: rgba(255, 255, 255, 0.05); color: #fff; }
 .sub-item.active { color: #fff; background: rgba(22, 93, 255, 0.16); }
-
-.sider-foot {
-  padding: 12px 18px; border-top: 1px solid rgba(255, 255, 255, 0.06);
-  flex: 0 0 auto;
-}
-.foot-line { color: #c9d4e6; font-size: 11.5px; }
-.foot-sub { color: #6c7d99; font-size: 10.5px; margin-top: 2px; }
+.sub-item.active::before { background: #4d8dff; }
 
 .app-header {
   height: 60px; background: #fff; border-bottom: 1px solid var(--line);
@@ -321,12 +496,43 @@ function resetDemo() {
 .global-search { width: 260px; }
 .global-search :deep(.arco-input-wrapper) { background: #f5f6f8; border-color: transparent; }
 .icon-btn { color: var(--ink-2); }
+
+/* 消息通知面板 */
+.notice-panel { width: 360px; display: flex; flex-direction: column; }
+.notice-head {
+  display: flex; align-items: center; gap: 8px;
+  padding: 10px 14px; border-bottom: 1px solid var(--line-2);
+}
+.notice-head b { font-size: 13px; }
+.notice-head .small { flex: 1; }
+.notice-list { max-height: 340px; overflow-y: auto; }
+.notice-empty { padding: 32px 0; text-align: center; color: var(--ink-3); font-size: 12.5px; }
+.notice-item {
+  padding: 10px 14px; border-bottom: 1px solid var(--line-2);
+  cursor: pointer; transition: background 0.15s;
+}
+.notice-item:hover { background: #f7f8fa; }
+.notice-item.unread { background: #f2f7ff; }
+.notice-item.unread:hover { background: #e9f2ff; }
+.notice-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.notice-time { font-size: 10.5px; color: var(--ink-3); }
+.notice-title { display: block; font-size: 12.5px; margin: 6px 0 3px; }
+.notice-content {
+  font-size: 11.5px; line-height: 1.6; color: var(--ink-3);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.notice-foot {
+  padding: 9px 14px; text-align: center; font-size: 12px;
+  color: var(--brand); cursor: pointer; border-top: 1px solid var(--line-2);
+}
+.notice-foot:hover { background: #f7f8fa; }
+
 .user-box { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .user-meta { display: flex; flex-direction: column; line-height: 1.25; }
 .user-meta b { font-size: 12.5px; }
 .user-meta span { font-size: 10.5px; color: var(--ink-3); }
 
-.app-content { padding: 18px 20px 28px; overflow-y: auto; height: calc(100vh - 60px); }
+.app-content { padding: 20px 24px 32px; overflow-y: auto; height: calc(100vh - 60px); }
 
 @media (max-width: 1280px) {
   .global-search { width: 190px; }

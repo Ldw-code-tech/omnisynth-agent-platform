@@ -81,7 +81,8 @@ public class SquareService {
     /** 用量排行：按运行次数倒序取前 N 个已上线流程 */
     @Transactional(readOnly = true)
     public List<RankingItemDto> rankings(int limit) {
-        List<WorkflowCardDto> cards = workflowService.list("已上线", null, null);
+        // workflowService.list 返回不可变列表，必须复制后再排序，否则会抛 UnsupportedOperationException
+        List<WorkflowCardDto> cards = new ArrayList<>(workflowService.list("已上线", null, null));
         cards.sort(Comparator.comparingLong(WorkflowCardDto::runs).reversed());
         List<RankingItemDto> result = new ArrayList<>();
         int max = Math.min(Math.max(limit, 1), 50);

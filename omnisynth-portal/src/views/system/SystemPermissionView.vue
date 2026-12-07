@@ -11,7 +11,6 @@
     <div class="page-head">
       <div>
         <h1>权限管理</h1>
-        <div class="desc">按角色分配菜单、使用与管理权限；系统管理权限仅超级管理员拥有。</div>
       </div>
       <div class="acts">
         <span class="chip primary">权限点 {{ permissions.length }} 个</span>

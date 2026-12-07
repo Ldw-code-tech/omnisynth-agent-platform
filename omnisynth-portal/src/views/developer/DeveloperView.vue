@@ -3,20 +3,11 @@
     <div class="page-head">
       <div>
         <h1>开发者中心</h1>
-        <div class="desc">第三方智能体纳管与准入审核 · 规范接入、灰度上架、全程留痕</div>
       </div>
       <div class="acts">
         <span class="chip primary">PRD 4.2.11</span>
         <span class="chip">一期 · 纳管视图</span>
       </div>
-    </div>
-
-    <div class="notice info">
-      <icon-info-circle />
-      <span>
-        <b>一期边界：</b>开发者中心仅提供第三方智能体纳管视图与审核入口；
-        开发者注册、沙箱环境、计量计费、分润结算属于三期能力，本期不开放。
-      </span>
     </div>
 
     <!-- 指标卡：接入应用、待审核、灰度上架与平均成功率，反映第三方生态的接入与运行质量 -->

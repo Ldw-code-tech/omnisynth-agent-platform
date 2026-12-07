@@ -11,7 +11,6 @@
     <div class="page-head">
       <div>
         <h1>用户管理</h1>
-        <div class="desc">维护平台账号、所属租户与角色；系统管理权限仅超级管理员拥有。</div>
       </div>
       <div class="acts">
         <a-button type="primary" @click="openCreate">

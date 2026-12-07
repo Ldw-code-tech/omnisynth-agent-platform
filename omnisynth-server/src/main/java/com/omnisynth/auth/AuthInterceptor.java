@@ -9,6 +9,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 
 /**
@@ -47,6 +48,10 @@ public class AuthInterceptor implements HandlerInterceptor {
 
         if (!properties.getAuth().isEnabled()) {
             String actor = request.getHeader(ACTOR_HEADER);
+            if (actor != null && !actor.isBlank()) {
+                // 前端对中文操作人做了 URL 编码，这里解码还原，避免审计日志出现乱码
+                actor = URLDecoder.decode(actor, StandardCharsets.UTF_8);
+            }
             ActorContext.set(actor == null || actor.isBlank() ? DEFAULT_DEV_ACTOR : actor);
             return true;
         }

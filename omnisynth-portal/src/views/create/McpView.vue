@@ -3,9 +3,6 @@
     <div class="page-head">
       <div>
         <h1>MCP 服务网关</h1>
-        <div class="desc">
-          统一纳管企业系统能力 · 通过 MCP 标准协议把工具安全地提供给智能体与工作流
-        </div>
       </div>
       <div class="acts">
         <a-button type="primary" @click="openRegister">

@@ -11,7 +11,6 @@
     <div class="page-head">
       <div>
         <h1>角色管理</h1>
-        <div class="desc">维护角色职责与菜单授权；细粒度权限点请前往「权限管理」。</div>
       </div>
       <div class="acts">
         <a-button @click="router.push('/system/permissions')">

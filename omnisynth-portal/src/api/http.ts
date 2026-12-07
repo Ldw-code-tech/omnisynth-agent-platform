@@ -75,7 +75,8 @@ export async function request<T>(path: string, init: Omit<RequestInit, 'body'> &
   const token = getToken()
   if (token) headers.Authorization = `Bearer ${token}`
   const actor = actorHeader()
-  if (actor) headers['X-Actor'] = actor
+  // HTTP 头仅允许 ISO-8859-1，中文操作人需先做 URL 编码，后端再解码还原
+  if (actor) headers['X-Actor'] = encodeURIComponent(actor)
 
   let body = init.body as BodyInit | undefined
   if (init.body !== undefined && typeof init.body !== 'string') {

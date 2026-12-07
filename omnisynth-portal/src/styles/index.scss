@@ -63,10 +63,10 @@ h1, h2, h3, h4 { margin: 0; }
 /* 页面标题区 */
 .page-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 16px;
+  margin-bottom: 20px;
 }
 .page-head h1 { font-size: 20px; font-weight: 600; letter-spacing: 0.2px; }
 .page-head .desc { color: var(--ink-3); font-size: 12.5px; margin-top: 5px; }

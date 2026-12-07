@@ -356,11 +356,19 @@ export const api = {
   async listHitl(): Promise<HitlTask[]> { return delay(db.hitl) },
   async listApprovals(): Promise<ApprovalTask[]> { return delay(db.approvals) },
 
-  /** HITL 确认/驳回：状态流转并补写审计日志 */
+  /** HITL 确认/驳回：状态流转并补写审计日志，同时同步关联的工作流任务状态 */
   async decideHitl(id: string, approved: boolean, opinion: string): Promise<HitlTask[]> {
     const t = db.hitl.find(x => x.id === id)
     if (t) {
       t.status = approved ? '已确认' : '已驳回'
+      // 同一工作流下处于「待确认」的任务需随人工确认结果流转：
+      // 通过则继续执行，驳回则终止并标记失败，避免任务列表状态与确认结果不一致
+      db.tasks.forEach(task => {
+        if (task.workflowName === t.workflowName && task.status === '待确认') {
+          task.status = approved ? '运行中' : '失败'
+          task.currentNode = approved ? '人工确认通过' : '人工驳回终止'
+        }
+      })
       db.audits.unshift({
         id: `log-${Date.now()}`, time: '2026-12-04 09:31', actor: '刘董',
         action: approved ? 'HITL 确认通过' : 'HITL 驳回', resource: t.title,

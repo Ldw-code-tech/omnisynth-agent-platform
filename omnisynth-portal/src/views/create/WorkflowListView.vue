@@ -3,7 +3,6 @@
     <div class="page-head">
       <div>
         <h1>工作流编排</h1>
-        <div class="desc">流程即智能体：把触发、智能体、模型、工具、分支、人工确认与输出串成可运行、可留痕的 DAG</div>
       </div>
       <div class="acts">
         <a-button @click="openDrafts">
@@ -13,12 +12,6 @@
           <template #icon><icon-plus /></template>新建工作流
         </a-button>
       </div>
-    </div>
-
-    <!-- 统一纳管说明：工作流与智能体共用同一套生命周期、版本与 HITL 治理口径 -->
-    <div class="notice info">
-      <icon-info-circle />
-      流程即智能体，统一纳管：工作流与智能体复用同一份生命周期状态（草稿 / 待审核 / 灰度中 / 已上线 / 已下线）、版本链与人工确认（HITL）策略。
     </div>
 
     <!-- 指标概览：流程总数、已上线、灰度中与平均成功率，用于判断流程资产运行健康度 -->

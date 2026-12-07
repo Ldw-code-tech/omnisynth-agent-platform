@@ -12,10 +12,6 @@
     <div class="welcome panel">
       <div class="w-left">
         <div class="hello">{{ greeting }}，{{ user.name || '同事' }}</div>
-        <div class="hello-sub">
-          当前身份 <b>{{ user.roleName }}</b> · {{ user.department }}。
-          一期已上线 {{ metrics.agentsOnline }} 个智能体、{{ metrics.workflowsOnline }} 条工作流。
-        </div>
         <!-- 高频动作：编排工作流仅对有创建权限的角色展示 -->
         <div class="quick-actions">
           <a-button type="primary" @click="router.push('/square')">

@@ -11,11 +11,6 @@
     <div class="page-head">
       <div>
         <h1>智能体广场</h1>
-        <div class="desc">
-          {{ assetType === 'agent'
-            ? `统一门户与分类检索，找得到、用得上 · 一期已上线 ${agents.length} 个智能体，覆盖 9 大业务域`
-            : `流程即智能体 · 工作流广场支持检索、订阅与真实发起执行（共 ${workflowCards.length} 条可见流程）` }}
-        </div>
       </div>
       <!-- 视图切换 + 创建入口：创建按钮仅对有创建权限的角色展示 -->
       <div class="acts">
@@ -35,12 +30,6 @@
           <template #icon><icon-plus /></template>新建工作流
         </a-button>
       </div>
-    </div>
-
-    <!-- 场景库规模与 HITL 合规提示：高风险动作需人工确认 -->
-    <div class="notice info">
-      <icon-info-circle />
-      平台场景库共 9 大类 · 57 个应用场景；命中高风险动作（用印 / 派单 / 发布 / 资金 / 合规初筛）将强制插入「人工确认」节点。
     </div>
 
     <div class="square-grid">
@@ -468,12 +457,16 @@ async function loadWorkflows() {
     return
   }
   try {
-    const [cards, ranks] = await Promise.all([
+    // 卡片与排行榜相互独立：排行榜失败时仍应展示工作流卡片，避免整块广场空白
+    const [cards, ranks] = await Promise.allSettled([
       runtime.listWorkflowSquare({}),
       runtime.rankings(5)
     ])
-    workflowCards.value = cards
-    workflowRankings.value = ranks
+    if (cards.status === 'fulfilled') workflowCards.value = cards.value
+    if (ranks.status === 'fulfilled') workflowRankings.value = ranks.value
+    if (cards.status === 'rejected') {
+      Message.warning((cards.reason as Error)?.message || '工作流广场加载失败')
+    }
   } catch (error) {
     Message.warning((error as Error).message || '工作流广场加载失败')
   } finally {

@@ -4,7 +4,6 @@
     <div class="page-head">
       <div>
         <h1>智能体创建</h1>
-        <div class="desc">创建中心 · 智能体元数据统一管理，编排能力在「智能体工作台」完成</div>
       </div>
       <div class="acts">
         <a-radio-group v-model="viewMode" type="button" size="small">
@@ -15,12 +14,6 @@
           <template #icon><icon-plus /></template>新建智能体
         </a-button>
       </div>
-    </div>
-
-    <!-- 一期边界说明：避免业务方误以为本页能完成编排 -->
-    <div class="notice info">
-      <icon-info-circle />
-      一期窄边界：本页仅管理智能体元数据（名称、业务域、形态、优先级、责任人等），Prompt 编排、模型选择、工具挂载与知识库绑定统一在「智能体工作台」内完成。
     </div>
 
     <!-- 头部指标：总数 / 已上线 / 灰度中 / 草稿，用于判断创建中心的产出与上线节奏 -->

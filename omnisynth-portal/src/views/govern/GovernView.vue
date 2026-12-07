@@ -3,19 +3,10 @@
     <div class="page-head">
       <div>
         <h1>治理中心</h1>
-        <div class="desc">使用权限 / 管理权限双轨模型 · 最小权限、临时授权、季度复核</div>
       </div>
       <div class="acts">
         <span class="chip primary"><span class="dot"></span>一期治理范围：用户 / 角色 / 数据 / 密钥 / 审计</span>
       </div>
-    </div>
-
-    <div class="notice info">
-      <icon-info-circle />
-      <span>
-        平台采用「<b>使用权限</b> + <b>管理权限</b>」双轨模型：使用轨决定能调用哪些智能体与知识，
-        管理轨决定能配置哪些资源；两轨独立授予、分别审计，默认最小权限，临时授权到期自动回收。
-      </span>
     </div>
 
     <a-tabs v-model:active-key="activeTab" type="line" class="govern-tabs">

@@ -11,7 +11,6 @@
     <div class="page-head">
       <div>
         <h1>租户管理</h1>
-        <div class="desc">统一维护组织租户、套餐、席位与到期状态；仅超级管理员可操作。</div>
       </div>
       <div class="acts">
         <a-button type="primary" @click="openCreate">

@@ -3,18 +3,10 @@
     <div class="page-head">
       <div>
         <h1>原子组件库</h1>
-        <div class="desc">
-          最小可复用能力单元 · 按四类分组提供调用测试，帮助开发者快速验证输入输出
-        </div>
       </div>
       <div class="acts">
         <span class="chip primary">共 {{ atoms.length }} 个原子组件</span>
       </div>
-    </div>
-
-    <div class="notice info">
-      <icon-info-circle />
-      原子组件只做单一职责：知识问答负责检索与引用，内容生成负责文本/多模态产出，审核检测负责风险识别，数据分析负责计算与报告。
     </div>
 
     <!-- 分类页签：四类能力分组，标题附带该分类的组件数量，空分类给出占位提示 -->
