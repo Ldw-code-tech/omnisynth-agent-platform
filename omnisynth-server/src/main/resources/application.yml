@@ -1,0 +1,90 @@
+# =============================================================================
+# 万象智合 OmniSynth 服务端 · 主配置
+# -----------------------------------------------------------------------------
+# 配置原则（按生产环境标准组织，部署时只改环境变量，不改代码）：
+#   1. 所有可变项使用 ${ENV:默认值} 形式，本地可直接启动，生产由环境变量注入；
+#   2. 连接串、账号、密钥一律不硬编码，禁止提交到版本库；
+#   3. dev / prod 两套 profile 只覆盖基础设施差异，业务参数保持同一口径。
+# =============================================================================
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+  compression:
+    enabled: true
+
+spring:
+  application:
+    name: omnisynth-server
+  profiles:
+    # 本地默认 dev（H2，零依赖启动）；部署时设置 SPRING_PROFILES_ACTIVE=prod
+    active: ${SPRING_PROFILES_ACTIVE:dev}
+  jackson:
+    time-zone: Asia/Shanghai
+    date-format: yyyy-MM-dd HH:mm:ss
+    default-property-inclusion: non_null
+  mvc:
+    async:
+      # SSE 长连接需要更长的异步超时，避免浏览器端频繁重连
+      request-timeout: 120000
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+# -----------------------------------------------------------------------------
+# 平台自有配置
+# -----------------------------------------------------------------------------
+omnisynth:
+  seed:
+    # 首次启动写入演示账号与 10 条工作流；已有数据后自动跳过
+    enabled: ${OMNI_SEED_ENABLED:true}
+  auth:
+    # 开发态关闭强制鉴权，前端可无感联调；生产态必须置为 true
+    enabled: ${OMNI_AUTH_ENABLED:false}
+    # Token 有效期（分钟），生产环境建议由 Redis 托管并支持主动失效
+    token-ttl-minutes: ${OMNI_TOKEN_TTL:720}
+  engine:
+    # 节点模拟耗时（毫秒）：二期接入真实 Dify/LangGraph 后由真实节点耗时取代
+    node-delay-ms: ${OMNI_NODE_DELAY_MS:350}
+    # 线程池大小：执行任务与 HTTP 线程隔离，避免长流程占满 Web 线程
+    executor-core-size: ${OMNI_EXECUTOR_CORE:8}
+    executor-max-size: ${OMNI_EXECUTOR_MAX:32}
+    executor-queue-capacity: ${OMNI_EXECUTOR_QUEUE:200}
+    # 单节点默认最大重试次数
+    default-max-retries: ${OMNI_DEFAULT_RETRIES:1}
+    # 单节点默认超时（秒）
+    default-timeout-seconds: ${OMNI_DEFAULT_TIMEOUT:60}
+  cors:
+    allowed-origins: ${OMNI_CORS_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
+  # P2-B 知识库：默认关键词检索，接入向量库后开启 vector-enabled
+  knowledge:
+    vector-enabled: ${OMNI_KB_VECTOR_ENABLED:false}
+    chunk-size: ${OMNI_KB_CHUNK_SIZE:300}
+    chunk-overlap: ${OMNI_KB_CHUNK_OVERLAP:60}
+    default-top-k: ${OMNI_KB_TOP_K:5}
+    max-top-k: ${OMNI_KB_MAX_TOP_K:20}
+  # P2-C MCP 网关：限流、熔断与调用超时
+  mcp:
+    call-timeout-ms: ${OMNI_MCP_TIMEOUT:8000}
+    rate-limit-per-second: ${OMNI_MCP_RATE_LIMIT:20}
+    breaker-threshold: ${OMNI_MCP_BREAKER_THRESHOLD:5}
+    breaker-open-seconds: ${OMNI_MCP_BREAKER_OPEN:30}
+    allow-real-calls: ${OMNI_MCP_ALLOW_REAL:true}
+  # P2-D 模型路由：对接 LiteLLM OpenAI 兼容网关
+  llm:
+    mode: ${OMNI_LLM_MODE:auto}
+    base-url: ${OMNI_LLM_BASE_URL:http://127.0.0.1:4000}
+    api-key-ref: ${OMNI_LLM_KEY_REF:env:LITELLM_API_KEY}
+    default-model: ${OMNI_LLM_DEFAULT_MODEL:deepseek-v3}
+    timeout-ms: ${OMNI_LLM_TIMEOUT:20000}
+    max-tokens: ${OMNI_LLM_MAX_TOKENS:1024}
+    temperature: ${OMNI_LLM_TEMPERATURE:0.3}
+    mock-latency-ms: ${OMNI_LLM_MOCK_LATENCY:180}
+    fallback-enabled: ${OMNI_LLM_FALLBACK:true}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: when_authorized

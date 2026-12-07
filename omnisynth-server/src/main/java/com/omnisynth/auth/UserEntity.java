@@ -1,0 +1,60 @@
+package com.omnisynth.auth;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import lombok.Getter;
+import lombok.Setter;
+
+import java.time.LocalDateTime;
+
+/**
+ * 平台用户。
+ *
+ * <p>表名使用 {@code os_user} 前缀：避免与数据库保留字 user 冲突，同时为后续
+ * 多租户表统一前缀（os_*）预留规范。密码只存加盐哈希，永不落明文。</p>
+ */
+@Getter
+@Setter
+@Entity
+@Table(name = "os_user")
+public class UserEntity {
+
+    @Id
+    @Column(length = 40)
+    private String id;
+
+    @Column(nullable = false, length = 40)
+    private String name;
+
+    /** 登录账号，全局唯一（租户内唯一策略在 P2-K 多租户中落地） */
+    @Column(nullable = false, unique = true, length = 60)
+    private String account;
+
+    /** 密码哈希：SHA-256(salt + password) */
+    @Column(nullable = false, length = 128)
+    private String passwordHash;
+
+    /** 密码盐值，每个用户独立 */
+    @Column(nullable = false, length = 64)
+    private String salt;
+
+    /** 角色：admin / developer / user / operator / auditor */
+    @Column(nullable = false, length = 30)
+    private String role;
+
+    @Column(length = 60)
+    private String department;
+
+    /** 账号状态：启用 / 禁用 */
+    @Column(nullable = false, length = 10)
+    private String status = "启用";
+
+    @Column(length = 40)
+    private String tenantId;
+
+    private LocalDateTime lastLogin;
+
+    private LocalDateTime createdAt;
+}

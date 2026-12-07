@@ -1,0 +1,79 @@
+# =============================================================================
+# 万象智合 OmniSynth · 生产依赖编排
+# -----------------------------------------------------------------------------
+# 二期首批（P2-A / P2-G）开发态使用内置 H2，无需启动本文件；
+# 部署到测试/生产环境时按需启动本编排，并通过环境变量注入连接信息：
+#
+#   docker compose up -d mysql
+#   set SPRING_PROFILES_ACTIVE=prod
+#   set SPRING_DATASOURCE_URL=jdbc:mysql://127.0.0.1:3306/omnisynth?...
+#   java -jar omnisynth-server.jar
+#
+# Redis / RabbitMQ 为运行引擎分布式扩展预留：跨实例事件广播、异步节点队列。
+# 当前版本以单实例线程池 + SSE 完成闭环，启动它们不会影响服务。
+# =============================================================================
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: omnisynth-mysql
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+08:00
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root-change-me}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-omnisynth}
+      MYSQL_USER: ${MYSQL_USER:-omnisynth}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-omnisynth-change-me}
+      TZ: Asia/Shanghai
+    ports:
+      - "${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./deploy/mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${MYSQL_ROOT_PASSWORD:-root-change-me}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # 预留：登录令牌、分布式锁、跨实例执行事件广播（P2-A 扩展）
+  redis:
+    image: redis:7-alpine
+    container_name: omnisynth-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # 预留：长流程异步节点队列与失败重投（P2-A 扩展）
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: omnisynth-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-omnisynth}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-omnisynth-change-me}
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_CONSOLE_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+
+volumes:
+  mysql-data:
+  redis-data:
+  rabbitmq-data:

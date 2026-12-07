@@ -1,0 +1,44 @@
+# =============================================================================
+# 生产态配置（SPRING_PROFILES_ACTIVE=prod 激活）
+# -----------------------------------------------------------------------------
+# 部署时只需要提供以下环境变量，无需修改任何代码：
+#   SPRING_DATASOURCE_URL      例：jdbc:mysql://mysql:3306/omnisynth?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+#   SPRING_DATASOURCE_USERNAME 数据库账号
+#   SPRING_DATASOURCE_PASSWORD 数据库密码
+#   OMNI_AUTH_ENABLED          true（生产必须开启）
+#   OMNI_CORS_ORIGINS          前端域名，多个用逗号分隔
+#
+# 说明：Redis / RabbitMQ 作为运行引擎的分布式扩展（跨实例事件广播、异步节点队列）
+# 在后续工作流中接入；当前版本以单实例线程池 + SSE 完成可运行闭环，
+# 对应配置项已在 docker-compose.yml 与 docs 中预留。
+# =============================================================================
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://127.0.0.1:3306/omnisynth?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    username: ${SPRING_DATASOURCE_USERNAME:omnisynth}
+    password: ${SPRING_DATASOURCE_PASSWORD:change-me}
+    hikari:
+      # 连接池按生产标准配置，可根据实际并发压测调整
+      maximum-pool-size: ${DB_POOL_MAX:30}
+      minimum-idle: ${DB_POOL_MIN:5}
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+      pool-name: omnisynth-hikari
+  jpa:
+    hibernate:
+      # 首次部署用 update 自动建表；DBA 审核 DDL 后可改为 validate 锁定表结构
+      ddl-auto: ${JPA_DDL_AUTO:update}
+    open-in-view: false
+    show-sql: false
+  h2:
+    console:
+      enabled: false
+
+logging:
+  level:
+    root: info
+    com.omnisynth: info
+  file:
+    name: ${LOG_PATH:./logs}/omnisynth-server.log

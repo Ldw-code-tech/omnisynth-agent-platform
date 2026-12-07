@@ -1,0 +1,58 @@
+package com.omnisynth.model;
+
+import com.omnisynth.common.ApiResult;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+/**
+ * 模型路由接口（P2-D）。
+ *
+ * <p>模型管理页与工作流调试共用：台账、启停、接入测试、试跑与指标统计。
+ * 试跑支持携带知识库 ID，用于验证「模型 + 知识检索」的 RAG 链路。</p>
+ */
+@RestController
+@RequestMapping("/api/v1/models")
+public class ModelController {
+
+    private final ModelRouterService routerService;
+
+    public ModelController(ModelRouterService routerService) {
+        this.routerService = routerService;
+    }
+
+    /** 模型清单（按优先级升序） */
+    @GetMapping
+    public ApiResult<List<ModelDtos.ModelView>> list() {
+        return ApiResult.ok(routerService.list());
+    }
+
+    /** 启用 / 禁用模型 */
+    @PostMapping("/{id}/toggle")
+    public ApiResult<List<ModelDtos.ModelView>> toggle(@PathVariable String id) {
+        return ApiResult.ok(routerService.toggle(id));
+    }
+
+    /** 接入测试：检查 LiteLLM 连通性 */
+    @PostMapping("/ping")
+    public ApiResult<ModelDtos.PingResult> ping() {
+        return ApiResult.ok(routerService.ping());
+    }
+
+    /** 试跑：可指定模型、提示、知识库与 TopK */
+    @PostMapping("/test")
+    public ApiResult<ModelDtos.ChatResult> test(@RequestBody ModelDtos.ChatRequest request) {
+        return ApiResult.ok(routerService.test(request));
+    }
+
+    /** 路由总览指标 */
+    @GetMapping("/stats")
+    public ApiResult<ModelDtos.StatsView> stats() {
+        return ApiResult.ok(routerService.stats());
+    }
+}

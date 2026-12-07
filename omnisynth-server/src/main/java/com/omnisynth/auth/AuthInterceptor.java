@@ -1,0 +1,88 @@
+package com.omnisynth.auth;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.omnisynth.common.ActorContext;
+import com.omnisynth.common.ApiResult;
+import com.omnisynth.config.OmniProperties;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.stereotype.Component;
+import org.springframework.web.servlet.HandlerInterceptor;
+
+import java.nio.charset.StandardCharsets;
+
+/**
+ * 鉴权拦截器。
+ *
+ * <p>两条路径：</p>
+ * <ul>
+ *   <li>开发态（auth.enabled=false）：允许直接联调，操作人取请求头 X-Actor，
+ *       缺省为「王主任」，便于前端在未接入登录时也能写审计留痕；</li>
+ *   <li>生产态（auth.enabled=true）：必须携带 {@code Authorization: Bearer <token>}，
+ *       校验失败返回 401，并把操作人写入上下文供业务层使用。</li>
+ * </ul>
+ */
+@Component
+public class AuthInterceptor implements HandlerInterceptor {
+
+    private static final String ACTOR_HEADER = "X-Actor";
+    private static final String DEFAULT_DEV_ACTOR = "王主任";
+
+    private final OmniProperties properties;
+    private final TokenStore tokenStore;
+    private final ObjectMapper objectMapper;
+
+    public AuthInterceptor(OmniProperties properties, TokenStore tokenStore, ObjectMapper objectMapper) {
+        this.properties = properties;
+        this.tokenStore = tokenStore;
+        this.objectMapper = objectMapper;
+    }
+
+    @Override
+    public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
+        // 预检请求直接放行，否则浏览器跨域会被拦截
+        if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
+            return true;
+        }
+
+        if (!properties.getAuth().isEnabled()) {
+            String actor = request.getHeader(ACTOR_HEADER);
+            ActorContext.set(actor == null || actor.isBlank() ? DEFAULT_DEV_ACTOR : actor);
+            return true;
+        }
+
+        String token = extractToken(request);
+        var session = tokenStore.resolve(token);
+        if (session.isEmpty()) {
+            writeUnauthorized(response, "登录状态已失效，请重新登录");
+            return false;
+        }
+        ActorContext.set(session.get().name());
+        // 把用户信息挂到请求属性，Controller 需要时可直接读取
+        request.setAttribute("omni.userId", session.get().userId());
+        request.setAttribute("omni.role", session.get().role());
+        return true;
+    }
+
+    @Override
+    public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
+        // 必须清理，避免 Tomcat 线程复用时把上一个请求的操作人带给下一个请求
+        ActorContext.clear();
+    }
+
+    private String extractToken(HttpServletRequest request) {
+        String header = request.getHeader("Authorization");
+        if (header != null && header.startsWith("Bearer ")) {
+            return header.substring(7).trim();
+        }
+        // SSE 场景 EventSource 无法自定义请求头，允许通过查询参数传 Token
+        return request.getParameter("token");
+    }
+
+    private void writeUnauthorized(HttpServletResponse response, String message) throws Exception {
+        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        response.setContentType("application/json;charset=UTF-8");
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.getWriter().write(objectMapper.writeValueAsString(ApiResult.fail(401, message)));
+    }
+}
