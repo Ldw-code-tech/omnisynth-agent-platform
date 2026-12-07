@@ -229,6 +229,10 @@ export interface McpService {
   endpoint?: string
   description?: string
   updatedAt?: string
+  /** 健康状态：由手动体检或定时巡检刷新 */
+  healthStatus?: '健康' | '异常' | '未知'
+  lastHealthAt?: string
+  healthLatency?: number
 }
 
 /** 用户与 RBAC */
@@ -494,6 +498,8 @@ export interface KnowledgeDocView {
   status: string
   chunks: number
   uploadedAt: string
+  /** 解析失败原因：仅在状态为「失败」时由后端返回 */
+  errorMessage?: string
 }
 
 /** 检索命中片段：带引用来源（文档名 + 切片序号） */
@@ -540,6 +546,16 @@ export interface McpInvokeResult {
   result: unknown
   error?: string
   traceId: string
+}
+
+/** MCP 服务健康检查结果 */
+export interface McpHealthResult {
+  serviceId: string
+  ok: boolean
+  status: '健康' | '异常' | '未知'
+  latencyMs: number
+  message: string
+  checkedAt: string
 }
 
 /** MCP 网关总览指标 */

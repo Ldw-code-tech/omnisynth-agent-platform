@@ -47,4 +47,14 @@ public class KnowledgeChunkEntity {
     /** 关键词，逗号分隔，用于关键词检索加权 */
     @Column(columnDefinition = "TEXT")
     private String keywords;
+
+    /**
+     * 向量化结果：JSON 数组文本（如 [0.12,-0.03,...]）。
+     *
+     * <p>演示环境使用内存向量 + 余弦相似度检索，不依赖 Milvus / pgvector；
+     * 接入外部向量库后，本字段可替换为向量 ID，检索走 ANN 查询。
+     * 为空表示该切片尚未完成向量化，由启动补齐或异步入库任务回填。</p>
+     */
+    @Column(columnDefinition = "TEXT")
+    private String embedding;
 }

@@ -3,6 +3,7 @@ package com.omnisynth;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.scheduling.annotation.EnableAsync;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
  * 万象智合 OmniSynth 服务端启动类。
@@ -11,6 +12,7 @@ import org.springframework.scheduling.annotation.EnableAsync;
  * 与 P2-G 广场补全（工作流广场、我的草稿、用量排行、订阅）。</p>
  */
 @EnableAsync
+@EnableScheduling
 @SpringBootApplication
 public class OmniSynthApplication {
 

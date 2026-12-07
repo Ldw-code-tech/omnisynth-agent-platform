@@ -63,7 +63,7 @@
         :loading="loading"
         :pagination="false"
         row-key="id"
-        :scroll="{ x: 1180 }"
+        :scroll="{ x: 1280 }"
       >
         <template #columns>
           <a-table-column title="服务名" :width="210">
@@ -95,6 +95,13 @@
               >
             </template>
           </a-table-column>
+          <a-table-column title="健康" :width="95">
+            <template #cell="{ record }">
+              <span class="chip" :class="healthClass(record.healthStatus)">
+                <span class="dot"></span>{{ record.healthStatus || '未知' }}
+              </span>
+            </template>
+          </a-table-column>
           <a-table-column title="调用量" :width="100">
             <template #cell="{ record }"
               ><span class="mono">{{ record.calls.toLocaleString() }}</span></template
@@ -108,9 +115,11 @@
               ><span class="mono">{{ record.p95 }} ms</span></template
             >
           </a-table-column>
-          <a-table-column title="操作" :width="210" fixed="right">
+          <a-table-column title="操作" :width="260" fixed="right">
             <template #cell="{ record }">
               <a-link @click="openDrawer(record.id, 'debug')">调试台</a-link>
+              <a-divider direction="vertical" />
+              <a-link @click="checkHealth(record)">体检</a-link>
               <a-divider direction="vertical" />
               <a-link @click="openDrawer(record.id, 'tools')">工具清单</a-link>
               <a-divider direction="vertical" />
@@ -285,6 +294,32 @@ function statusClass(s: McpService['status']): string {
 /** 鉴权方式配色：OAuth2 主色、mTLS 紫色、API Key 青色，仅用于视觉区分 */
 function authClass(a: McpService['auth']): string {
   return a === 'OAuth2' ? 'primary' : a === 'mTLS' ? 'purple' : 'cyan'
+}
+
+/** 健康状态配色：健康绿色、异常红色、未体检保持中性 */
+function healthClass(status?: McpService['healthStatus']): string {
+  return status === '健康' ? 'success' : status === '异常' ? 'danger' : ''
+}
+
+/** 手动体检：调用网关健康检查接口，并把结果回填到当前行 */
+async function checkHealth(record: McpService) {
+  if (!serverMode.value) {
+    Message.warning('演示环境不支持体检，请连接后端服务后操作')
+    return
+  }
+  try {
+    const res = await runtime.checkMcpHealth(record.id)
+    record.healthStatus = res.status
+    record.lastHealthAt = res.checkedAt
+    record.healthLatency = res.latencyMs
+    if (res.ok) {
+      Message.success(`「${record.name}」健康检查通过（${res.latencyMs} ms）`)
+    } else {
+      Message.error(`「${record.name}」健康检查异常：${res.message}`)
+    }
+  } catch (e) {
+    Message.error((e as Error).message || '健康检查失败')
+  }
 }
 
 /* ---------------- 工具库（按系统映射） ---------------- */
@@ -539,6 +574,11 @@ const descRows = computed(() => {
     { label: 'P95 延迟', value: `${s.p95} ms` },
     { label: '调用量', value: `${s.calls.toLocaleString()} 次` },
     { label: '成功率', value: `${s.successRate}%` },
+    {
+      label: '健康状态',
+      value: `${s.healthStatus || '未知'}${s.healthLatency ? ` · ${s.healthLatency} ms` : ''}`,
+    },
+    { label: '最近体检', value: s.lastHealthAt || '暂无记录' },
   ]
 })
 

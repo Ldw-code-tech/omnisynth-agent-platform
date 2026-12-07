@@ -47,5 +47,9 @@ public class KnowledgeDocEntity {
     /** 切片数量 */
     private int chunks;
 
+    /** 解析失败原因：仅在状态为「失败」时展示，便于运营人员定位问题 */
+    @Column(length = 300)
+    private String errorMessage;
+
     private LocalDateTime uploadedAt;
 }

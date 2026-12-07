@@ -16,6 +16,7 @@ public class OmniProperties {
     private final Knowledge knowledge = new Knowledge();
     private final Mcp mcp = new Mcp();
     private final Llm llm = new Llm();
+    private final Secret secret = new Secret();
 
     public Auth getAuth() {
         return auth;
@@ -39,6 +40,10 @@ public class OmniProperties {
 
     public Llm getLlm() {
         return llm;
+    }
+
+    public Secret getSecret() {
+        return secret;
     }
 
     /** 鉴权相关配置 */
@@ -150,6 +155,12 @@ public class OmniProperties {
         private int defaultTopK = 5;
         /** 最大返回条数，防止一次检索召回过多片段 */
         private int maxTopK = 20;
+        /** 向量化模型别名，需与 LiteLLM 中配置的 model_name 一致 */
+        private String embeddingModel = "text-embedding-v3";
+        /** 演示模式哈希向量维度：维度越高区分度越好，但内存与计算开销同步增加 */
+        private int embeddingDim = 64;
+        /** 是否启用启发式重排：按查询词覆盖率与来源标题命中调整排序 */
+        private boolean rerankEnabled = true;
 
         public boolean isVectorEnabled() {
             return vectorEnabled;
@@ -190,6 +201,30 @@ public class OmniProperties {
         public void setMaxTopK(int maxTopK) {
             this.maxTopK = maxTopK;
         }
+
+        public String getEmbeddingModel() {
+            return embeddingModel;
+        }
+
+        public void setEmbeddingModel(String embeddingModel) {
+            this.embeddingModel = embeddingModel;
+        }
+
+        public int getEmbeddingDim() {
+            return embeddingDim;
+        }
+
+        public void setEmbeddingDim(int embeddingDim) {
+            this.embeddingDim = embeddingDim;
+        }
+
+        public boolean isRerankEnabled() {
+            return rerankEnabled;
+        }
+
+        public void setRerankEnabled(boolean rerankEnabled) {
+            this.rerankEnabled = rerankEnabled;
+        }
     }
 
     /** MCP 网关配置（P2-C） */
@@ -204,6 +239,16 @@ public class OmniProperties {
         private int breakerOpenSeconds = 30;
         /** 是否允许真实 HTTP 调用；关闭后所有 HTTP 服务都走内置演示响应 */
         private boolean allowRealCalls = true;
+        /** 端点主机白名单，逗号分隔；支持 *.example.com，留空表示不限制主机 */
+        private String allowedHosts = "";
+        /** 是否允许访问私网 / 回环地址；开发联调可开启，生产环境必须关闭 */
+        private boolean allowPrivateHosts = true;
+        /** 单次调用参数字节上限，防止超大载荷打爆下游或审计存储 */
+        private int maxParamsBytes = 32768;
+        /** 是否启用定时健康巡检 */
+        private boolean healthCheckEnabled = true;
+        /** 健康巡检间隔（毫秒） */
+        private long healthIntervalMs = 60000;
 
         public int getCallTimeoutMs() {
             return callTimeoutMs;
@@ -243,6 +288,46 @@ public class OmniProperties {
 
         public void setAllowRealCalls(boolean allowRealCalls) {
             this.allowRealCalls = allowRealCalls;
+        }
+
+        public String getAllowedHosts() {
+            return allowedHosts;
+        }
+
+        public void setAllowedHosts(String allowedHosts) {
+            this.allowedHosts = allowedHosts;
+        }
+
+        public boolean isAllowPrivateHosts() {
+            return allowPrivateHosts;
+        }
+
+        public void setAllowPrivateHosts(boolean allowPrivateHosts) {
+            this.allowPrivateHosts = allowPrivateHosts;
+        }
+
+        public int getMaxParamsBytes() {
+            return maxParamsBytes;
+        }
+
+        public void setMaxParamsBytes(int maxParamsBytes) {
+            this.maxParamsBytes = maxParamsBytes;
+        }
+
+        public boolean isHealthCheckEnabled() {
+            return healthCheckEnabled;
+        }
+
+        public void setHealthCheckEnabled(boolean healthCheckEnabled) {
+            this.healthCheckEnabled = healthCheckEnabled;
+        }
+
+        public long getHealthIntervalMs() {
+            return healthIntervalMs;
+        }
+
+        public void setHealthIntervalMs(long healthIntervalMs) {
+            this.healthIntervalMs = healthIntervalMs;
         }
     }
 
@@ -337,6 +422,75 @@ public class OmniProperties {
 
         public void setFallbackEnabled(boolean fallbackEnabled) {
             this.fallbackEnabled = fallbackEnabled;
+        }
+    }
+
+    /**
+     * 密钥托管配置（P2-C 增强）。
+     *
+     * <p>平台只保存密钥引用，由 {@code SecretResolver} 统一解析。
+     * 生产环境建议将 provider 设为 vault，并把 Vault Token 通过环境变量注入。</p>
+     */
+    public static class Secret {
+        /** 首选密钥提供方：env / vault，仅用于运维说明；实际按引用前缀解析 */
+        private String provider = "env";
+        /** Vault 地址 */
+        private String vaultAddr = "http://127.0.0.1:8200";
+        /** Vault Token 引用，例如 env:VAULT_TOKEN */
+        private String vaultTokenRef = "env:VAULT_TOKEN";
+        /** KV 挂载点 */
+        private String vaultMount = "secret";
+        /** KV 版本：2 表示 KV v2，1 表示 KV v1 */
+        private int vaultKvVersion = 2;
+        /** Vault 读取超时（毫秒） */
+        private int vaultTimeoutMs = 3000;
+
+        public String getProvider() {
+            return provider;
+        }
+
+        public void setProvider(String provider) {
+            this.provider = provider;
+        }
+
+        public String getVaultAddr() {
+            return vaultAddr;
+        }
+
+        public void setVaultAddr(String vaultAddr) {
+            this.vaultAddr = vaultAddr;
+        }
+
+        public String getVaultTokenRef() {
+            return vaultTokenRef;
+        }
+
+        public void setVaultTokenRef(String vaultTokenRef) {
+            this.vaultTokenRef = vaultTokenRef;
+        }
+
+        public String getVaultMount() {
+            return vaultMount;
+        }
+
+        public void setVaultMount(String vaultMount) {
+            this.vaultMount = vaultMount;
+        }
+
+        public int getVaultKvVersion() {
+            return vaultKvVersion;
+        }
+
+        public void setVaultKvVersion(int vaultKvVersion) {
+            this.vaultKvVersion = vaultKvVersion;
+        }
+
+        public int getVaultTimeoutMs() {
+            return vaultTimeoutMs;
+        }
+
+        public void setVaultTimeoutMs(int vaultTimeoutMs) {
+            this.vaultTimeoutMs = vaultTimeoutMs;
         }
     }
 }

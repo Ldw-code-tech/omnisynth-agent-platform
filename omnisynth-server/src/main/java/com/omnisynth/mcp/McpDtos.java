@@ -31,7 +31,10 @@ public final class McpDtos {
             long calls,
             double successRate,
             long p95,
-            String updatedAt
+            String updatedAt,
+            String healthStatus,
+            String lastHealthAt,
+            long healthLatency
     ) {
     }
 
@@ -79,6 +82,17 @@ public final class McpDtos {
             Object result,
             String error,
             String traceId
+    ) {
+    }
+
+    /** 健康检查结果：手动体检与定时巡检共用 */
+    public record HealthView(
+            String serviceId,
+            boolean ok,
+            String status,
+            long latencyMs,
+            String message,
+            String checkedAt
     ) {
     }
 

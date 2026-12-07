@@ -75,6 +75,22 @@ public class McpServiceEntity {
     /** P95 延迟（毫秒），演示环境按 EWMA 近似 */
     private long p95;
 
+    /** 健康状态：健康 / 异常 / 未知，由手动体检或定时巡检刷新 */
+    @Column(length = 8)
+    private String healthStatus = "未知";
+
+    /** 最近一次健康检查时间 */
+    private LocalDateTime lastHealthAt;
+
+    /**
+     * 最近一次健康检查耗时（毫秒）。
+     *
+     * <p>显式声明默认值：存量表补列时，带默认值的 NOT NULL 列才能被
+     * Hibernate 自动更新成功，避免启动后查询报「列不存在」。</p>
+     */
+    @Column(columnDefinition = "bigint default 0")
+    private long healthLatency;
+
     @Column(length = 40)
     private String tenantId = "t-1";
 

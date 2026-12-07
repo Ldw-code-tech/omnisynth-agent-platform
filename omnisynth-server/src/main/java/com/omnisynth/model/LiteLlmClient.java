@@ -3,6 +3,7 @@ package com.omnisynth.model;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.omnisynth.common.BizException;
+import com.omnisynth.common.SecretResolver;
 import com.omnisynth.config.OmniProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -40,10 +41,12 @@ public class LiteLlmClient {
     private final OmniProperties properties;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
+    private final SecretResolver secretResolver;
 
-    public LiteLlmClient(OmniProperties properties, ObjectMapper objectMapper) {
+    public LiteLlmClient(OmniProperties properties, ObjectMapper objectMapper, SecretResolver secretResolver) {
         this.properties = properties;
         this.objectMapper = objectMapper;
+        this.secretResolver = secretResolver;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(Math.max(1000, properties.getLlm().getTimeoutMs())))
                 .build();
@@ -63,7 +66,7 @@ public class LiteLlmClient {
         if (baseUrl == null || baseUrl.isBlank() || baseUrl.startsWith("mock://")) {
             return true;
         }
-        return resolveApiKey().isBlank();
+        return secretResolver.resolve(properties.getLlm().getApiKeyRef()).isBlank();
     }
 
     /** 运行模式文案，供前端与审计展示 */
@@ -98,7 +101,7 @@ public class LiteLlmClient {
             return true;
         }
         try {
-            String key = resolveApiKey();
+            String key = secretResolver.resolve(properties.getLlm().getApiKeyRef());
             if (key.isBlank()) {
                 return false;
             }
@@ -122,9 +125,9 @@ public class LiteLlmClient {
 
     private LlmCompletion liveCompletion(LlmModelEntity model, List<ModelDtos.ChatMessage> messages,
                                          Double temperature, Integer maxTokens) {
-        String key = resolveApiKey();
+        String key = secretResolver.resolve(properties.getLlm().getApiKeyRef());
         if (key.isBlank()) {
-            throw new BizException(500, "未配置 LiteLLM 密钥，请设置环境变量后重试");
+            throw new BizException(500, "未配置 LiteLLM 密钥，请设置环境变量或 Vault 路径后重试");
         }
         try {
             Map<String, Object> body = new LinkedHashMap<>();
@@ -209,24 +212,6 @@ public class LiteLlmClient {
     /* ============================================================
      * 内部工具
      * ============================================================ */
-
-    /** 解析密钥引用：env:VAR / prop:key；未加前缀时视为直接值（仅开发调试） */
-    private String resolveApiKey() {
-        String ref = properties.getLlm().getApiKeyRef();
-        if (ref == null || ref.isBlank()) {
-            return "";
-        }
-        String value = ref.trim();
-        if (value.startsWith("env:")) {
-            String env = System.getenv(value.substring(4));
-            return env == null ? "" : env;
-        }
-        if (value.startsWith("prop:")) {
-            String prop = System.getProperty(value.substring(5));
-            return prop == null ? "" : prop;
-        }
-        return value;
-    }
 
     /** 模型别名：优先 modelId，缺失时回退展示名 */
     private String modelRef(LlmModelEntity model) {

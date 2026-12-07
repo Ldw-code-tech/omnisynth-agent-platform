@@ -65,6 +65,12 @@ public class McpController {
         return ApiResult.ok(gatewayService.invoke(id, request, true));
     }
 
+    /** 手动体检：验证端点连通性并回写健康状态 */
+    @PostMapping("/services/{id}/health")
+    public ApiResult<McpDtos.HealthView> health(@PathVariable String id) {
+        return ApiResult.ok(gatewayService.checkHealth(id));
+    }
+
     /** 网关总览指标 */
     @GetMapping("/stats")
     public ApiResult<McpDtos.StatsView> stats() {

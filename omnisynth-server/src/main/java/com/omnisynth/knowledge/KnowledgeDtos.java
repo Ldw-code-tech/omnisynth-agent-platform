@@ -46,7 +46,7 @@ public final class KnowledgeDtos {
     ) {
     }
 
-    /** 文档视图：详情抽屉与文档管理共用 */
+    /** 文档视图：详情抽屉与文档管理共用；errorMessage 仅在解析失败时返回 */
     public record DocView(
             String id,
             String kbId,
@@ -55,7 +55,8 @@ public final class KnowledgeDtos {
             long sizeBytes,
             String status,
             int chunks,
-            String uploadedAt
+            String uploadedAt,
+            String errorMessage
     ) {
     }
 

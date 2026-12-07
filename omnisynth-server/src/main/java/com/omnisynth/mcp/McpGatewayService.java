@@ -5,9 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.omnisynth.audit.AuditService;
 import com.omnisynth.common.BizException;
 import com.omnisynth.common.Ids;
+import com.omnisynth.common.SecretResolver;
 import com.omnisynth.config.OmniProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,6 +22,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -57,6 +60,8 @@ public class McpGatewayService {
     private final OmniProperties properties;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
+    private final SecretResolver secretResolver;
+    private final McpSchemaValidator schemaValidator;
 
     /** 滑动窗口限流数据：服务 ID → 最近 1 秒的调用时间戳 */
     private final ConcurrentHashMap<String, Deque<Long>> rateWindows = new ConcurrentHashMap<>();
@@ -69,12 +74,16 @@ public class McpGatewayService {
                              McpToolRepository toolRepository,
                              AuditService auditService,
                              OmniProperties properties,
-                             ObjectMapper objectMapper) {
+                             ObjectMapper objectMapper,
+                             SecretResolver secretResolver,
+                             McpSchemaValidator schemaValidator) {
         this.serviceRepository = serviceRepository;
         this.toolRepository = toolRepository;
         this.auditService = auditService;
         this.properties = properties;
         this.objectMapper = objectMapper;
+        this.secretResolver = secretResolver;
+        this.schemaValidator = schemaValidator;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(properties.getMcp().getCallTimeoutMs()))
                 .build();
@@ -174,6 +183,110 @@ public class McpGatewayService {
     }
 
     /* ============================================================
+     * 健康检查
+     * ============================================================ */
+
+    /**
+     * 手动体检：验证服务端点连通性并回写健康状态。
+     *
+     * <p>mock 端点直接判定健康；真实端点发送 JSON-RPC {@code ping}，
+     * HTTP 状态码小于 500 即视为端点可达。检查结果同时用于前端状态列
+     * 与定时巡检，只有状态发生翻转时才写审计，避免巡检刷屏。</p>
+     */
+    public McpDtos.HealthView checkHealth(String id) {
+        McpServiceEntity service = require(id);
+        String previous = service.getHealthStatus();
+        long start = System.currentTimeMillis();
+        boolean ok;
+        String message;
+        String endpoint = service.getEndpoint();
+        boolean mock = endpoint == null || endpoint.isBlank()
+                || endpoint.startsWith("mock://")
+                || !properties.getMcp().isAllowRealCalls();
+        try {
+            if (mock) {
+                ok = true;
+                message = "演示端点连通正常";
+            } else {
+                validateEndpoint(endpoint);
+                StringBuilder detail = new StringBuilder();
+                ok = pingEndpoint(service, endpoint, detail);
+                message = detail.toString();
+            }
+        } catch (BizException e) {
+            ok = false;
+            message = e.getMessage();
+        } catch (Exception e) {
+            ok = false;
+            message = "健康检查失败：" + e.getMessage();
+        }
+        long latency = System.currentTimeMillis() - start;
+        service.setHealthStatus(ok ? "健康" : "异常");
+        service.setHealthLatency(latency);
+        service.setLastHealthAt(LocalDateTime.now());
+        // 不刷新 updatedAt：健康巡检不应影响台账「按更新时间排序」的稳定性
+        serviceRepository.save(service);
+
+        // 仅状态翻转时留痕：定时巡检不会产生重复审计
+        if (ok && !"健康".equals(previous)) {
+            auditService.success("MCP 健康检查恢复", service.getName(), "MCP服务", message);
+        } else if (!ok && !"异常".equals(previous)) {
+            auditService.record("MCP 健康检查异常", service.getName(), "MCP服务", "失败", message);
+        }
+        String checkedAt = LocalDateTime.now().format(TIME_FMT);
+        return new McpDtos.HealthView(id, ok, service.getHealthStatus(), latency, message, checkedAt);
+    }
+
+    /**
+     * 定时健康巡检：只检查「已上架」服务，避免为草稿服务产生无意义请求。
+     *
+     * <p>间隔与开关由配置控制；单次巡检失败不影响其他服务。</p>
+     */
+    @Scheduled(fixedDelayString = "${omnisynth.mcp.health-interval-ms:60000}",
+            initialDelayString = "${omnisynth.mcp.health-initial-delay-ms:15000}")
+    public void scheduledHealthCheck() {
+        if (!properties.getMcp().isHealthCheckEnabled()) {
+            return;
+        }
+        for (McpServiceEntity service : serviceRepository.findAllByOrderByUpdatedAtDesc()) {
+            if (!"已上架".equals(service.getStatus())) {
+                continue;
+            }
+            try {
+                checkHealth(service.getId());
+            } catch (Exception e) {
+                log.warn("MCP 健康巡检失败：{} · {}", service.getName(), e.getMessage());
+            }
+        }
+    }
+
+    /** 真实端点探活：发送协议层 ping，状态码 < 500 视为可达 */
+    private boolean pingEndpoint(McpServiceEntity service, String endpoint, StringBuilder detail) {
+        Map<String, Object> envelope = new LinkedHashMap<>();
+        envelope.put("jsonrpc", "2.0");
+        envelope.put("id", Ids.next("health"));
+        envelope.put("method", "ping");
+        envelope.put("params", Map.of());
+        try {
+            String body = objectMapper.writeValueAsString(envelope);
+            HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(endpoint))
+                    .timeout(Duration.ofMillis(Math.min(5000,
+                            Math.max(1000, properties.getMcp().getCallTimeoutMs()))))
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
+            applyAuthHeader(builder, service);
+            HttpResponse<String> response = httpClient.send(builder.build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            detail.append("HTTP ").append(response.statusCode());
+            return response.statusCode() < 500;
+        } catch (Exception e) {
+            detail.append(e.getMessage() == null ? "连接失败" : e.getMessage());
+            return false;
+        }
+    }
+
+    /* ============================================================
      * 工具调用
      * ============================================================ */
 
@@ -191,7 +304,7 @@ public class McpGatewayService {
             throw BizException.badRequest("工具已停用：" + tool.getName());
         }
         Map<String, Object> params = request.params() == null ? Map.of() : request.params();
-        return doInvoke(service, tool.getName(), params, allowDraft);
+        return doInvoke(service, tool, params, allowDraft);
     }
 
     /**
@@ -228,16 +341,20 @@ public class McpGatewayService {
         if (!toolEntity.isEnabled()) {
             throw BizException.badRequest("工具已停用：" + toolEntity.getName());
         }
-        return doInvoke(service, toolEntity.getName(), params == null ? Map.of() : params, false);
+        return doInvoke(service, toolEntity, params == null ? Map.of() : params, false);
     }
 
-    /** 调用主流程：状态校验 → 限流 → 熔断 → 转发 → 统计与审计 */
-    private McpDtos.InvokeResult doInvoke(McpServiceEntity service, String tool,
+    /** 调用主流程：状态校验 → 参数校验 → 限流 → 熔断 → 转发 → 统计与审计 */
+    private McpDtos.InvokeResult doInvoke(McpServiceEntity service, McpToolEntity toolEntity,
                                           Map<String, Object> params, boolean allowDraft) {
         boolean published = "已上架".equals(service.getStatus());
         if (!published && !(allowDraft && "调试中".equals(service.getStatus()))) {
             throw BizException.conflict("服务当前状态为「" + service.getStatus() + "」，不可调用");
         }
+        // 准入：先限制参数体积，再按工具 Schema 校验必填项与类型，脏参数不进入下游
+        enforceParamSize(params);
+        schemaValidator.validate(toolEntity.getInputSchema(), params);
+        String tool = toolEntity.getName();
         enforceRateLimit(service.getId());
         enforceBreaker(service.getId());
 
@@ -305,16 +422,18 @@ public class McpGatewayService {
         return root;
     }
 
-    /** 真实 HTTP 调用：JSON-RPC tools/call，鉴权信息由 secretRef 解析 */
+    /** 真实 HTTP 调用：JSON-RPC tools/call，鉴权信息由密钥中心统一解析 */
     private Object realCall(McpServiceEntity service, String tool, Map<String, Object> params,
                             String traceId) throws Exception {
+        // 准入：校验协议、主机白名单与私网限制，防止网关被当作内网探测跳板
+        validateEndpoint(service.getEndpoint());
         String auth = service.getAuth() == null ? "API Key" : service.getAuth();
         if ("mTLS".equals(auth)) {
             throw new BizException(501, "mTLS 需在网关层配置客户端证书，当前演示环境未启用");
         }
-        String secret = resolveSecret(service.getSecretRef());
+        String secret = secretResolver.resolve(service.getSecretRef());
         if (secret.isBlank()) {
-            throw new BizException(500, "缺少凭证：请为 secretRef 配置环境变量后重试");
+            throw new BizException(500, "缺少凭证：请为 secretRef 配置环境变量或 Vault 路径后重试");
         }
 
         Map<String, Object> envelope = new LinkedHashMap<>();
@@ -347,23 +466,6 @@ public class McpGatewayService {
         JsonNode result = root.get("result");
         return result == null ? objectMapper.convertValue(root, Object.class)
                 : objectMapper.convertValue(result, Object.class);
-    }
-
-    /** 解析凭证引用：env:VAR / prop:key；未加前缀时视为直接值（仅开发调试使用） */
-    private String resolveSecret(String secretRef) {
-        if (secretRef == null || secretRef.isBlank()) {
-            return "";
-        }
-        String ref = secretRef.trim();
-        if (ref.startsWith("env:")) {
-            String value = System.getenv(ref.substring(4));
-            return value == null ? "" : value;
-        }
-        if (ref.startsWith("prop:")) {
-            String value = System.getProperty(ref.substring(5));
-            return value == null ? "" : value;
-        }
-        return ref;
     }
 
     /* ============================================================
@@ -454,13 +556,18 @@ public class McpGatewayService {
         entity.setP95(p95);
         entity.setDescription(description);
         entity.setToolCount(0);
+        // mock 端点天然在线；真实端点等待首次巡检或手动体检给出结论
+        boolean mockEndpoint = endpoint != null && endpoint.startsWith("mock://");
+        entity.setHealthStatus(mockEndpoint ? "健康" : "未知");
+        entity.setHealthLatency(0);
+        entity.setLastHealthAt(mockEndpoint ? LocalDateTime.now() : null);
         entity.setTenantId("t-1");
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
         serviceRepository.save(entity);
     }
 
-    /** 种子工具：同时维护服务工具数量 */
+    /** 种子工具：按示例参数推断入参 Schema，并维护服务工具数量 */
     @Transactional
     public void seedTool(String serviceId, String name, String description, String method, String sampleJson) {
         McpToolEntity tool = new McpToolEntity();
@@ -469,8 +576,8 @@ public class McpGatewayService {
         tool.setName(name);
         tool.setDescription(description);
         tool.setMethod(method);
-        tool.setInputSchema("{\"type\":\"object\"}");
         tool.setSampleJson(sampleJson == null || sampleJson.isBlank() ? "{}" : sampleJson);
+        tool.setInputSchema(schemaValidator.inferSchema(tool.getSampleJson()));
         tool.setEnabled(true);
         toolRepository.save(tool);
 
@@ -481,12 +588,161 @@ public class McpGatewayService {
     }
 
     /* ============================================================
+     * 数据补齐
+     * ============================================================ */
+
+    /**
+     * 为历史工具补齐入参 Schema（幂等）。
+     *
+     * <p>增强上线前工具 Schema 统一为 {@code {"type":"object"}}，
+     * 启动时按示例参数推断真实结构；已有详细 Schema 的工具不会被覆盖。</p>
+     *
+     * @return 本次更新的工具数量
+     */
+    @Transactional
+    public int backfillToolSchemas() {
+        int updated = 0;
+        for (McpToolEntity tool : toolRepository.findAll()) {
+            String current = tool.getInputSchema();
+            if (current != null && !current.isBlank()
+                    && !"{\"type\":\"object\"}".equals(current.replaceAll("\\s+", ""))) {
+                continue;
+            }
+            String inferred = schemaValidator.inferSchema(tool.getSampleJson());
+            if (!inferred.equals(current)) {
+                tool.setInputSchema(inferred);
+                toolRepository.save(tool);
+                updated++;
+            }
+        }
+        return updated;
+    }
+
+    /* ============================================================
      * 内部工具
      * ============================================================ */
 
     private McpServiceEntity require(String id) {
         return serviceRepository.findById(id)
                 .orElseThrow(() -> BizException.notFound("MCP 服务不存在：" + id));
+    }
+
+    /**
+     * 端点准入校验（轻量沙箱）。
+     *
+     * <p>规则：仅允许 http / https；配置白名单时主机必须命中；
+     * 未放行私网时拒绝回环、内网与链路本地地址，
+     * 防止 MCP 网关被工作流配置当作内网探测或 SSRF 跳板。</p>
+     */
+    private void validateEndpoint(String endpoint) {
+        if (endpoint == null || endpoint.isBlank()) {
+            throw BizException.badRequest("服务端点为空");
+        }
+        URI uri;
+        try {
+            uri = URI.create(endpoint.trim());
+        } catch (Exception e) {
+            throw BizException.badRequest("服务端点格式不合法：" + endpoint);
+        }
+        String scheme = uri.getScheme();
+        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+            throw BizException.badRequest("仅支持 http/https 端点：" + endpoint);
+        }
+        String host = uri.getHost();
+        if (host == null || host.isBlank()) {
+            throw BizException.badRequest("服务端点缺少主机名：" + endpoint);
+        }
+        String allowed = properties.getMcp().getAllowedHosts();
+        if (allowed != null && !allowed.isBlank()) {
+            boolean matched = Arrays.stream(allowed.split(","))
+                    .map(String::trim)
+                    .filter(pattern -> !pattern.isBlank())
+                    .anyMatch(pattern -> matchesHost(host, pattern));
+            if (!matched) {
+                throw new BizException(403, "端点主机不在白名单：" + host);
+            }
+        }
+        if (!properties.getMcp().isAllowPrivateHosts() && isPrivateHost(host)) {
+            throw new BizException(403, "禁止访问私网 / 回环地址：" + host);
+        }
+    }
+
+    /** 主机匹配：支持精确匹配与 *.example.com 通配后缀 */
+    private boolean matchesHost(String host, String pattern) {
+        String target = host.toLowerCase(Locale.ROOT);
+        String rule = pattern.toLowerCase(Locale.ROOT);
+        if (rule.startsWith("*.")) {
+            String suffix = rule.substring(1);
+            return target.endsWith(suffix) && target.length() > suffix.length();
+        }
+        return target.equals(rule);
+    }
+
+    /** 私网 / 回环判断：覆盖常见 IPv4 私有段与 IPv6 本地地址 */
+    private boolean isPrivateHost(String host) {
+        String value = host.toLowerCase(Locale.ROOT);
+        if ("localhost".equals(value) || value.endsWith(".localhost")) {
+            return true;
+        }
+        if ("::1".equals(value) || "0:0:0:0:0:0:0:1".equals(value)) {
+            return true;
+        }
+        if (value.startsWith("fc") || value.startsWith("fd") || value.startsWith("fe80")) {
+            return true;
+        }
+        String[] parts = value.split("\\.");
+        if (parts.length != 4) {
+            return false;
+        }
+        try {
+            int first = Integer.parseInt(parts[0]);
+            int second = Integer.parseInt(parts[1]);
+            if (first == 10 || first == 127 || first == 0) {
+                return true;
+            }
+            if (first == 192 && second == 168) {
+                return true;
+            }
+            if (first == 169 && second == 254) {
+                return true;
+            }
+            return first == 172 && second >= 16 && second <= 31;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    /** 参数体积限制：按 UTF-8 序列化后的字节数计算，超限直接拒绝 */
+    private void enforceParamSize(Map<String, Object> params) {
+        int max = Math.max(1024, properties.getMcp().getMaxParamsBytes());
+        try {
+            String json = objectMapper.writeValueAsString(params == null ? Map.of() : params);
+            int bytes = json.getBytes(StandardCharsets.UTF_8).length;
+            if (bytes > max) {
+                throw new BizException(413, "调用参数超过限制（" + bytes + " > " + max + " 字节）");
+            }
+        } catch (BizException e) {
+            throw e;
+        } catch (Exception e) {
+            throw BizException.badRequest("调用参数无法序列化：" + e.getMessage());
+        }
+    }
+
+    /** 按鉴权方式附加请求头；凭证由密钥中心解析，未配置时不附加 */
+    private void applyAuthHeader(HttpRequest.Builder builder, McpServiceEntity service) {
+        String auth = service.getAuth() == null ? "API Key" : service.getAuth();
+        if ("mTLS".equals(auth)) {
+            return;
+        }
+        String secret = secretResolver.resolve(service.getSecretRef());
+        if (secret.isBlank()) {
+            return;
+        }
+        if ("API Key".equals(auth)) {
+            builder.header("X-API-Key", secret);
+        } else {
+            builder.header("Authorization", "Bearer " + secret);
+        }
     }
 
     /** 由服务名生成编码：保留英文 / 数字，中文名回退到随机编码，保证唯一可用 */
@@ -510,7 +766,10 @@ public class McpGatewayService {
                 entity.getTransport(), entity.getAuth(), entity.getEndpoint(), entity.getStatus(),
                 entity.getOwner(), entity.getDescription(), entity.getToolCount(),
                 entity.getCalls(), entity.getSuccessRate(), entity.getP95(),
-                entity.getUpdatedAt() == null ? "" : entity.getUpdatedAt().format(TIME_FMT));
+                entity.getUpdatedAt() == null ? "" : entity.getUpdatedAt().format(TIME_FMT),
+                entity.getHealthStatus(), entity.getLastHealthAt() == null ? ""
+                        : entity.getLastHealthAt().format(TIME_FMT),
+                entity.getHealthLatency());
     }
 
     private McpDtos.ToolView toToolView(McpToolEntity tool) {

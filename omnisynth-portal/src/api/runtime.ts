@@ -7,7 +7,7 @@
  */
 import type {
   ExecutionView, FlowEdge, FlowNode, HitlView, KnowledgeBase, KnowledgeDocView,
-  KnowledgeRetrieveResult, McpInvokeResult, McpService, McpStats, McpToolView,
+  KnowledgeRetrieveResult, McpHealthResult, McpInvokeResult, McpService, McpStats, McpToolView,
   ModelChatResult, ModelItem, ModelPingResult, ModelStats,
   RankingItem, RuntimeLoginResult, WorkflowCard, WorkflowDetail
 } from '@/types'
@@ -226,6 +226,13 @@ export const runtime = {
     return request<McpInvokeResult>(`/v1/mcp/services/${encodeURIComponent(serviceId)}/invoke`, {
       method: 'POST',
       body: { tool, params }
+    })
+  },
+
+  /** 手动体检：验证端点连通性并刷新健康状态 */
+  checkMcpHealth(serviceId: string) {
+    return request<McpHealthResult>(`/v1/mcp/services/${encodeURIComponent(serviceId)}/health`, {
+      method: 'POST'
     })
   },
 

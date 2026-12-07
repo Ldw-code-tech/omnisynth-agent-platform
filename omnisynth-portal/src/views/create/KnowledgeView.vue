@@ -185,7 +185,7 @@
                 相似度 {{ r.similarity.toFixed(3) }}
               </span>
             </div>
-            <p>{{ r.text }}</p>
+            <p v-html="highlight(r.text)"></p>
             <span class="small muted">来源：{{ r.source }} · Chunk #{{ r.chunkNo }}</span>
           </div>
         </div>
@@ -215,7 +215,10 @@
           :rows="6"
         />
         <a-divider />
-        <div class="small muted mb8">已有文档 {{ docList.length }} 篇</div>
+        <div class="row between mb8">
+          <span class="small muted">已有文档 {{ docList.length }} 篇</span>
+          <a-link v-if="serverMode" @click="refreshDocs">刷新状态</a-link>
+        </div>
         <div v-if="!docList.length" class="empty-box">
           <icon-file :size="24" />
           <div class="mt8">
@@ -225,9 +228,13 @@
         <div v-for="d in docList" :key="d.id" class="cite-item">
           <div class="row between">
             <b>{{ d.fileName }}</b>
-            <span class="chip success">{{ d.chunks }} 段</span>
+            <span class="chip" :class="docStatusClass(d.status)">{{ d.status }}</span>
           </div>
-          <span class="small muted">类型 {{ d.fileType }} · 大小 {{ d.sizeBytes }} B · {{ d.uploadedAt }}</span>
+          <span class="small muted"
+            >类型 {{ d.fileType }} · 大小 {{ d.sizeBytes }} B · {{ d.chunks }} 段 ·
+            {{ d.uploadedAt }}</span
+          >
+          <div v-if="d.errorMessage" class="small error-text">失败原因：{{ d.errorMessage }}</div>
         </div>
       </div>
     </a-drawer>
@@ -373,6 +380,47 @@ function visibilityClass(v: KnowledgeBase['visibility']): string {
   return v === '公开' ? 'success' : v === '机密' ? 'danger' : 'primary'
 }
 
+/** 文档状态配色：已完成绿色、失败红色、处理中橙色 */
+function docStatusClass(status: string): string {
+  return status === '已完成' ? 'success' : status === '失败' ? 'danger' : 'warning'
+}
+
+/** 转义 HTML：文档内容可能包含尖括号等字符，高亮前必须转义，避免 XSS */
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+/** 转义正则元字符：查询词可能包含 () [] 等符号 */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * 检索结果关键词高亮。
+ * 先转义正文，再把查询词包装成 <mark>；查询词按空白与常见标点拆分，
+ * 长度不足 2 的片段不参与高亮，避免单字造成满屏标记。
+ */
+function highlight(text: string): string {
+  const safe = escapeHtml(text || '')
+  const query = testQuery.value.trim()
+  if (!query) {
+    return safe
+  }
+  const terms = Array.from(new Set([query, ...query.split(/[\s，。？！、；：,.;:!?]+/)]))
+    .filter((term) => term.length >= 2)
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRegExp)
+  if (!terms.length) {
+    return safe
+  }
+  return safe.replace(new RegExp(`(${terms.join('|')})`, 'gi'), '<mark>$1</mark>')
+}
+
 /* ---------------- 检索测试 ---------------- */
 // 检索测试抽屉可见性
 const testVisible = ref(false)
@@ -505,7 +553,18 @@ async function openDocs(id: string) {
   }
 }
 
-/** 上传文档：校验正文后提交，成功后刷新文档与知识库统计 */
+/** 刷新文档状态：异步入库完成后可看到切片数与最终状态 */
+async function refreshDocs() {
+  if (!docKb.value) return
+  try {
+    docList.value = await runtime.listKnowledgeDocs(docKb.value.id)
+    list.value = await runtime.listKnowledgeBases()
+  } catch (e) {
+    Message.error((e as Error).message || '文档列表刷新失败')
+  }
+}
+
+/** 上传文档：校验正文后提交，后台异步切分与向量化 */
 async function submitUpload() {
   const kb = docKb.value
   if (!kb) return
@@ -524,7 +583,11 @@ async function submitUpload() {
     docList.value = await runtime.listKnowledgeDocs(kb.id)
     list.value = await runtime.listKnowledgeBases()
     uploadForm.content = ''
-    Message.success(`文档「${fileName}」已入库并完成切分`)
+    Message.success(`文档「${fileName}」已提交，后台正在切分与向量化`)
+    // 异步入库通常在一秒内完成，稍后自动刷新一次让用户看到最终状态
+    setTimeout(() => {
+      refreshDocs()
+    }, 1500)
   } catch (e) {
     Message.error((e as Error).message || '上传失败')
   } finally {
@@ -565,6 +628,17 @@ onMounted(async () => {
   color: var(--ink-2);
   line-height: 1.7;
   margin: 6px 0;
+}
+.cite-item :deep(mark) {
+  background: #fff3b0;
+  color: inherit;
+  padding: 0 1px;
+  border-radius: 2px;
+}
+.error-text {
+  color: #f53f3f;
+  font-size: 11.5px;
+  margin-top: 4px;
 }
 .detail-title {
   font-size: 15px;

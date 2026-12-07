@@ -9,6 +9,8 @@ import com.omnisynth.common.Ids;
 import com.omnisynth.config.OmniProperties;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
@@ -19,6 +21,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 知识库服务（P2-B）。
@@ -47,6 +51,10 @@ public class KnowledgeService {
     private final AuditService auditService;
     private final OmniProperties properties;
     private final List<RetrievalEngine> engines;
+    private final KnowledgeTextProcessor textProcessor;
+    private final EmbeddingClient embeddingClient;
+    private final KnowledgeReranker reranker;
+    private final KnowledgeIngestWorker ingestWorker;
 
     public KnowledgeService(KnowledgeBaseRepository baseRepository,
                             KnowledgeDocRepository docRepository,
@@ -54,7 +62,11 @@ public class KnowledgeService {
                             UserRepository userRepository,
                             AuditService auditService,
                             OmniProperties properties,
-                            List<RetrievalEngine> engines) {
+                            List<RetrievalEngine> engines,
+                            KnowledgeTextProcessor textProcessor,
+                            EmbeddingClient embeddingClient,
+                            KnowledgeReranker reranker,
+                            KnowledgeIngestWorker ingestWorker) {
         this.baseRepository = baseRepository;
         this.docRepository = docRepository;
         this.chunkRepository = chunkRepository;
@@ -62,6 +74,10 @@ public class KnowledgeService {
         this.auditService = auditService;
         this.properties = properties;
         this.engines = engines;
+        this.textProcessor = textProcessor;
+        this.embeddingClient = embeddingClient;
+        this.reranker = reranker;
+        this.ingestWorker = ingestWorker;
     }
 
     /* ============================================================
@@ -154,11 +170,15 @@ public class KnowledgeService {
     }
 
     /**
-     * 上传文档：文本内容入库并立即切分。
+     * 上传文档：先落「处理中」记录，再提交异步入库任务。
      *
      * <p>演示环境面向 UTF-8 文本 / Markdown；PDF、Word 等二进制格式
-     * 需接入解析服务后再进入本方法。切分采用固定窗口 + 重叠，
-     * 重叠保证跨窗口的句子不被割裂。</p>
+     * 需接入解析服务后转换为文本再进入本方法。切分、关键词抽取与向量化
+     * 由 {@link KnowledgeIngestWorker} 在独立线程池异步完成，
+     * 上传接口因此可以快速返回，不阻塞页面。</p>
+     *
+     * <p>异步任务在事务提交（afterCommit）后投递，避免工作线程读不到
+     * 尚未提交的文档记录。</p>
      */
     @Transactional
     public KnowledgeDtos.DocView uploadDocument(String kbId, KnowledgeDtos.DocUploadRequest request) {
@@ -167,7 +187,7 @@ public class KnowledgeService {
         if (!canWrite(kb, actor)) {
             throw new BizException(403, "无权向该知识库上传文档");
         }
-        String content = normalize(request.content());
+        String content = textProcessor.normalize(request.content());
         if (content.isBlank()) {
             throw BizException.badRequest("文档内容不能为空");
         }
@@ -182,37 +202,40 @@ public class KnowledgeService {
         doc.setFileName(fileName);
         doc.setFileType(fileType);
         doc.setSizeBytes(size);
-        doc.setStatus("已完成");
+        // 切分与向量化在后台完成，接口先返回「处理中」
+        doc.setStatus("处理中");
+        doc.setChunks(0);
         doc.setUploadedAt(LocalDateTime.now());
-
-        List<String> pieces = splitChunks(content);
-        List<KnowledgeChunkEntity> chunks = new ArrayList<>();
-        int seq = 1;
-        for (String piece : pieces) {
-            KnowledgeChunkEntity chunk = new KnowledgeChunkEntity();
-            chunk.setId(Ids.next("chk"));
-            chunk.setKbId(kbId);
-            chunk.setDocId(doc.getId());
-            chunk.setDocName(fileName);
-            chunk.setSeq(seq++);
-            chunk.setContent(piece);
-            chunk.setKeywords(extractKeywords(piece));
-            chunks.add(chunk);
-        }
-        doc.setChunks(chunks.size());
         docRepository.save(doc);
-        chunkRepository.saveAll(chunks);
 
-        // 更新知识库统计：文档数、切片数、向量化状态与更新时间
+        // 文档数即时 +1，切片数由后台任务完成后回写
         kb.setDocs(kb.getDocs() + 1);
-        kb.setChunks(kb.getChunks() + chunks.size());
-        kb.setVectorized(isVectorized(kb));
         kb.setUpdatedAt(LocalDateTime.now());
         baseRepository.save(kb);
 
+        scheduleIngest(doc.getId(), kbId, content);
+
         auditService.success("上传知识文档", kb.getName(), "知识库",
-                fileName + " · " + chunks.size() + " 个切片");
+                fileName + " · 已提交异步入库");
         return toDocView(doc);
+    }
+
+    /**
+     * 事务提交后投递异步入库任务。
+     *
+     * <p>若当前没有事务（理论上不会发生），直接投递，保证任务不丢失。</p>
+     */
+    private void scheduleIngest(String docId, String kbId, String content) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    ingestWorker.ingestAsync(docId, kbId, content);
+                }
+            });
+        } else {
+            ingestWorker.ingestAsync(docId, kbId, content);
+        }
     }
 
     /* ============================================================
@@ -288,8 +311,11 @@ public class KnowledgeService {
             if (chunks.isEmpty()) {
                 continue;
             }
+            // 向量引擎是否可用：用于「向量检索」知识库的降级判断
+            boolean vectorAvailable = engines.stream()
+                    .anyMatch(engine -> "vector".equals(engine.mode()) && engine.available());
             for (RetrievalEngine engine : engines) {
-                if (!engine.available()) {
+                if (!engine.available() || !engineWanted(kb, engine, vectorAvailable)) {
                     continue;
                 }
                 for (KnowledgeDtos.HitView hit : engine.search(kb, chunks, query, topK)) {
@@ -303,10 +329,29 @@ public class KnowledgeService {
         }
         List<KnowledgeDtos.HitView> hits = new ArrayList<>(merged.values());
         hits.sort(Comparator.comparingDouble(KnowledgeDtos.HitView::similarity).reversed());
-        if (hits.size() > topK) {
-            hits = hits.subList(0, topK);
+        // 合并后先交给重排器：保留更相关的前 topK，而不是单纯看相似度
+        return new SearchOutcome(reranker.rerank(query, hits, topK), scanned);
+    }
+
+    /**
+     * 判断某个引擎是否参与该知识库的检索。
+     *
+     * <p>「关键词检索」只走关键词引擎；「向量检索」优先向量引擎，
+     * 向量不可用（未开启或尚未向量化）时自动降级关键词，保证可演示；
+     * 「混合检索」两路都参与并合并去重。</p>
+     */
+    private boolean engineWanted(KnowledgeBaseEntity kb, RetrievalEngine engine, boolean vectorAvailable) {
+        String retrieval = kb.getRetrieval() == null ? "混合检索" : kb.getRetrieval();
+        if ("关键词检索".equals(retrieval)) {
+            return "keyword".equals(engine.mode());
         }
-        return new SearchOutcome(hits, scanned);
+        if ("向量检索".equals(retrieval)) {
+            if ("vector".equals(engine.mode())) {
+                return true;
+            }
+            return !vectorAvailable && "keyword".equals(engine.mode());
+        }
+        return true;
     }
 
     /**
@@ -373,12 +418,18 @@ public class KnowledgeService {
         return kb;
     }
 
-    /** 种子文档入库：复用正式切分逻辑，保证检索效果与页面一致 */
+    /**
+     * 种子文档入库：同步切分并直接计算向量。
+     *
+     * <p>种子数据只在空库启动时写入，数据量有限，同步执行可以保证
+     * 启动完成后即可检索到带向量的完整知识资产。</p>
+     */
     @Transactional
     public void seedDocument(String kbId, String fileName, String fileType, String content) {
         KnowledgeBaseEntity kb = require(kbId);
-        String normalized = normalize(content);
-        List<String> pieces = splitChunks(normalized);
+        String normalized = textProcessor.normalize(content);
+        List<String> pieces = textProcessor.split(normalized);
+        List<double[]> vectors = embeddingClient.embedAll(pieces);
 
         KnowledgeDocEntity doc = new KnowledgeDocEntity();
         doc.setId(Ids.next("doc"));
@@ -393,7 +444,8 @@ public class KnowledgeService {
 
         List<KnowledgeChunkEntity> chunks = new ArrayList<>();
         int seq = 1;
-        for (String piece : pieces) {
+        for (int i = 0; i < pieces.size(); i++) {
+            String piece = pieces.get(i);
             KnowledgeChunkEntity chunk = new KnowledgeChunkEntity();
             chunk.setId(Ids.next("chk"));
             chunk.setKbId(kbId);
@@ -401,7 +453,8 @@ public class KnowledgeService {
             chunk.setDocName(fileName);
             chunk.setSeq(seq++);
             chunk.setContent(piece);
-            chunk.setKeywords(extractKeywords(piece));
+            chunk.setKeywords(textProcessor.keywords(piece));
+            chunk.setEmbedding(embeddingClient.toJson(vectors.get(i)));
             chunks.add(chunk);
         }
         chunkRepository.saveAll(chunks);
@@ -414,59 +467,53 @@ public class KnowledgeService {
     }
 
     /* ============================================================
+     * 数据补齐
+     * ============================================================ */
+
+    /**
+     * 为历史切片补齐向量（幂等）。
+     *
+     * <p>二期增强上线前写入的切片没有 {@code embedding} 字段，
+     * 启动时统一补齐，保证向量检索对存量数据同样生效。
+     * 已经向量化的切片不会被重复计算。</p>
+     *
+     * @return 本次补齐的切片数量
+     */
+    public int backfillEmbeddings() {
+        List<KnowledgeChunkEntity> pending = chunkRepository.findAll().stream()
+                .filter(chunk -> chunk.getEmbedding() == null || chunk.getEmbedding().isBlank())
+                .toList();
+        if (pending.isEmpty()) {
+            return 0;
+        }
+        List<String> texts = pending.stream()
+                .map(chunk -> chunk.getContent() == null ? "" : chunk.getContent())
+                .toList();
+        List<double[]> vectors = embeddingClient.embedAll(texts);
+        for (int i = 0; i < pending.size(); i++) {
+            pending.get(i).setEmbedding(embeddingClient.toJson(vectors.get(i)));
+        }
+        chunkRepository.saveAll(pending);
+
+        // 同步知识库的向量化标记，前端指标卡与详情页据此展示进度
+        Set<String> kbIds = pending.stream().map(KnowledgeChunkEntity::getKbId).collect(Collectors.toSet());
+        for (String kbId : kbIds) {
+            baseRepository.findById(kbId).ifPresent(kb -> {
+                kb.setVectorized(isVectorized(kb));
+                kb.setUpdatedAt(LocalDateTime.now());
+                baseRepository.save(kb);
+            });
+        }
+        return pending.size();
+    }
+
+    /* ============================================================
      * 内部工具
      * ============================================================ */
 
     private KnowledgeBaseEntity require(String id) {
         return baseRepository.findById(id)
                 .orElseThrow(() -> BizException.notFound("知识库不存在：" + id));
-    }
-
-    /** 固定窗口切分：窗口默认 300 字，重叠 60 字，避免跨窗句子被割裂 */
-    private List<String> splitChunks(String content) {
-        int size = Math.max(80, properties.getKnowledge().getChunkSize());
-        int overlap = Math.min(size / 2, Math.max(0, properties.getKnowledge().getChunkOverlap()));
-        int step = Math.max(1, size - overlap);
-        List<String> pieces = new ArrayList<>();
-        int index = 0;
-        while (index < content.length()) {
-            int end = Math.min(content.length(), index + size);
-            String piece = content.substring(index, end).trim();
-            if (!piece.isBlank()) {
-                pieces.add(piece);
-            }
-            if (end >= content.length()) {
-                break;
-            }
-            index += step;
-        }
-        return pieces;
-    }
-
-    /** 关键词抽取：复用检索引擎分词，取词频最高的前 10 个词，逗号分隔 */
-    private String extractKeywords(String content) {
-        List<String> tokenized = KeywordRetriever.tokenize(content);
-        Map<String, Integer> freq = new LinkedHashMap<>();
-        for (String term : tokenized) {
-            freq.merge(term, 1, Integer::sum);
-        }
-        return freq.entrySet().stream()
-                .sorted((a, b) -> Integer.compare(b.getValue(), a.getValue()))
-                .limit(10)
-                .map(Map.Entry::getKey)
-                .reduce((a, b) -> a + "," + b)
-                .orElse("");
-    }
-
-    /** 清理多余空白：保留段落分隔，统一换行 */
-    private String normalize(String content) {
-        if (content == null) {
-            return "";
-        }
-        return content.replace("\r\n", "\n")
-                .replaceAll("[ \\t]+", " ")
-                .replaceAll("\\n{3,}", "\n\n")
-                .trim();
     }
 
     private boolean isVectorized(KnowledgeBaseEntity kb) {
@@ -527,7 +574,8 @@ public class KnowledgeService {
         return new KnowledgeDtos.DocView(
                 doc.getId(), doc.getKbId(), doc.getFileName(), doc.getFileType(),
                 doc.getSizeBytes(), doc.getStatus(), doc.getChunks(),
-                doc.getUploadedAt() == null ? "" : doc.getUploadedAt().format(TIME_FMT));
+                doc.getUploadedAt() == null ? "" : doc.getUploadedAt().format(TIME_FMT),
+                doc.getErrorMessage());
     }
 
     private String defaultIfBlank(String value, String fallback) {

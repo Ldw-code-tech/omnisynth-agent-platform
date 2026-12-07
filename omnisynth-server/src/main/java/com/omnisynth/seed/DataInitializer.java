@@ -87,6 +87,12 @@ public class DataInitializer implements CommandLineRunner {
         if (llmModelRepository.count() == 0) {
             seedModels();
         }
+        // P2-B / P2-C 增强：为存量数据补齐切片向量与工具入参 Schema（幂等）
+        int embedded = knowledgeService.backfillEmbeddings();
+        int schemas = mcpGatewayService.backfillToolSchemas();
+        if (embedded > 0 || schemas > 0) {
+            log.info("增强数据补齐完成：{} 个切片向量 / {} 个工具 Schema", embedded, schemas);
+        }
         log.info("种子数据检查完成：{} 个用户 / {} 条工作流 / {} 个知识库 / {} 个 MCP 服务 / {} 个模型",
                 userRepository.count(), workflowRepository.count(),
                 knowledgeBaseRepository.count(), mcpServiceRepository.count(), llmModelRepository.count());

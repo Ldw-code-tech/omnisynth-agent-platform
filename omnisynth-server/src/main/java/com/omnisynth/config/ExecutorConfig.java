@@ -30,4 +30,26 @@ public class ExecutorConfig {
         executor.initialize();
         return executor;
     }
+
+    /**
+     * 知识入库专用线程池（P2-B 增强）。
+     *
+     * <p>文档切分与向量化可能包含网络调用，必须与 HTTP 线程、
+     * 工作流执行线程隔离：上传接口只投递任务，不等待处理完成。
+     * 线程数保持较小规模，避免大量文档同时向量化挤占下游模型配额。</p>
+     */
+    @Bean("knowledgeExecutor")
+    public ThreadPoolTaskExecutor knowledgeExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(2);
+        executor.setMaxPoolSize(4);
+        executor.setQueueCapacity(200);
+        executor.setThreadNamePrefix("omni-kb-");
+        // 队列满时由调用线程执行，保证已提交的入库任务不丢失
+        executor.setRejectedExecutionHandler(new java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy());
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(20);
+        executor.initialize();
+        return executor;
+    }
 }
