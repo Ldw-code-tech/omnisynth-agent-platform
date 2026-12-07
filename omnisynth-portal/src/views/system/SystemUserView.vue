@@ -1,8 +1,11 @@
 <template>
   <!--
     系统管理 · 用户管理
-    仅超级管理员可访问：新建用户、分配角色与租户、启停账号、重置密码。
-    生产口径：账号为唯一登录标识不可修改；停用与重置密码均需二次确认并留痕。
+    页面职责：维护平台账号、所属租户与角色，支持启停账号与重置密码。
+    用户场景：超级管理员为租户开通账号、调整角色、停用离职账号或重置登录凭证。
+    数据来源：src/api 的 api.listUsers / api.roles / api.listTenants（读），api.addUser / api.updateUser / api.toggleUser / api.resetUserPassword（写）。
+    权限与路由：路由 /system/users，meta.module = 'system'；仅超级管理员（admin）可访问。
+    一期边界：用户数据为前端 Mock 内存库；初始密码由统一身份系统下发，平台不保存明文。
   -->
   <div>
     <div class="page-head">
@@ -18,6 +21,7 @@
       </div>
     </div>
 
+    <!-- 概览指标：总数、启用、停用与超级管理员数量，均基于当前用户列表实时统计 -->
     <div class="stats">
       <div class="stat-card">
         <div class="k">用户总数</div>
@@ -41,6 +45,7 @@
       </div>
     </div>
 
+    <!-- 筛选区：关键词覆盖姓名/账号/部门，角色、租户与状态为精确筛选 -->
     <div class="panel mt16">
       <div class="panel-h">
         <b>用户列表</b>
@@ -60,6 +65,7 @@
           </a-select>
         </div>
       </div>
+      <!-- 列表区：头像取姓名首字，角色/租户均由字典方法转换为中文 -->
       <div class="panel-b">
         <a-table :data="filtered" :loading="loading" row-key="id" :pagination="{ pageSize: 8 }">
           <template #columns>
@@ -91,6 +97,7 @@
                 <span class="chip" :class="record.status === '启用' ? 'success' : 'danger'">{{ record.status }}</span>
               </template>
             </a-table-column>
+            <!-- 操作列：编辑、重置密码、启停；当前登录账号的启停按钮置灰，防止自锁 -->
             <a-table-column title="操作" :width="210" fixed="right">
               <template #cell="{ record }">
                 <a-link @click="openEdit(record)">编辑</a-link>
@@ -111,6 +118,7 @@
       </div>
     </div>
 
+    <!-- 新建/编辑弹窗：账号创建后不可修改；编辑自己时角色与状态被锁定 -->
     <a-modal
       v-model:visible="visible"
       :title="editing ? '编辑用户' : '新建用户'"
@@ -164,6 +172,7 @@
  * 场景：超级管理员为租户开通账号、调整角色、停用离职账号或重置密码。
  * 逻辑：用户/角色/租户三份数据来自 api，写操作统一由 api 记录审计日志；
  *      当前登录人禁止停用自己或修改自己的角色，避免误锁管理入口。
+ * 说明：组件只负责表单校验与展示，账号唯一性、审计留痕均在 api 层完成。
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Message, Modal } from '@arco-design/web-vue'
@@ -174,19 +183,28 @@ import { api } from '@/api'
 import { useUserStore } from '@/stores/user'
 import type { Role, RoleKey, Tenant, User } from '@/types'
 
+/** 当前登录用户：用于判断是否在编辑自己，以及禁用对应的启停/降权操作 */
 const user = useUserStore()
 
+/** 用户全量数据：列表与统计的数据源，写操作后由接口返回最新列表覆盖 */
 const users = ref<User[]>([])
+/** 角色字典：用于筛选下拉与角色中文名展示 */
 const roles = ref<Role[]>([])
+/** 租户字典：用于筛选下拉、所属租户展示与新建时的默认租户 */
 const tenants = ref<Tenant[]>([])
+/** 表格加载态：首次加载与刷新时切换 */
 const loading = ref(false)
+/** 筛选条件：关键词匹配姓名/账号/部门，其余为精确匹配 */
 const keyword = ref('')
 const roleFilter = ref('')
 const tenantFilter = ref('')
 const statusFilter = ref('')
 
+/** 弹窗可见性；与 editing 配合区分新建与编辑 */
 const visible = ref(false)
+/** 当前编辑的用户；为 null 表示新建 */
 const editing = ref<User | null>(null)
+/** 表单草稿：新建时重置默认值，编辑时由 openEdit 回填 */
 const form = reactive({
   name: '',
   account: '',
@@ -196,9 +214,12 @@ const form = reactive({
   status: '启用' as User['status']
 })
 
+/** 是否正在编辑当前登录账号：此时锁定角色与状态，避免误改导致管理入口丢失 */
 const isSelf = computed(() => !!editing.value && editing.value.account === user.account)
 
+/** 组合筛选：关键词同时匹配姓名/账号/部门，其余条件精确匹配 */
 const filtered = computed(() => {
+  // 统一转小写，兼容用户大小写混输
   const kw = keyword.value.trim().toLowerCase()
   return users.value.filter(u => {
     if (kw && !`${u.name}${u.account}${u.department}`.toLowerCase().includes(kw)) return false
@@ -209,30 +230,38 @@ const filtered = computed(() => {
   })
 })
 
+/** 覆盖租户数：按 tenantId 去重，平台级账号（无 tenantId）也计为一个值 */
 const tenantCount = computed(() => new Set(users.value.map(u => u.tenantId)).size)
+/** 超级管理员数量：admin 角色独占系统管理 */
 const adminCount = computed(() => users.value.filter(u => u.role === 'admin').length)
 
+/** 统计指定状态的账号数量，供顶部指标卡使用 */
 function countOf(status: User['status']) {
   return users.value.filter(u => u.status === status).length
 }
 
+/** 角色 key 转中文名；字典缺失时回退为 key，避免显示空白 */
 function roleName(key: RoleKey) {
   return roles.value.find(r => r.key === key)?.name || key
 }
 
+/** 租户 id 转名称；无租户视为平台级账号 */
 function tenantName(id?: string) {
   return tenants.value.find(t => t.id === id)?.name || '平台级'
 }
 
+/** 角色到头像底色的映射，用于列表中区分不同角色 */
 function avatarColor(key: RoleKey) {
   return ({
     admin: '#165DFF', developer: '#722ED1', user: '#00B42A', operator: '#FF7D00', auditor: '#86909C'
   } as Record<RoleKey, string>)[key]
 }
 
+/** 首屏加载：并行拉取用户、角色与租户；roles 为同步字典，无需 await */
 async function load() {
   loading.value = true
   try {
+    // 角色字典为本地常量，租户用于下拉与名称展示
     users.value = await api.listUsers()
     roles.value = api.roles()
     tenants.value = await api.listTenants()
@@ -241,6 +270,7 @@ async function load() {
   }
 }
 
+/** 打开新建弹窗：清空 editing，默认角色为普通用户并选中第一个租户 */
 function openCreate() {
   editing.value = null
   Object.assign(form, {
@@ -250,6 +280,7 @@ function openCreate() {
   visible.value = true
 }
 
+/** 打开编辑弹窗：回填用户资料；账号字段在模板中禁用，保证登录标识不变 */
 function openEdit(u: User) {
   editing.value = u
   Object.assign(form, {
@@ -259,11 +290,17 @@ function openEdit(u: User) {
   visible.value = true
 }
 
+/**
+ * 保存：校验必填项与账号格式后，按 editing 分支新增/更新；
+ * 接口会做账号唯一性校验并写审计日志，成功时返回最新用户列表。
+ * @returns 是否保存成功，供 Modal 的 on-before-ok 判断是否关闭
+ */
 async function submit(): Promise<boolean> {
   if (!form.name.trim() || !form.account.trim() || !form.department.trim()) {
     Message.warning('请完整填写姓名、账号与部门')
     return false
   }
+  // 账号规则与后端保持一致：字母开头，3-20 位字母/数字/下划线
   if (!/^[a-zA-Z][a-zA-Z0-9_]{2,19}$/.test(form.account.trim())) {
     Message.warning('账号需以字母开头，3-20 位字母、数字或下划线')
     return false
@@ -296,12 +333,15 @@ async function submit(): Promise<boolean> {
   }
 }
 
+/** 启用/停用账号：禁止停用自己，二次确认后调用接口，操作写入审计日志 */
 function toggle(u: User) {
+  // 双保险：即使按钮已禁用也再次拦截，避免误锁自己的登录入口
   if (u.account === user.account) {
     Message.warning('不能停用当前登录账号')
     return
   }
   const next = u.status === '启用' ? '停用' : '启用'
+  // 停用后该账号登录会被拦截，因此需二次确认
   Modal.confirm({
     title: `${next}账号`,
     content: `确认${next}「${u.name}（${u.account}）」？`,
@@ -314,6 +354,7 @@ function toggle(u: User) {
   })
 }
 
+/** 重置密码：生产环境由身份系统发送一次性凭证，接口仅记录动作，不回传明文 */
 function resetPassword(u: User) {
   Modal.confirm({
     title: '重置密码',
@@ -327,6 +368,7 @@ function resetPassword(u: User) {
   })
 }
 
+/** 进入页面即加载；路由守卫已保证仅超级管理员可见 */
 onMounted(load)
 </script>
 

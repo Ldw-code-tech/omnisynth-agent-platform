@@ -1,4 +1,12 @@
 <template>
+  <!--
+    首页（信息聚合）
+    页面职责：登录后第一屏集中展示待办、平台指标、公告与高价值智能体。
+    用户场景：员工登录后了解「我要办什么、平台运行如何、有什么新能力」。
+    数据来源：src/api 的 api.metrics（同步指标）、api.listHitl、api.listApprovals、api.listAnnouncements、api.topAgents。
+    权限与路由：路由 /home，meta.module = 'home'；创建类入口按 user.canAccess('create') 裁剪。
+    一期边界：指标与公告为前端 Mock 数据；趋势图来自 metrics.dailyCalls，不接真实埋点。
+  -->
   <div class="home">
     <!-- 欢迎区：角色化问候 + 高频动作 -->
     <div class="welcome panel">
@@ -8,6 +16,7 @@
           当前身份 <b>{{ user.roleName }}</b> · {{ user.department }}。
           一期已上线 {{ metrics.agentsOnline }} 个智能体、{{ metrics.workflowsOnline }} 条工作流。
         </div>
+        <!-- 高频动作：编排工作流仅对有创建权限的角色展示 -->
         <div class="quick-actions">
           <a-button type="primary" @click="router.push('/square')">
             <template #icon><icon-apps /></template>逛智能体广场
@@ -20,6 +29,7 @@
           </a-button>
         </div>
       </div>
+      <!-- 右侧关键指标：本月调用量、平均成功率、活跃用户 -->
       <div class="w-right">
         <div class="w-metric"><b>{{ metrics.callsThisMonth.toLocaleString() }}</b><span>本月调用量</span></div>
         <div class="w-metric"><b>{{ metrics.successRate }}%</b><span>平均成功率</span></div>
@@ -27,7 +37,7 @@
       </div>
     </div>
 
-    <!-- 核心指标 -->
+    <!-- 核心指标卡：智能体/工作流/MCP 上线进度与高风险人工确认率 -->
     <div class="stats">
       <div class="stat-card">
         <div class="k">已上线智能体<div class="stat-icon"><icon-robot /></div></div>
@@ -53,7 +63,7 @@
 
     <div class="home-grid">
       <div class="col-main">
-        <!-- 待办聚合：HITL 与审批统一入口 -->
+        <!-- 待办聚合：HITL 取前 3 条、审批取前 2 条，统一跳转我的工作 -->
         <div class="panel">
           <div class="panel-h">
             <div class="row gap8">
@@ -96,7 +106,7 @@
           </div>
         </div>
 
-        <!-- 调用趋势 -->
+        <!-- 调用趋势：近 7 日面积折线图，数据来自 metrics.dailyCalls -->
         <div class="panel mt16">
           <div class="panel-h">
             <b>近 7 日调用趋势</b>
@@ -109,7 +119,7 @@
       </div>
 
       <div class="col-side">
-        <!-- 快捷入口 -->
+        <!-- 快捷入口：无创建中心权限时仅保留前两个入口 -->
         <div class="panel">
           <div class="panel-h"><b>快捷入口</b></div>
           <div class="panel-b quick-grid">
@@ -122,7 +132,7 @@
           </div>
         </div>
 
-        <!-- 平台公告 -->
+        <!-- 平台公告：最多展示 3 条，更多跳转运营中心 -->
         <div class="panel mt16">
           <div class="panel-h">
             <b>平台公告</b>
@@ -140,7 +150,7 @@
           </div>
         </div>
 
-        <!-- 热门智能体 -->
+        <!-- 高价值智能体：按调用量排序，前三名序号高亮 -->
         <div class="panel mt16">
           <div class="panel-h"><b>高价值智能体</b></div>
           <div class="panel-b tight">
@@ -164,6 +174,7 @@
  * 首页（信息聚合）
  * 用户场景：登录后第一屏掌握「我要办什么、平台运行如何、有什么新能力」。
  * 数据来源：api.metrics / listHitl / listApprovals / listAnnouncements / topAgents。
+ * 说明：指标与公告为一期 Mock 数据，组件只做聚合与展示，不承担统计计算。
  */
 import { computed, onMounted, ref } from 'vue'
 import type { EChartsOption } from 'echarts'
@@ -179,16 +190,24 @@ import type { Announcement, ApprovalTask, HitlTask } from '@/types'
 
 const router = useRouter()
 const user = useUserStore()
+/** 平台聚合指标：api.metrics() 为同步 Mock 数据，页面直接绑定 */
 const metrics = api.metrics()
 
+/** HITL 待确认任务：仅用于首页待办聚合 */
 const hitl = ref<HitlTask[]>([])
+/** 审批任务：仅用于首页待办聚合 */
 const approvals = ref<ApprovalTask[]>([])
+/** 平台公告：异步加载后截取前 3 条 */
 const announcements = ref<Announcement[]>([])
+/** 高价值智能体：接口按调用量取前 5 个 */
 const topAgents = ref(api.topAgents(5))
 
+/** 待确认的 HITL 任务：按状态过滤后驱动待办列表与计数 */
 const pendingHitl = computed(() => hitl.value.filter(h => h.status === '待确认'))
+/** 待审批任务：按状态过滤后驱动待办列表与计数 */
 const pendingApprovals = computed(() => approvals.value.filter(a => a.status === '待审批'))
 
+/** 按当前小时生成问候语，提升首屏亲和力 */
 const greeting = computed(() => {
   const h = new Date().getHours()
   if (h < 6) return '夜深了'
@@ -198,6 +217,7 @@ const greeting = computed(() => {
   return '晚上好'
 })
 
+/** 快捷入口：无创建中心权限时仅保留广场与会话，避免点开被路由守卫拦截 */
 const quickLinks = computed(() => {
   const list = [
     { label: '智能体广场', path: '/square', icon: IconApps, bg: '#e8f3ff', color: '#165dff' },
@@ -210,7 +230,7 @@ const quickLinks = computed(() => {
   return user.canAccess('create') ? list : list.slice(0, 2)
 })
 
-/** 趋势图配置：面积折线，主色与平台一致 */
+/** 趋势图配置：面积折线，主色与平台一致；坐标轴与提示样式统一为浅灰 */
 const trendOption = computed<EChartsOption>(() => ({
   grid: { top: 16, left: 8, right: 12, bottom: 4, containLabel: true },
   tooltip: { trigger: 'axis' },
@@ -242,6 +262,7 @@ const trendOption = computed<EChartsOption>(() => ({
   }]
 }))
 
+/** 首屏加载：待办与公告异步拉取；公告只保留前 3 条，完整列表在运营中心 */
 onMounted(async () => {
   hitl.value = await api.listHitl()
   approvals.value = await api.listApprovals()

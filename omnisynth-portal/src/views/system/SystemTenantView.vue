@@ -1,8 +1,11 @@
 <template>
   <!--
     系统管理 · 租户管理
-    仅超级管理员可访问：维护租户、套餐、席位、到期状态与启停。
-    生产口径：所有写操作先校验、再落库、最后写入审计日志。
+    页面职责：维护组织租户的套餐、席位、到期时间与启停状态，并提供租户维度概览。
+    用户场景：超级管理员为新组织开通租户、调整套餐/席位、对到期租户续期或停用。
+    数据来源：src/api 的 api.listTenants / api.listUsers（读），api.addTenant / api.updateTenant / api.toggleTenant（写）。
+    权限与路由：路由 /system/tenants，meta.module = 'system'；仅超级管理员（admin）可通过路由守卫进入。
+    一期边界：数据为前端 Mock 内存库，刷新后按 seed 重置；不包含真实计费、发票与席位结算。
   -->
   <div>
     <div class="page-head">
@@ -18,6 +21,7 @@
       </div>
     </div>
 
+    <!-- 概览指标：按状态聚合租户数量，口径与下方列表完全一致 -->
     <div class="stats">
       <div class="stat-card">
         <div class="k">租户总数</div>
@@ -41,6 +45,7 @@
       </div>
     </div>
 
+    <!-- 筛选区：关键词按名称包含匹配，套餐与状态为精确匹配，条件为空表示不限 -->
     <div class="panel mt16">
       <div class="panel-h">
         <b>租户列表</b>
@@ -56,6 +61,7 @@
           </a-select>
         </div>
       </div>
+      <!-- 列表区：席位占用进度、成员数与调用量由前端基于 tenants/users 聚合 -->
       <div class="panel-b">
         <a-table :data="filtered" :loading="loading" row-key="id" :pagination="{ pageSize: 8 }">
           <template #columns>
@@ -95,6 +101,7 @@
                 <span class="chip" :class="statusClass(record.status)">{{ record.status }}</span>
               </template>
             </a-table-column>
+            <!-- 操作列：编辑复用弹窗；启停需二次确认，停用后该租户成员无法登录 -->
             <a-table-column title="操作" :width="150" fixed="right">
               <template #cell="{ record }">
                 <a-link @click="openEdit(record)">编辑</a-link>
@@ -109,6 +116,7 @@
       </div>
     </div>
 
+    <!-- 新建/编辑弹窗：同一表单复用，editing 为空即新建，保存前由 submit 做必填与日期校验 -->
     <a-modal
       v-model:visible="visible"
       :title="editing ? '编辑租户' : '新建租户'"
@@ -151,6 +159,7 @@
  * 租户管理
  * 场景：超级管理员为新组织开通租户、调整套餐与席位、停用到期租户。
  * 逻辑：列表与统计来自 api.listTenants()；新增/编辑/启停均写审计日志。
+ * 说明：页面数据全部走 api，组件仅做展示与聚合，不直接改写接口返回值。
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Message, Modal } from '@arco-design/web-vue'
@@ -160,18 +169,27 @@ import {
 import { api } from '@/api'
 import type { Tenant, User } from '@/types'
 
+/** 套餐可选值：与 Tenant 类型保持一致，筛选区与表单共用同一份常量 */
 const PLAN_OPTIONS: Tenant['plan'][] = ['标准版', '专业版', '旗舰版']
+/** 租户状态可选值：筛选与表单共用，避免两处枚举不一致 */
 const STATUS_OPTIONS: Tenant['status'][] = ['正常', '即将到期', '已停用']
 
+/** 租户全量数据：表格与顶部统计的唯一数据源，写操作后由接口返回最新列表覆盖 */
 const tenants = ref<Tenant[]>([])
+/** 用户全量数据：仅用于按租户统计成员数，不参与租户筛选 */
 const users = ref<User[]>([])
+/** 表格加载态：首次进入与数据刷新时切换 */
 const loading = ref(false)
+/** 筛选条件：关键词按名称包含匹配，套餐/状态为空表示不限 */
 const keyword = ref('')
 const planFilter = ref('')
 const statusFilter = ref('')
 
+/** 弹窗可见性；与 editing 配合区分新建与编辑 */
 const visible = ref(false)
+/** 当前编辑的租户；为 null 表示新建 */
 const editing = ref<Tenant | null>(null)
+/** 表单草稿：新建时重置为默认值，编辑时由 openEdit 回填 */
 const form = reactive({
   name: '',
   plan: '专业版' as Tenant['plan'],
@@ -180,9 +198,11 @@ const form = reactive({
   status: '正常' as Tenant['status']
 })
 
+/** 组合筛选结果：关键词对名称做包含匹配，套餐与状态做精确匹配 */
 const filtered = computed(() => {
   const kw = keyword.value.trim()
   return tenants.value.filter(t => {
+    // 任一条件不满足即排除，条件为空视为不限
     if (kw && !t.name.includes(kw)) return false
     if (planFilter.value && t.plan !== planFilter.value) return false
     if (statusFilter.value && t.status !== statusFilter.value) return false
@@ -190,30 +210,38 @@ const filtered = computed(() => {
   })
 })
 
+/** 统计指定状态的租户数量，供顶部指标卡展示 */
 function countOf(status: Tenant['status']) {
   return tenants.value.filter(t => t.status === status).length
 }
 
+/** 按 tenantId 统计成员数；未绑定租户的账号不计入任何租户 */
 function userCount(tenantId: string) {
   return users.value.filter(u => u.tenantId === tenantId).length
 }
 
+/** 席位占用百分比：四舍五入并封顶 100，避免超卖时进度条越界 */
 function seatPercent(t: Tenant) {
+  // 未配置席位时返回 0，避免除零
   if (!t.seats) return 0
   return Math.min(100, Math.round((t.usedSeats / t.seats) * 100))
 }
 
+/** 状态到标签样式的映射：正常-成功、即将到期-警告、已停用-危险 */
 function statusClass(status: Tenant['status']) {
   return status === '正常' ? 'success' : status === '即将到期' ? 'warning' : 'danger'
 }
 
+/** 调用量格式化：过万折算为「万」并保留一位小数，否则原样展示 */
 function formatCalls(n: number) {
   return n >= 10000 ? `${(n / 10000).toFixed(1)} 万` : String(n)
 }
 
+/** 首屏加载：依次拉取租户与用户；finally 保证异常时 loading 也能复位 */
 async function load() {
   loading.value = true
   try {
+    // 用户数据用于列表中的「成员数」统计
     tenants.value = await api.listTenants()
     users.value = await api.listUsers()
   } finally {
@@ -221,6 +249,7 @@ async function load() {
   }
 }
 
+/** 打开新建弹窗：清空 editing 并将表单重置为默认套餐/席位/状态 */
 function openCreate() {
   editing.value = null
   Object.assign(form, {
@@ -233,6 +262,7 @@ function openCreate() {
   visible.value = true
 }
 
+/** 打开编辑弹窗：用当前行回填表单，editing 非空使提交走更新分支 */
 function openEdit(t: Tenant) {
   editing.value = t
   Object.assign(form, {
@@ -241,8 +271,13 @@ function openEdit(t: Tenant) {
   visible.value = true
 }
 
-/** 保存前校验必填项与日期格式，避免脏数据进入台账 */
+/**
+ * 保存：先校验名称必填与到期时间格式，再按 editing 分支调用新增/更新接口；
+ * 接口内部会写审计日志并返回最新列表，这里直接覆盖本地数据。
+ * @returns 是否保存成功，作为 Modal 的 on-before-ok 结果决定是否关闭
+ */
 async function submit(): Promise<boolean> {
+  // 名称与日期是台账关键字段，校验不通过不发起请求
   if (!form.name.trim()) {
     Message.warning('请输入租户名称')
     return false
@@ -266,8 +301,10 @@ async function submit(): Promise<boolean> {
   }
 }
 
+/** 启用/停用租户：二次确认后调用接口；停用会使该租户成员无法登录，操作写入审计 */
 function toggle(t: Tenant) {
   const next = t.status === '已停用' ? '启用' : '停用'
+  // 二次确认，降低误操作导致整租户失联的风险
   Modal.confirm({
     title: `${next}租户`,
     content: `确认${next}「${t.name}」？停用后该租户成员将无法登录。`,
@@ -280,6 +317,7 @@ function toggle(t: Tenant) {
   })
 }
 
+/** 进入页面即加载；路由守卫已保证仅超级管理员可见 */
 onMounted(load)
 </script>
 

@@ -17,9 +17,11 @@
       原子组件只做单一职责：知识问答负责检索与引用，内容生成负责文本/多模态产出，审核检测负责风险识别，数据分析负责计算与报告。
     </div>
 
+    <!-- 分类页签：四类能力分组，标题附带该分类的组件数量，空分类给出占位提示 -->
     <a-tabs v-model:active-key="activeCategory" type="rounded" size="large" class="cat-tabs">
       <a-tab-pane v-for="c in CATEGORIES" :key="c" :title="`${c} · ${atomsOf(c).length}`">
         <div v-if="!atomsOf(c).length" class="panel empty-box">该分类下暂无原子组件</div>
+        <!-- 原子卡片：展示可用状态与版本，底部三项指标用于评估性能与稳定性，按钮进入调用测试 -->
         <div v-else class="atom-grid">
           <div v-for="a in atomsOf(c)" :key="a.id" class="panel atom-card">
             <div class="row between">
@@ -50,7 +52,7 @@
       </a-tab-pane>
     </a-tabs>
 
-    <!-- 调用测试：输入 JSON 入参，模拟引擎返回 JSON 结果与耗时 -->
+    <!-- 调用测试弹窗：输入 JSON 入参 → 校验格式 → 模拟引擎返回结果与耗时；演示环境不产生真实调用 -->
     <a-modal
       v-model:visible="testVisible"
       :title="`调用测试 · ${testAtom?.name || ''}`"
@@ -95,11 +97,14 @@
 
 <script setup lang="ts">
 /**
- * 原子组件库
- * 用户场景：开发者在编排前先验证原子能力是否满足需求，用一组示例 JSON 入参测试返回结构；
- * 平台运营可按四类盘点能力覆盖度与稳定性（P95 / 成功率）。
- * 开发逻辑：数据来自 api.listAtoms；分类用 Tabs 切换并在前端分组；
- * 调用测试校验 JSON 后按组件类别生成模拟响应，耗时参考组件 P95。
+ * 创建中心 / 原子组件库
+ * 页面职责：按「知识问答 / 内容生成 / 审核检测 / 数据分析」四类盘点最小可复用能力单元，
+ *           展示引擎、版本、调用量、成功率与 P95，并提供入参调试入口。
+ * 用户场景：开发者在编排智能体或工作流前，先用示例 JSON 验证组件的输入契约与返回结构。
+ * 数据来源：api.listAtoms() 读取组件清单（含状态、引擎、版本与运行指标）。
+ * 关键交互：分类页签切换、卡片指标浏览、调用测试弹窗（校验 JSON → 模拟执行 → 展示耗时与结果）。
+ * 一期边界：调用测试仅在前端按组件类别生成模拟响应，不产生真实引擎调用；
+ *           P95 与成功率来自种子数据，真实指标需待运行引擎接入后回传。
  */
 import { onMounted, ref } from 'vue'
 import { Message } from '@arco-design/web-vue'
@@ -107,31 +112,44 @@ import { IconInfoCircle, IconPlayArrow } from '@arco-design/web-vue/es/icon'
 import { api } from '@/api'
 import type { AtomComponent } from '@/types'
 
+// 固定四类分区，顺序与能力层级一致：检索 → 生成 → 审核 → 分析，便于运营按顺序盘点
 const CATEGORIES: AtomComponent['category'][] = ['知识问答', '内容生成', '审核检测', '数据分析']
 
+// 原子组件全量清单：页签计数与分类卡片都基于该数据
 const atoms = ref<AtomComponent[]>([])
+// 默认落在知识问答，覆盖最高频的检索问答场景
 const activeCategory = ref<string | number>('知识问答')
 
+/** 按分类过滤组件；数据量小，每次切换直接在前端过滤，避免额外请求 */
 function atomsOf(category: AtomComponent['category']): AtomComponent[] {
   return atoms.value.filter((a) => a.category === category)
 }
 
+/** 组件状态配色：可用为成功色，灰度中为告警色，其余（如已下线）保持中性 */
 function statusClass(s: AtomComponent['status']): string {
   return s === '可用' ? 'success' : s === '灰度' ? 'warning' : ''
 }
 
+/** 耗时格式化：超过 1 秒转成秒并保留一位小数，便于跨组件横向比较 */
 function formatMs(ms: number): string {
   return ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`
 }
 
 /* ---------------- 调用测试 ---------------- */
+// 调用测试弹窗可见性
 const testVisible = ref(false)
+// 当前调试的组件；为 null 时弹窗内容不渲染，避免切换组件时闪现旧数据
 const testAtom = ref<AtomComponent | null>(null)
+// JSON 入参文本，与文本域双向绑定
 const testInput = ref('')
+// 格式化后的模拟响应；为空时不展示结果区
 const testResult = ref('')
+// 模拟耗时，用于结果头部的时间标签
 const testCost = ref(0)
+// 执行中标记：控制发送按钮 loading，防止重复请求
 const running = ref(false)
 
+/** 按组件类别内置一份合法示例入参，用户可直接发送或在此基础上修改 */
 function sampleInput(category: AtomComponent['category']): string {
   const samples: Record<AtomComponent['category'], Record<string, unknown>> = {
     知识问答: { question: '外部会议接待的费用标准是多少？', topK: 5, rerank: true },
@@ -142,6 +160,7 @@ function sampleInput(category: AtomComponent['category']): string {
   return JSON.stringify(samples[category], null, 2)
 }
 
+/** 打开调用测试：重置上次结果与耗时，并载入当前组件的示例入参 */
 function openTest(id: string) {
   const atom = atoms.value.find((a) => a.id === id) ?? null
   testAtom.value = atom
@@ -151,10 +170,15 @@ function openTest(id: string) {
   testVisible.value = true
 }
 
+/** 恢复示例：仅重置入参，不清空已展示的执行结果，方便对比修改前后的返回 */
 function resetInput() {
   if (testAtom.value) testInput.value = sampleInput(testAtom.value.category)
 }
 
+/**
+ * 构造演示响应：统一包一层 { code, message, traceId, data } 网关信封，
+ * 再按组件类别返回最贴近业务契约的 output，便于前端联调时核对字段结构。
+ */
 function buildResult(atom: AtomComponent, input: unknown): Record<string, unknown> {
   const data: Record<string, unknown> = {
     atom: atom.name,
@@ -198,6 +222,7 @@ function buildResult(atom: AtomComponent, input: unknown): Record<string, unknow
   return { code: 0, message: 'success', traceId: `trace-${Date.now()}`, data }
 }
 
+/** 发送测试：先做 JSON 语法校验，再模拟网关执行并回填结果与耗时 */
 async function runTest() {
   const atom = testAtom.value
   if (!atom) return
@@ -210,14 +235,16 @@ async function runTest() {
   }
   running.value = true
   testResult.value = ''
-  // 以组件 P95 为基准模拟耗时，便于感知不同能力的性能差异
+  // 固定等待 600ms 模拟网络往返，让加载态与真实网关行为接近
   await new Promise((resolve) => setTimeout(resolve, 600))
   testResult.value = JSON.stringify(buildResult(atom, parsed), null, 2)
+  // 以组件 P95 为基准上下浮动，便于感知不同能力的性能差异
   testCost.value = Math.round(atom.p95 * (0.55 + Math.random() * 0.4))
   running.value = false
   Message.success(`「${atom.name}」调用成功（模拟）`)
 }
 
+// 首次进入拉取全部原子组件；分类筛选与计数均基于该结果在前端计算
 onMounted(async () => {
   atoms.value = await api.listAtoms()
 })

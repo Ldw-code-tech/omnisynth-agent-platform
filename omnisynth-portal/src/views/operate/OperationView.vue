@@ -14,6 +14,7 @@
     <a-tabs v-model:active-key="activeTab" type="line">
       <!-- 用量报表 -->
       <a-tab-pane key="usage" title="用量报表">
+        <!-- 用量指标：本月调用、成功率、活跃用户与平均时延，环比文案由运营口径维护 -->
         <div class="stats">
           <div class="stat-card">
             <div class="k">本月调用量<div class="stat-icon"><icon-thunderbolt /></div></div>
@@ -37,6 +38,7 @@
           </div>
         </div>
 
+        <!-- 图表区：左侧近 7 日调用趋势，右侧业务域调用占比，统一由 BaseChart 渲染 -->
         <div class="chart-grid">
           <div class="panel">
             <div class="panel-h">
@@ -61,6 +63,7 @@
 
       <!-- SLA 看板 -->
       <a-tab-pane key="sla" title="SLA 看板">
+        <!-- SLA 指标：可用性、P95 时延、工作流成功率与高风险人工确认率 -->
         <div class="stats">
           <div class="stat-card">
             <div class="k">平台可用性<div class="stat-icon"><icon-safe /></div></div>
@@ -89,6 +92,7 @@
             <b>SLA 履约明细</b>
             <span class="small muted">按自然月统计 · 排除计划内维护窗口</span>
           </div>
+          <!-- SLA 明细表：目标值、当前值与达标状态，未达标项以告警色提示运营跟进 -->
           <a-table :data="slaItems" :pagination="false" row-key="name">
             <template #columns>
               <a-table-column title="指标" data-index="name" :width="190">
@@ -130,6 +134,7 @@
             </a-button>
           </div>
           <div class="panel-b tight">
+            <!-- 公告列表：按发布时间倒序展示标题、类型、内容与发布人，空态引导发布第一条 -->
             <div v-if="!announcements.length" class="empty-box">暂无公告，点击右上角发布第一条</div>
             <div v-for="a in announcements" :key="a.id" class="an-item">
               <div class="an-head">
@@ -149,6 +154,7 @@
           <icon-info-circle />
           培训材料面向业务骨干与开发者，一期以文档 + 回放形式沉淀，二期接入课程中心与学时统计。
         </div>
+        <!-- 培训卡片：覆盖工作流编排、HITL 规范与知识库运营，展示时长、形式与适用人群 -->
         <div class="train-grid">
           <div v-for="t in TRAININGS" :key="t.title" class="panel train-card">
             <div class="train-ic" :style="{ background: t.bg, color: t.color }">
@@ -193,10 +199,14 @@
 <script setup lang="ts">
 /**
  * 运营中心
- * 用户场景：生态运营在同一页面管理租户、查看用量与 SLA、发布公告、分发培训材料。
- * 开发逻辑：租户/公告通过 api 读写并持久化到 localStorage；用量与 SLA 指标来自
- * api.metrics 与运营侧静态口径，图表统一使用 BaseChart。
- * 一期边界：培训材料为占位内容，点击查看仅提示；SLA 为人工核验的半静态数据。
+ * 页面职责：聚合用量报表、SLA 看板、公告管理与培训管理四个运营视图，
+ *           帮助生态运营掌握平台用量、履约情况与用户触达。
+ * 用户场景：运营人员按月查看调用量、成功率、活跃用户与响应时延；发布公告；分发培训材料。
+ * 数据来源：api.metrics() 提供用量指标，api.listAnnouncements()/api.addAnnouncement() 读写公告
+ *           （写入 localStorage）；SLA 指标与培训材料为一期静态口径。
+ * 关键交互：页签切换、趋势/占比图表、新建公告、查看培训材料。
+ * 一期边界：培训材料为占位内容，点击仅提示；SLA 为运营侧按周人工核验的半静态数据，
+ *           二期接入 Prometheus/Grafana 后自动生成履约报告。
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Message } from '@arco-design/web-vue'
@@ -209,10 +219,13 @@ import BaseChart from '@/components/BaseChart.vue'
 import { api } from '@/api'
 import type { Announcement } from '@/types'
 
+// 默认打开用量报表，运营首屏最关注调用规模与成功率
 const activeTab = ref('usage')
+// 平台指标快照：api.metrics() 返回种子数据的深拷贝，一期不需要响应式刷新
 const metrics = api.metrics()
 
 /* ============ 用量报表 ============ */
+/** 近 7 日调用趋势：平滑折线 + 渐变面积，强调调用量的整体走势 */
 const usageTrendOption = computed<EChartsOption>(() => ({
   grid: { top: 20, left: 8, right: 12, bottom: 4, containLabel: true },
   tooltip: { trigger: 'axis' },
@@ -235,6 +248,7 @@ const usageTrendOption = computed<EChartsOption>(() => ({
     data: metrics.dailyCalls.map(d => d.value),
     itemStyle: { color: '#165dff' },
     lineStyle: { width: 2.5 },
+    // 面积渐变从品牌蓝到透明，避免大面积色块遮挡网格线
     areaStyle: {
       color: {
         type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
@@ -247,6 +261,7 @@ const usageTrendOption = computed<EChartsOption>(() => ({
   }]
 }))
 
+/** 业务域调用占比：环形饼图隐藏扇区标签，靠底部图例识别业务域，更适合窄栏布局 */
 const domainPieOption = computed<EChartsOption>(() => ({
   color: ['#165dff', '#00b42a', '#ff7d00', '#722ed1', '#13c2c2', '#f53f3f'],
   tooltip: { trigger: 'item' },
@@ -265,6 +280,7 @@ const domainPieOption = computed<EChartsOption>(() => ({
 }))
 
 /* ============ SLA 看板 ============ */
+// SLA 指标定义：目标值用于对照，当前值一期为运营人工填报，status 决定表格告警色
 interface SlaItem {
   name: string
   target: string
@@ -273,6 +289,7 @@ interface SlaItem {
   note: string
 }
 
+// 一期 SLA 半静态数据：工单首响时长未达标，作为唯一的预警项驱动运营跟进
 const slaItems: SlaItem[] = [
   { name: '平台可用性', target: '≥ 99.9%', current: '99.95%', status: '达标', note: '按自然月统计，排除计划内维护窗口' },
   { name: 'P95 响应时延', target: '≤ 1.5s', current: '1.2s', status: '达标', note: '运行引擎网关 + 模型推理全链路' },
@@ -282,20 +299,25 @@ const slaItems: SlaItem[] = [
 ]
 
 /* ============ 公告管理 ============ */
+// 公告列表：按接口返回顺序展示，新公告由服务端置顶
 const announcements = ref<Announcement[]>([])
+// 新建公告弹窗可见性
 const announcementVisible = ref(false)
+// 新建公告表单：类型限定为平台公告/版本更新/培训通知，便于前端按类型着色
 const announcementForm = reactive({
   title: '',
   type: '平台公告' as Announcement['type'],
   content: ''
 })
 
+/** 公告类型配色：版本更新主色、培训通知成功色，平台公告保持中性以突出正式通知 */
 function announcementTypeClass(type: Announcement['type']) {
   if (type === '版本更新') return 'primary'
   if (type === '培训通知') return 'success'
   return ''
 }
 
+/** 打开新建公告弹窗：重置为「平台公告」默认类型和空内容 */
 function openAnnouncementModal() {
   announcementForm.title = ''
   announcementForm.type = '平台公告'
@@ -303,6 +325,7 @@ function openAnnouncementModal() {
   announcementVisible.value = true
 }
 
+/** 发布公告：标题与内容必填，成功后接口返回最新列表，新公告由服务端置顶 */
 async function submitAnnouncement() {
   const title = announcementForm.title.trim()
   const content = announcementForm.content.trim()
@@ -316,6 +339,7 @@ async function submitAnnouncement() {
 }
 
 /* ============ 培训管理 ============ */
+// 一期培训材料清单：仅用于展示课程主题、时长、形式与适用人群，点击不跳转真实课程
 const TRAININGS = [
   {
     title: '工作流编排实战',
@@ -349,10 +373,12 @@ const TRAININGS = [
   }
 ]
 
+/** 查看培训：一期只提示占位，二期接入课程中心后再跳转真实课时与回放 */
 function viewTraining(title: string) {
   Message.success(`已打开「${title}」培训材料（一期占位，二期接入课程中心）`)
 }
 
+// 首次进入拉取公告列表；用量指标为同步快照，无需额外请求
 onMounted(async () => {
   announcements.value = await api.listAnnouncements()
 })

@@ -43,8 +43,8 @@ export interface Agent {
   manageScopes: string[]
 }
 
-/** 工作流节点类别（PRD 4.2.3.1 七类节点） */
-export type FlowNodeKind = 'trigger' | 'agent' | 'model' | 'tool' | 'control' | 'hitl' | 'output'
+/** 工作流节点类别（PRD 4.2.3.1 七类节点 + 二期知识检索节点） */
+export type FlowNodeKind = 'trigger' | 'agent' | 'model' | 'tool' | 'control' | 'hitl' | 'output' | 'knowledge'
 
 export interface FlowNodeConfig {
   /** 模型名 / 工具名 / 知识库 / 条件表达式等，按节点类型解释 */
@@ -137,6 +137,11 @@ export interface KnowledgeBase {
   visibility: '公开' | '内部' | '机密'
   updatedAt: string
   boundAgents: number
+  /** 以下字段由二期后端返回，Mock 环境可缺省 */
+  description?: string
+  embeddingModel?: string
+  status?: string
+  hitRate?: number
 }
 
 /** 外部大模型 */
@@ -153,6 +158,57 @@ export interface ModelItem {
   compliance: '境内' | '需评估' | '禁止机密数据'
   callsToday: number
   avgLatency: number
+  /** 以下字段由二期后端返回，Mock 环境可缺省 */
+  modelId?: string
+  priority?: number
+  fallbackModelId?: string
+}
+
+/** 模型调用 Token 使用量 */
+export interface ModelChatUsage {
+  promptTokens: number
+  completionTokens: number
+  totalTokens: number
+}
+
+/** 模型回答引用的知识片段 */
+export interface ModelContextHit {
+  kbId: string
+  kbName: string
+  docName: string
+  chunkNo: number
+  similarity: number
+  text: string
+}
+
+/** 模型试跑结果 */
+export interface ModelChatResult {
+  modelId: string
+  modelName: string
+  content: string
+  usage: ModelChatUsage
+  latencyMs: number
+  fallback: boolean
+  attemptedModels: string[]
+  contextHits: ModelContextHit[]
+}
+
+/** LiteLLM 连通性检查结果 */
+export interface ModelPingResult {
+  ok: boolean
+  mode: string
+  baseUrl: string
+  modelCount: number
+  message: string
+}
+
+/** 模型路由总览指标 */
+export interface ModelStats {
+  total: number
+  enabled: number
+  callsToday: number
+  avgLatency: number
+  costToday: number
 }
 
 /** MCP 服务 */
@@ -168,6 +224,11 @@ export interface McpService {
   successRate: number
   p95: number
   owner: string
+  /** 以下字段由二期后端返回，Mock 环境可缺省 */
+  code?: string
+  endpoint?: string
+  description?: string
+  updatedAt?: string
 }
 
 /** 用户与 RBAC */
@@ -305,4 +366,188 @@ export interface ApiResult<T> {
   code: number
   message: string
   data: T
+}
+
+/* ================================================================
+ * 二期（P2-A 运行引擎 / P2-G 广场补全）契约
+ * ----------------------------------------------------------------
+ * 与 omnisynth-server 的 DTO 一一对应，字段名保持 camelCase 一致。
+ * ================================================================ */
+
+/** 执行状态机 */
+export type ExecutionStatus = 'RUNNING' | 'WAITING_HITL' | 'SUCCESS' | 'FAILED' | 'CANCELLED'
+
+/** 节点运行状态 */
+export type NodeRunStatus = 'PENDING' | 'RUNNING' | 'SUCCESS' | 'WAITING' | 'FAILED' | 'SKIPPED'
+
+/** 工作流卡片：广场、草稿箱与列表共用 */
+export interface WorkflowCard {
+  id: string
+  name: string
+  description: string
+  domain: string
+  owner: string
+  priority: Priority
+  status: LifecycleStatus
+  version: string
+  nodeCount: number
+  edgeCount: number
+  hitl: boolean
+  runs: number
+  successRate: number
+  avgCostMs: number
+  trigger: string
+  updatedAt: string
+  subscribed: boolean
+}
+
+/** 执行节点明细 */
+export interface ExecutionNodeView {
+  nodeId: string
+  nodeType: FlowNodeKind
+  label: string
+  seq: number
+  status: NodeRunStatus
+  startedAt: string
+  finishedAt: string
+  durationMs: number
+  retryCount: number
+  errorMessage?: string
+}
+
+/** 人工确认待办摘要 */
+export interface HitlView {
+  taskId: string
+  nodeId: string
+  title: string
+  workflowName: string
+  applicant: string
+  risk: string
+  createdAt: string
+  deadline: string
+  payload: string
+  status: string
+  opinion?: string
+}
+
+/** 执行详情 */
+export interface ExecutionView {
+  id: string
+  workflowId: string
+  workflowName: string
+  status: ExecutionStatus
+  statusText: string
+  trigger: string
+  initiator: string
+  currentNodeId: string
+  currentNodeLabel: string
+  progress: number
+  totalNodes: number
+  finishedNodes: number
+  startedAt: string
+  finishedAt: string
+  durationMs: number
+  errorMessage?: string
+  nodes: ExecutionNodeView[]
+  hitl: HitlView | null
+}
+
+/** 工作流详情（广场与编辑器共用） */
+export interface WorkflowDetail {
+  card: WorkflowCard
+  nodes: FlowNode[]
+  edges: FlowEdge[]
+  versions: { version: string; savedAt: string; operator: string; note: string }[]
+}
+
+/** 榜单条目 */
+export interface RankingItem {
+  rank: number
+  type: 'WORKFLOW' | 'AGENT'
+  id: string
+  name: string
+  domain: string
+  owner: string
+  calls: number
+  successRate: number
+  avgCostMs: number
+}
+
+/** 后端登录结果 */
+export interface RuntimeLoginResult {
+  token: string
+  expiresAt: string
+  user: { id: string; name: string; account: string; role: RoleKey; department: string; status: string; tenantId?: string }
+}
+
+/* ================================================================
+ * 二期（P2-B 知识库 / P2-C MCP 网关）契约
+ * ================================================================ */
+
+/** 知识库文档 */
+export interface KnowledgeDocView {
+  id: string
+  kbId: string
+  fileName: string
+  fileType: string
+  sizeBytes: number
+  status: string
+  chunks: number
+  uploadedAt: string
+}
+
+/** 检索命中片段：带引用来源（文档名 + 切片序号） */
+export interface KnowledgeHit {
+  kbId: string
+  kbName: string
+  docId: string
+  docName: string
+  chunkNo: number
+  similarity: number
+  text: string
+}
+
+/** 检索响应 */
+export interface KnowledgeRetrieveResult {
+  query: string
+  kbIds: string[]
+  hits: KnowledgeHit[]
+  costMs: number
+  scannedChunks: number
+  totalChunks: number
+}
+
+/** MCP 工具定义 */
+export interface McpToolView {
+  id: string
+  serviceId: string
+  name: string
+  description: string
+  method: string
+  inputSchema: string
+  sample: Record<string, unknown>
+  enabled: boolean
+}
+
+/** MCP 工具调用结果 */
+export interface McpInvokeResult {
+  serviceId: string
+  serviceName: string
+  tool: string
+  transport: string
+  ok: boolean
+  latencyMs: number
+  result: unknown
+  error?: string
+  traceId: string
+}
+
+/** MCP 网关总览指标 */
+export interface McpStats {
+  totalServices: number
+  onlineServices: number
+  totalTools: number
+  totalCalls: number
+  avgSuccessRate: number
+  avgP95: number
 }

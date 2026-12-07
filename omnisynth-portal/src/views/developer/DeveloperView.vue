@@ -19,6 +19,7 @@
       </span>
     </div>
 
+    <!-- 指标卡：接入应用、待审核、灰度上架与平均成功率，反映第三方生态的接入与运行质量 -->
     <div class="stats">
       <div class="stat-card">
         <div class="k">接入应用<div class="stat-icon"><icon-apps /></div></div>
@@ -51,6 +52,7 @@
         </div>
         <span class="small muted">审核结论将同步至应用状态与审计日志</span>
       </div>
+      <!-- 应用表：资质、接入协议与运行指标；仅待审核应用显示通过/驳回操作 -->
       <a-table :data="devApps" :pagination="false" row-key="id">
         <template #columns>
           <a-table-column title="应用名" :width="200">
@@ -165,10 +167,13 @@
 <script setup lang="ts">
 /**
  * 开发者中心
- * 用户场景：生态运营查看第三方应用接入情况、审核待上架应用、了解接入规范与能力规划。
- * 开发逻辑：应用列表来自 api.listDevApps，审核结论通过 api.reviewDevApp 更新；
- * 指标卡基于应用数据实时聚合，协议说明与路线图为静态规范内容。
- * 一期边界：只做纳管与审核，不提供开发者注册、沙箱、计量计费、分润结算（PRD 4.2.11 三期能力）。
+ * 页面职责：纳管第三方智能体应用，提供准入审核入口，并说明四类接入协议、Agent Card 必填项
+ *           与一期到三期的能力路线图。
+ * 用户场景：生态运营查看应用接入与运行情况，处理待审核应用；开发者对照规范准备接入材料。
+ * 数据来源：api.listDevApps() 读取应用清单，api.reviewDevApp() 提交审核结论并返回最新列表；
+ *           指标卡由应用数据实时聚合，协议与路线图为静态规范内容。
+ * 关键交互：应用表格审核（通过进入灰度上架 / 驳回下架）、协议与 Agent Card 规范浏览、路线图查看。
+ * 一期边界：只做纳管与审核，不提供开发者注册、沙箱环境、计量计费、分润结算（PRD 4.2.11 三期能力）。
  */
 import { computed, onMounted, ref } from 'vue'
 import { Message } from '@arco-design/web-vue'
@@ -179,10 +184,14 @@ import {
 import { api } from '@/api'
 import type { DeveloperApp } from '@/types'
 
+// 第三方应用全量清单：指标卡、表格与审核操作均基于该数据
 const devApps = ref<DeveloperApp[]>([])
 
+// 待审核数：驱动指标卡与表格头角标，提醒运营在 SLA 内处理
 const pendingCount = computed(() => devApps.value.filter(a => a.status === '待审核').length)
+// 灰度上架数：反映已通过审核但仍按流量放量观察的应用规模
 const grayCount = computed(() => devApps.value.filter(a => a.status === '灰度上架').length)
+/** 平均成功率：仅统计有调用记录的应用，避免新接入应用的 0% 拉低均值 */
 const avgSuccess = computed(() => {
   const list = devApps.value.filter(a => a.successRate > 0)
   if (!list.length) return 0
@@ -190,12 +199,14 @@ const avgSuccess = computed(() => {
   return Math.round((total / list.length) * 10) / 10
 })
 
+/** 资质状态配色：已认证安全、审核中告警，未认证保持中性 */
 function certClass(status: DeveloperApp['certStatus']) {
   if (status === '已认证') return 'success'
   if (status === '审核中') return 'warning'
   return ''
 }
 
+/** 应用状态配色：已上架成功、灰度上架告警、待审核主色，已下架保持中性 */
 function appStatusClass(status: DeveloperApp['status']) {
   if (status === '已上架') return 'success'
   if (status === '灰度上架') return 'warning'
@@ -205,12 +216,14 @@ function appStatusClass(status: DeveloperApp['status']) {
 
 /** 审核：通过进入灰度上架，驳回则下架并等待补充材料 */
 async function review(app: DeveloperApp, pass: boolean) {
+  // 审核结论由接口统一落库：通过 → 灰度上架并标记已认证，驳回 → 已下架等待补材料
   devApps.value = await api.reviewDevApp(app.id, pass)
   Message.success(
     pass ? `「${app.name}」已通过审核，进入灰度上架` : `「${app.name}」已驳回，请开发者补充资质材料`
   )
 }
 
+// 四类接入协议：覆盖同步调用、工具编排、事件回调与端侧嵌入，均需经网关统一鉴权
 const PROTOCOLS = [
   {
     name: 'API',
@@ -238,6 +251,7 @@ const PROTOCOLS = [
   }
 ]
 
+// Agent Card 必填项：定义第三方智能体登记与审核时需要核验的最小信息集
 const AGENT_CARD_FIELDS = [
   { key: 'name', desc: '智能体名称与一句话简介' },
   { key: 'protocol', desc: '接入协议：API / MCP Server / WebHook / SDK' },
@@ -249,6 +263,7 @@ const AGENT_CARD_FIELDS = [
   { key: 'version', desc: '版本号与变更记录' }
 ]
 
+// 路线图节点：阶段、时间、能力项与状态配色，用于向开发者和运营同步开放节奏
 interface RoadmapItem {
   phase: string
   time: string
@@ -259,6 +274,7 @@ interface RoadmapItem {
   items: string[]
 }
 
+// 三期路线：一期纳管已交付，二期增强审核与观测，三期才开放注册、沙箱、计费与分润
 const ROADMAP: RoadmapItem[] = [
   {
     phase: '一期',
@@ -289,6 +305,7 @@ const ROADMAP: RoadmapItem[] = [
   }
 ]
 
+// 首次进入拉取第三方应用清单，指标卡与表格均基于该结果计算
 onMounted(async () => {
   devApps.value = await api.listDevApps()
 })

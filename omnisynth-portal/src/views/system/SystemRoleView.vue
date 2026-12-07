@@ -1,8 +1,11 @@
 <template>
   <!--
     系统管理 · 角色管理
-    仅超级管理员可访问：查看五类内置角色的职责、成员数量与授权范围。
-    「超级管理员」为平台内置最高权限，不可编辑；其余角色可调整名称、描述与可见菜单。
+    页面职责：展示五类内置角色的职责、成员数量与授权范围，并维护非管理员角色的可见菜单。
+    用户场景：超级管理员核对角色边界、调整普通/开发/运营/审计角色可访问的菜单模块。
+    数据来源：src/api 的 api.roles（角色字典）、api.listUsers（成员数统计）、api.saveRole（保存并写审计）。
+    权限与路由：路由 /system/roles，meta.module = 'system'；仅超级管理员可访问。
+    一期边界：角色为内置五类，不支持自定义新增；细粒度权限点统一在「权限管理」页维护。
   -->
   <div>
     <div class="page-head">
@@ -18,6 +21,7 @@
       </div>
     </div>
 
+    <!-- 角色卡片：遍历五类内置角色，admin 卡片高亮且不提供编辑入口 -->
     <div class="role-grid">
       <div v-for="r in roles" :key="r.key" class="role-card" :class="{ admin: r.key === 'admin' }">
         <div class="rc-head">
@@ -35,6 +39,7 @@
 
         <p class="rc-desc">{{ r.description }}</p>
 
+        <!-- 可见菜单：role.modules 经字典映射为中文，空数组给出兜底文案 -->
         <div class="rc-block">
           <span class="rc-label">可见菜单</span>
           <div class="tag-wrap">
@@ -43,6 +48,7 @@
           </div>
         </div>
 
+        <!-- 管理权限：最多展示 5 个，超出部分用 +N 折叠，避免卡片过长 -->
         <div class="rc-block">
           <span class="rc-label">管理权限</span>
           <div class="tag-wrap">
@@ -52,6 +58,7 @@
           </div>
         </div>
 
+        <!-- 底部：超级管理员展示独占标识，其余角色提供编辑入口 -->
         <div class="rc-foot">
           <span class="small muted">权限点 {{ r.permissions.length }} 个</span>
           <a-button v-if="r.key !== 'admin'" size="small" @click="openEdit(r)">
@@ -63,6 +70,7 @@
       </div>
     </div>
 
+    <!-- 编辑角色弹窗：仅可改名称/描述/可见菜单，system 模块固定禁用 -->
     <a-modal
       v-model:visible="visible"
       title="编辑角色"
@@ -100,6 +108,7 @@
  * 场景：超级管理员查看五类内置角色的职责边界与成员数量，调整非管理员角色的可见菜单。
  * 逻辑：角色来自 api.roles()，成员数由 api.listUsers() 聚合；
  *      保存时同步 menu:* 权限点，保证菜单裁剪与权限管理页一致。
+ * 边界：admin 角色在页面与 api 层双重保护，均不可编辑。
  */
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -110,6 +119,7 @@ import type { Role, RoleKey, User } from '@/types'
 
 const router = useRouter()
 
+/** 菜单模块字典：key 与路由 meta.module 对齐，system 固定禁用（仅超级管理员） */
 const MODULE_OPTIONS = [
   { key: 'home', label: '首页' },
   { key: 'square', label: '智能体广场' },
@@ -121,25 +131,34 @@ const MODULE_OPTIONS = [
   { key: 'system', label: '系统管理（仅超级管理员）' }
 ]
 
+/** 角色列表：页面卡片与保存结果的数据源 */
 const roles = ref<Role[]>([])
+/** 用户列表：仅用于聚合各角色成员数 */
 const users = ref<User[]>([])
+/** 编辑弹窗可见性 */
 const visible = ref(false)
+/** 当前编辑的角色 key；保存时据此定位目标角色 */
 const editingKey = ref<RoleKey | null>(null)
+/** 表单草稿：仅包含可编辑的名称、描述与可见菜单 */
 const form = reactive({ name: '', description: '', modules: [] as string[] })
 
+/** 统计某角色的成员数，供卡片右上角展示 */
 function userCount(key: RoleKey) {
   return users.value.filter(u => u.role === key).length
 }
 
+/** 菜单 key 转中文名；字典缺失时回退为 key */
 function moduleName(key: string) {
   return MODULE_OPTIONS.find(m => m.key === key)?.label || key
 }
 
+/** 首屏加载：角色字典为本地常量，用户列表用于统计成员数 */
 async function load() {
   roles.value = api.roles()
   users.value = await api.listUsers()
 }
 
+/** 打开编辑弹窗：admin 在入口处直接拦截；其余角色复制一份 modules，避免直接改接口数据 */
 function openEdit(r: Role) {
   if (r.key === 'admin') {
     Message.warning('超级管理员为平台内置角色，不可编辑')
@@ -150,17 +169,24 @@ function openEdit(r: Role) {
   visible.value = true
 }
 
+/**
+ * 保存角色：校验名称与菜单后，重建权限点再调用 api.saveRole。
+ * 权限点重建规则：保留原非菜单权限，仅用当前可见菜单生成新的 menu:*。
+ * @returns 是否保存成功，供 Modal 的 on-before-ok 判断是否关闭
+ */
 async function submit(): Promise<boolean> {
   if (!form.name.trim()) {
     Message.warning('请输入角色名称')
     return false
   }
+  // 至少保留一个菜单，避免该角色登录后无任何入口
   if (!form.modules.length) {
     Message.warning('请至少保留一个可见菜单')
     return false
   }
   const target = roles.value.find(r => r.key === editingKey.value)
   if (!target) return false
+  // 保留非菜单权限点，只用当前勾选的菜单重建 menu:*，防止菜单与权限点脱节
   const permissions = [
     ...target.permissions.filter(p => !p.startsWith('menu:')),
     ...form.modules.map(m => `menu:${m}`)
@@ -181,6 +207,7 @@ async function submit(): Promise<boolean> {
   }
 }
 
+/** 进入页面即加载角色与用户数据 */
 onMounted(load)
 </script>
 

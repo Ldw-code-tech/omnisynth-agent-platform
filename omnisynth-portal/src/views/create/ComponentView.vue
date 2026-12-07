@@ -7,6 +7,7 @@
       </div>
     </div>
 
+    <!-- 指标卡：已上架 / 待上架数量、近 30 日调用总量与按调用量加权的平均成功率 -->
     <div class="stats">
       <div class="stat-card">
         <div class="k">
@@ -59,6 +60,7 @@
       </div>
     </div>
 
+    <!-- 组件卡片区：分类/状态标签、版本、简介、依赖组件、运行指标与操作入口 -->
     <div v-if="!filtered.length" class="panel empty-box">该分类下暂无组件</div>
     <div v-else class="comp-grid">
       <div v-for="c in filtered" :key="c.id" class="panel comp-card">
@@ -93,7 +95,7 @@
       </div>
     </div>
 
-    <!-- 组件详情：依赖关系 + 使用统计 + 可直接复制的引用配置 -->
+    <!-- 组件详情抽屉：版本与状态、使用统计、依赖关系、引用配置预览及一键引用 -->
     <a-drawer v-model:visible="detailVisible" title="组件详情" :width="460" :footer="false">
       <div v-if="selected">
         <div class="row gap8 wrap mb8">
@@ -143,11 +145,13 @@
 
 <script setup lang="ts">
 /**
- * 组件中心
- * 用户场景：开发者按能力域浏览可复用组件，查看版本、依赖与调用表现，
- * 将组件「一键引用」到智能体或工作流中，减少重复开发。
- * 开发逻辑：组件数据来自 api.listComponents；分类筛选在前端完成；
- * 引用时生成 JSON 配置并写入剪贴板（失败时仍提示配置已生成）。
+ * 创建中心 / 组件中心
+ * 页面职责：集中展示 RAG、工具适配、HITL、安全脱敏、多模态、留痕审计等通用组件，
+ *           提供版本、依赖、调用量与成功率信息，并支持生成引用配置。
+ * 用户场景：开发者在搭建智能体或工作流前检索可复用组件，避免重复实现通用能力。
+ * 数据来源：api.listComponents() 读取组件清单；头部指标与分类计数均由前端聚合。
+ * 关键交互：分类 chip 切换、卡片进入详情抽屉、一键引用（生成 JSON 并复制到剪贴板）。
+ * 一期边界：引用只产出配置文本，不会自动写入工作流节点；组件上架与版本发布不在本页完成。
  */
 import { computed, onMounted, ref } from 'vue'
 import { Message } from '@arco-design/web-vue'
@@ -161,6 +165,7 @@ import {
 import { api } from '@/api'
 import type { ComponentItem } from '@/types'
 
+// 「全部」是前端虚拟分类，其余与组件实体的 category 字段保持一致
 type CategoryOption = '全部' | ComponentItem['category']
 
 const CATEGORY_OPTIONS: CategoryOption[] = [
@@ -173,31 +178,39 @@ const CATEGORY_OPTIONS: CategoryOption[] = [
   '留痕审计',
 ]
 
+// 组件全量清单：分类筛选、指标卡与详情抽屉均从该列表定位
 const components = ref<ComponentItem[]>([])
+// 当前分类筛选；默认「全部」保证首屏能看到完整能力盘点
 const category = ref<CategoryOption>('全部')
 
+/** 分类过滤：数据量较小，直接在前端筛选，避免分类切换触发额外请求 */
 const filtered = computed(() => {
   if (category.value === '全部') return components.value
   return components.value.filter((c) => c.category === category.value)
 })
 
+// 总调用量：作为加权成功率计算的分母，供指标卡复用
 const totalCalls = computed(() => components.value.reduce((sum, c) => sum + c.calls, 0))
 
+/** 头部指标：上架/待上架数量、总调用量，以及按调用量加权的平均成功率 */
 const metrics = computed(() => {
   const online = components.value.filter((c) => c.status === '已上架').length
   const pending = components.value.filter((c) => c.status === '待上架').length
   const calls = totalCalls.value
+  // 加权成功率：调用量大的组件对整体成功率影响更大，避免小样本拉偏均值
   const avgSuccess = calls
     ? components.value.reduce((sum, c) => sum + c.calls * c.successRate, 0) / calls
     : 0
   return { online, pending, calls, avgSuccess: avgSuccess.toFixed(1) }
 })
 
+/** 分类计数：展示在筛选 chip 上，帮助运营快速判断各能力域的组件覆盖度 */
 function countOf(c: CategoryOption): number {
   if (c === '全部') return components.value.length
   return components.value.filter((item) => item.category === c).length
 }
 
+/** 组件分类配色：不同能力域用不同颜色区分，便于在卡片与详情中快速识别类型 */
 function categoryClass(c: ComponentItem['category']): string {
   const map: Record<ComponentItem['category'], string> = {
     RAG: 'primary',
@@ -210,19 +223,24 @@ function categoryClass(c: ComponentItem['category']): string {
   return map[c]
 }
 
+/** 上架状态配色：已上架可直接引用，待上架提示仍在评审/灰度阶段 */
 function statusClass(s: ComponentItem['status']): string {
   return s === '已上架' ? 'success' : s === '待上架' ? 'warning' : ''
 }
 
 /* ---------------- 详情与引用 ---------------- */
+// 详情抽屉可见性
 const detailVisible = ref(false)
+// 抽屉中展示的组件快照；为 null 时不渲染详情内容
 const selected = ref<ComponentItem | null>(null)
 
+// 详情抽屉中的引用配置预览，随选中组件变化自动重算
 const referenceConfig = computed(() => {
   if (!selected.value) return ''
   return buildReference(selected.value)
 })
 
+/** 生成引用配置：只保留编排所需的标识、版本、分类与依赖，避免把运行指标带入节点配置 */
 function buildReference(item: ComponentItem): string {
   return JSON.stringify(
     {
@@ -237,11 +255,13 @@ function buildReference(item: ComponentItem): string {
   )
 }
 
+/** 打开详情抽屉：从当前列表定位组件，未命中时保持 null 由模板兜底 */
 function openDetail(id: string) {
   selected.value = components.value.find((c) => c.id === id) ?? null
   detailVisible.value = true
 }
 
+/** 一键引用：复制 JSON 配置到剪贴板，供工作流节点或智能体配置粘贴使用 */
 async function quote(item: ComponentItem) {
   const config = buildReference(item)
   try {
@@ -252,6 +272,7 @@ async function quote(item: ComponentItem) {
   Message.success(`已复制「${item.name}」的引用配置，可粘贴到工作流节点中使用`)
 }
 
+// 首次进入拉取组件清单，分类计数与指标卡均基于该结果计算
 onMounted(async () => {
   components.value = await api.listComponents()
 })

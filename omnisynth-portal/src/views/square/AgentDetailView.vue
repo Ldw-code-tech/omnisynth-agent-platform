@@ -1,6 +1,15 @@
 <template>
+  <!--
+    智能体详情
+    页面职责：展示单个智能体的概览、输入输出、权限与版本历史，并提供订阅/试用/进工作台入口。
+    用户场景：业务人员从广场进入，确认能力与风险后订阅或试用；开发者进入工作台继续编排。
+    数据来源：src/api 的 api.getAgent、api.favorites（读），api.toggleFavorite（写）；试用回答为前端模拟。
+    权限与路由：路由 /square/:id，meta.module = 'square'；进工作流额外校验 user.canAccess('create')。
+    一期边界：版本历史与试用回答为静态/模拟数据，未接真实运行引擎与版本接口。
+  -->
   <div class="agent-detail">
     <!-- 用户场景：从广场点入详情，先看「能不能用、怎么用、谁负责」，再决定订阅 / 试用 / 进工作台 -->
+    <!-- 加载态：详情请求中显示居中 spin -->
     <div v-if="loading" class="panel panel-b loading-box">
       <a-spin :size="28" tip="加载智能体详情..." />
     </div>
@@ -41,6 +50,7 @@
             </div>
           </div>
         </div>
+        <!-- 一键动作：订阅 / 进入工作台 / 在线试用 -->
         <div class="acts">
           <a-button @click="toggleFav">
             <template #icon>
@@ -64,6 +74,7 @@
         该智能体包含高风险动作（如对外发送、用印、派单），执行前将强制插入「人工确认」节点，确认记录全程留痕。
       </div>
 
+      <!-- 详情主体：左侧标签页展示概览/输入输出/权限/版本，右侧固定试用与归属卡片 -->
       <div class="detail-grid">
         <!-- 左侧主体：概览 / 输入输出 / 权限 / 版本历史 -->
         <div class="panel detail-main">
@@ -247,6 +258,7 @@
  * 用户场景：业务人员从广场进入，确认智能体的能力、权限与风险后订阅或直接试用；
  * 开发者可从「进入工作台」继续编排，审批人重点关注 HITL 与版本记录。
  * 数据来源：api.getAgent / api.favorites / api.toggleFavorite（一期 Mock，二期替换 HTTP）。
+ * 边界：试用回答与版本记录为前端模拟数据，不落库、不计入真实调用指标。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -263,23 +275,34 @@ const route = useRoute()
 const router = useRouter()
 const user = useUserStore()
 
+/** 详情加载态：默认 true，避免首屏闪现 404 兜底 */
 const loading = ref(true)
+/** 当前智能体；为 null 时展示 404 兜底 */
 const agent = ref<Agent | null>(null)
+/** 当前用户订阅列表：用于计算订阅按钮态 */
 const favorites = ref<string[]>([])
+/** 左侧标签页当前 key：概览/输入输出/权限/版本 */
 const tab = ref('overview')
 
 /** 订阅态由本地收藏库驱动，与广场页共用同一份数据 */
 const favorite = computed(() => !!agent.value && favorites.value.includes(agent.value.id))
 
+/** 右侧试用卡片根节点：用于「在线试用」按钮滚动定位与聚焦 */
 const trialPanel = ref<HTMLElement | null>(null)
+/** 试用输入内容 */
 const trialInput = ref('')
+/** 模拟调用进行中：控制按钮 loading */
 const trialLoading = ref(false)
+/** 模拟回答文本 */
 const trialAnswer = ref('')
+/** 模拟 Token 消耗，仅供演示 */
 const trialTokens = ref(0)
+/** 模拟耗时（毫秒） */
 const trialElapsed = ref(0)
+/** 模拟调用定时器：组件卸载时清理，避免回调在销毁后仍执行 */
 let trialTimer: number | undefined
 
-/** 版本记录为静态演示数据；真实环境由后端版本链接口下发 */
+/** 版本记录结构：一期为静态演示数据；真实环境由后端版本链接口下发 */
 interface VersionRecord {
   version: string
   time: string
@@ -288,6 +311,7 @@ interface VersionRecord {
   current?: boolean
 }
 
+/** 版本历史：从当前版本向前回溯小版本，拼出最多 3 条记录 */
 const versionHistory = computed<VersionRecord[]>(() => {
   const a = agent.value
   if (!a) return []
@@ -295,7 +319,7 @@ const versionHistory = computed<VersionRecord[]>(() => {
   let major = parts[0] ?? 1
   let minor = parts[1] ?? 0
   const versions: string[] = [a.version]
-  // 逐个小版本回溯，避免出现重复版本号（如 v0.1 / v1.0 的边界情况）
+  // 逐个小版本回溯，minor 归零后向 major 借位，避免出现重复/负数版本号
   while (versions.length < 3) {
     if (minor > 0) minor -= 1
     else if (major > 0) {
@@ -319,7 +343,7 @@ const versionHistory = computed<VersionRecord[]>(() => {
   }))
 })
 
-/** 输出示例：按平台统一响应包拼装，便于开发同学对接 */
+/** 输出示例：按平台统一响应包拼装，citations 供引用溯源、trace_id 供审计排障 */
 const outputExample = computed(() => {
   const a = agent.value
   if (!a) return ''
@@ -337,12 +361,14 @@ const outputExample = computed(() => {
   }, null, 2)
 })
 
+/** 模拟引用：按业务域与智能体名称生成两条引用来源 */
 const trialCitations = computed(() => {
   const a = agent.value
   if (!a) return []
   return [`《${a.domain} · 制度与流程库》`, `${a.name} · 运行与审计记录`]
 })
 
+/** 状态到标签样式映射：已上线/灰度中/待审核/已下线 */
 function statusClass(s: Agent['status']) {
   const map: Record<string, string> = {
     '已上线': 'success', '灰度中': 'warning', '待审核': 'primary', '已下线': 'danger'
@@ -350,6 +376,7 @@ function statusClass(s: Agent['status']) {
   return map[s] || ''
 }
 
+/** 按形态返回图标底色，与广场卡片保持一致 */
 function iconStyle(form: AgentForm) {
   const map: Record<string, string> = {
     '流程执行型': 'background:#e8f3ff;color:#165dff',
@@ -362,6 +389,7 @@ function iconStyle(form: AgentForm) {
   return map[form] || 'background:#f2f3f5;color:#4e5969'
 }
 
+/** 订阅/取消订阅：接口返回最新收藏列表，订阅态由 favorite 计算属性派生 */
 async function toggleFav() {
   if (!agent.value) return
   favorites.value = await api.toggleFavorite(agent.value.id)
@@ -375,7 +403,7 @@ function focusTrial() {
   if (el instanceof HTMLTextAreaElement) el.focus()
 }
 
-/** 模拟一次调用：真实环境应调用运行引擎并流式返回 */
+/** 模拟一次调用：800ms 后返回占位回答与 Token/耗时；真实环境应调用运行引擎并流式返回 */
 function runTrial() {
   if (!agent.value || trialLoading.value) return
   const q = trialInput.value.trim()
@@ -389,6 +417,7 @@ function runTrial() {
   trialElapsed.value = 0
   const current = agent.value
   const started = Date.now()
+  // 用定时器模拟网络与推理延迟，卸载时会被清理
   trialTimer = window.setTimeout(() => {
     trialAnswer.value =
       `（演示回答）针对「${q}」，${current.name} 将先按「${current.capabilities[0] || '业务规则'}」处理，` +
@@ -412,6 +441,7 @@ function goWorkflow() {
   router.push(`/create/workflows/${wfId}`)
 }
 
+/** 加载详情：路由参数 id 为空或不存在时置 null，模板会展示 404 兜底 */
 async function load() {
   loading.value = true
   const id = String(route.params.id)
@@ -420,7 +450,9 @@ async function load() {
   loading.value = false
 }
 
+/** 进入页面即加载详情 */
 onMounted(load)
+/** 卸载时清理模拟调用定时器，防止组件销毁后回调仍执行 */
 onBeforeUnmount(() => {
   if (trialTimer) window.clearTimeout(trialTimer)
 })

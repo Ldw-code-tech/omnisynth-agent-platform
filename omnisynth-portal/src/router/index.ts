@@ -30,6 +30,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'home', name: 'home', component: () => import('@/views/home/HomeView.vue'), meta: { title: '首页', module: 'home' } },
       { path: 'square', name: 'square', component: () => import('@/views/square/SquareView.vue'), meta: { title: '智能体广场', module: 'square' } },
       { path: 'square/:id', name: 'agent-detail', component: () => import('@/views/square/AgentDetailView.vue'), meta: { title: '智能体详情', module: 'square' } },
+      { path: 'square/workflows/:id', name: 'workflow-detail', component: () => import('@/views/square/WorkflowSquareDetailView.vue'), meta: { title: '工作流详情', module: 'square' } },
       { path: 'work', name: 'work', component: () => import('@/views/work/MyWorkView.vue'), meta: { title: '我的工作', module: 'work' } },
 
       { path: 'create', redirect: '/create/agents' },

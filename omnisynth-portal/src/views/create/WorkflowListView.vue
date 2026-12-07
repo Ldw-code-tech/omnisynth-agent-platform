@@ -6,6 +6,9 @@
         <div class="desc">流程即智能体：把触发、智能体、模型、工具、分支、人工确认与输出串成可运行、可留痕的 DAG</div>
       </div>
       <div class="acts">
+        <a-button @click="openDrafts">
+          <template #icon><icon-file /></template>我的草稿
+        </a-button>
         <a-button type="primary" @click="createVisible = true">
           <template #icon><icon-plus /></template>新建工作流
         </a-button>
@@ -18,6 +21,7 @@
       流程即智能体，统一纳管：工作流与智能体复用同一份生命周期状态（草稿 / 待审核 / 灰度中 / 已上线 / 已下线）、版本链与人工确认（HITL）策略。
     </div>
 
+    <!-- 指标概览：流程总数、已上线、灰度中与平均成功率，用于判断流程资产运行健康度 -->
     <div class="stats">
       <div class="stat-card">
         <div class="k"><span>流程总数</span><span class="stat-icon"><icon-branch /></span></div>
@@ -41,6 +45,7 @@
       </div>
     </div>
 
+    <!-- 筛选区：关键词匹配名称/责任人/描述，并可按业务域与生命周期状态收窄 -->
     <div class="panel filter-panel">
       <div class="panel-b filter-bar">
         <a-input v-model="filter.kw" placeholder="搜索流程名称 / 责任人 / 描述" allow-clear style="max-width: 280px">
@@ -61,6 +66,7 @@
       <div class="mt8">未找到匹配的工作流，请调整筛选条件</div>
     </div>
 
+    <!-- 工作流卡片：状态、触发方式、节点数与 HITL 标记，底部展示运行指标与版本链操作 -->
     <div v-else class="wf-grid mt16">
       <div v-for="wf in filtered" :key="wf.id" class="wf-card panel">
         <div class="card-top">
@@ -128,37 +134,82 @@
         </div>
       </a-form>
     </a-modal>
+
+    <!-- 我的草稿（P2-G）：未发布配置统一收口，支持继续编辑与删除 -->
+    <a-drawer v-model:visible="draftsVisible" title="我的草稿" :width="420" :footer="false">
+      <div class="small muted draft-tip">
+        草稿仅本人可见；完成后发布上线，即进入工作流广场可被检索与发起执行。
+      </div>
+      <a-spin v-if="draftLoading" style="width: 100%; margin-top: 24px" />
+      <div v-else-if="!drafts.length" class="empty-box small muted">
+        <icon-file :size="22" />
+        <div class="mt8">暂无草稿，新建工作流后会自动出现在这里</div>
+      </div>
+      <div v-for="d in drafts" :key="d.id" class="draft-item">
+        <div class="row between">
+          <b>{{ d.name }}</b>
+          <span class="chip">{{ d.version }}</span>
+        </div>
+        <div class="small muted mt8">{{ d.domain }} · 节点 {{ d.nodeCount }} · 更新 {{ d.updatedAt }}</div>
+        <div class="row gap8 mt8">
+          <a-button size="mini" type="primary" @click="continueDraft(d.id)">继续编辑</a-button>
+          <a-popconfirm content="确认删除该草稿？删除后不可恢复" @ok="removeDraft(d.id)">
+            <a-button size="mini" status="danger">删除</a-button>
+          </a-popconfirm>
+        </div>
+      </div>
+    </a-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
 /**
- * 工作流列表（流程编排入口）
- * 流程即智能体：列表沿用智能体的生命周期口径，提供指标概览、筛选、复制与编辑入口；
- * 数据全部经由 src/api 的统一服务函数获取，后续替换为 HTTP 适配层时页面无需修改。
+ * 创建中心 / 工作流列表（流程编排入口）
+ * 页面职责：以「流程即智能体」的口径管理工作流，展示生命周期、触发方式、节点数、版本链与运行指标，
+ *           并提供新建、编辑、复制与执行记录入口。
+ * 用户场景：业务负责人把触发、智能体、模型、工具、分支、人工确认与输出串成可运行、可留痕的 DAG。
+ * 数据来源：api.listWorkflows() 读取列表，api.createWorkflow() 新建/复制工作流
+ *           （后续替换为 HTTP 适配层时页面无需修改）。
+ * 关键交互：关键词/业务域/状态筛选、新建后进入可视化编辑器、复制为新流程、查看执行记录。
+ * 一期边界：执行记录仅给出提示，节点级运行明细待二期运行引擎接入；复制通过新建流程实现，
+ *           生成的是初始骨架而非完整节点深拷贝。
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import {
-  IconBarChart, IconBranch, IconCheckCircle, IconClockCircle, IconInfoCircle, IconPlus, IconSearch
+  IconBarChart, IconBranch, IconCheckCircle, IconClockCircle, IconFile, IconInfoCircle, IconPlus, IconSearch
 } from '@arco-design/web-vue/es/icon'
 import { api } from '@/api'
-import type { LifecycleStatus, Workflow } from '@/types'
+import { runtime, runtimeAvailable } from '@/api/runtime'
+import type { LifecycleStatus, Workflow, WorkflowCard } from '@/types'
 
 const router = useRouter()
 
+// 与智能体共用同一套生命周期状态，保证"流程即智能体"的治理口径一致
 const STATUSES: LifecycleStatus[] = ['草稿', '待审核', '灰度中', '已上线', '已下线']
 
+// 工作流全量列表：指标卡、业务域选项与卡片区都基于该数据
 const workflows = ref<Workflow[]>([])
+// 筛选条件：空字符串表示不限制对应维度
 const filter = reactive({ kw: '', domain: '', status: '' as LifecycleStatus | '' })
+// 新建工作流弹窗可见性
 const createVisible = ref(false)
+// 新建名称输入值，提交后清空
 const createName = ref('')
+// 创建中标记：防止重复点击产生多个流程
 const creating = ref(false)
+// 正在复制的工作流 id，用于只让当前卡片的复制按钮进入 loading
 const copyingId = ref('')
+// 我的草稿（P2-G）：抽屉可见性、数据与加载态
+const draftsVisible = ref(false)
+const draftLoading = ref(false)
+const drafts = ref<WorkflowCard[]>([])
 
+// 业务域选项从现有流程中去重得到，避免出现无数据的空筛选项
 const domains = computed(() => [...new Set(workflows.value.map(w => w.domain))])
 
+/** 头部指标：流程总数、已上线/灰度数量与平均成功率（按全部流程简单平均） */
 const stats = computed(() => {
   const total = workflows.value.length
   const online = workflows.value.filter(w => w.status === '已上线').length
@@ -169,6 +220,7 @@ const stats = computed(() => {
   return { total, online, gray, avg }
 })
 
+/** 多条件过滤：业务域与状态精确匹配，关键词在名称/责任人/业务域/描述中做包含匹配 */
 const filtered = computed(() => {
   const kw = filter.kw.trim()
   return workflows.value.filter(w => {
@@ -179,6 +231,7 @@ const filtered = computed(() => {
   })
 })
 
+/** 状态配色：上线成功、灰度告警、待审核主色，草稿与已下线保持中性 */
 function statusClass(status: LifecycleStatus) {
   if (status === '已上线') return 'success'
   if (status === '灰度中') return 'warning'
@@ -186,6 +239,7 @@ function statusClass(status: LifecycleStatus) {
   return ''
 }
 
+/** 进入可视化编辑器：按工作流 id 路由到画布页，节点与连线在编辑器中维护 */
 function editWorkflow(wf: Workflow) {
   router.push(`/create/workflows/${wf.id}`)
 }
@@ -194,6 +248,7 @@ function editWorkflow(wf: Workflow) {
 async function copyWorkflow(wf: Workflow) {
   copyingId.value = wf.id
   try {
+    // 复制采用"新建同名副本"策略：由接口生成初始骨架，避免直接把运行指标与版本链克隆到新流程
     const created = await api.createWorkflow(`${wf.name} 副本`)
     workflows.value.unshift(created)
     Message.success(`已复制为「${created.name}」，可在编辑器中继续调整`)
@@ -202,10 +257,12 @@ async function copyWorkflow(wf: Workflow) {
   }
 }
 
+/** 执行记录：一期仅提示，节点级运行明细与回放待二期运行引擎接入后开放 */
 function showRuns(_wf: Workflow) {
   Message.info('一期仅展示工作流执行概览，节点级执行记录将在二期运行引擎接入后开放')
 }
 
+/** 新建工作流：名称必填，创建后直接进入可视化编辑器，减少一次手动跳转 */
 async function submitCreate() {
   const name = createName.value.trim()
   if (!name) {
@@ -218,15 +275,78 @@ async function submitCreate() {
     createVisible.value = false
     createName.value = ''
     Message.success('已创建工作流，正在进入编辑器')
+    // 新流程自带「触发器 → 输出」骨架，进入编辑器后可拖拽节点并连线
     router.push(`/create/workflows/${created.id}`)
   } finally {
     creating.value = false
   }
 }
 
+// 首次进入拉取工作流列表，指标、筛选与卡片均基于该结果计算
 onMounted(async () => {
   workflows.value = await api.listWorkflows()
 })
+
+/* ============ 我的草稿（P2-G） ============ */
+
+/** 打开草稿抽屉：优先读后端，后端不可用时回退本地草稿状态 */
+async function openDrafts() {
+  draftsVisible.value = true
+  draftLoading.value = true
+  try {
+    if (await runtimeAvailable()) {
+      drafts.value = await runtime.listDrafts()
+    } else {
+      // 本地兜底：把状态为「草稿」的工作流映射为卡片结构
+      drafts.value = workflows.value
+        .filter(w => w.status === '草稿')
+        .map(w => ({
+          id: w.id,
+          name: w.name,
+          description: w.description,
+          domain: w.domain,
+          owner: w.owner,
+          priority: w.priority,
+          status: w.status,
+          version: w.version,
+          nodeCount: w.nodes.length,
+          edgeCount: w.edges.length,
+          hitl: w.hitl,
+          runs: w.runs,
+          successRate: w.successRate,
+          avgCostMs: w.avgCostMs,
+          trigger: w.trigger,
+          updatedAt: w.updatedAt,
+          subscribed: false
+        }))
+    }
+  } catch (error) {
+    Message.warning((error as Error).message || '草稿加载失败')
+    drafts.value = []
+  } finally {
+    draftLoading.value = false
+  }
+}
+
+/** 继续编辑：关闭抽屉并进入可视化编辑器 */
+function continueDraft(id: string) {
+  draftsVisible.value = false
+  router.push(`/create/workflows/${id}`)
+}
+
+/** 删除草稿：后端删除成功后同步移除本地列表与工作流卡片 */
+async function removeDraft(id: string) {
+  try {
+    if (await runtimeAvailable()) {
+      await runtime.deleteDraft(id)
+    }
+    drafts.value = drafts.value.filter(d => d.id !== id)
+    workflows.value = workflows.value.filter(w => w.id !== id)
+    Message.success('草稿已删除')
+  } catch (error) {
+    Message.error((error as Error).message || '删除草稿失败')
+  }
+}
 </script>
 
 <style scoped>
@@ -260,6 +380,8 @@ onMounted(async () => {
 }
 .filter-panel { margin-top: 16px; }
 .filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 14px; }
+.draft-tip { line-height: 1.6; padding-bottom: 10px; border-bottom: 1px solid var(--line-2); }
+.draft-item { padding: 12px 0; border-bottom: 1px dashed var(--line-2); }
 @media (max-width: 1200px) {
   .wf-grid { grid-template-columns: 1fr; }
 }

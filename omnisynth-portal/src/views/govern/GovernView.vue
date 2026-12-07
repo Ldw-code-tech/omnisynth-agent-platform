@@ -22,6 +22,7 @@
       <!-- 数据分级：四级可见范围与模型可用性 -->
       <a-tab-pane key="data" title="数据分级">
         <div class="level-grid">
+          <!-- 数据分级卡片：每级展示可调用模型、可见范围与使用限制，机密/绝密额外标红提醒 -->
           <div v-for="l in DATA_LEVELS" :key="l.level" class="panel level-card" :class="l.cls">
             <div class="level-head">
               <b>{{ l.level }}</b>
@@ -51,6 +52,7 @@
             <b>平台凭据</b>
             <span class="small muted">密钥明文不落前端，轮换经审批流下发</span>
           </div>
+          <!-- 凭据表：只展示掩码值、轮换周期与状态，轮换操作仅提交模拟审批 -->
           <a-table :data="secrets" :pagination="false" row-key="id">
             <template #columns>
               <a-table-column title="名称" data-index="name" :width="190">
@@ -90,6 +92,7 @@
               <a-link @click="openWordModal"><icon-plus /> 新增词条</a-link>
             </div>
             <div class="panel-b">
+              <!-- 分类标签云：点击切换查看该分类词条，右侧展示词条数量 -->
               <div class="tag-cloud">
                 <span
                   v-for="c in wordCategories"
@@ -163,6 +166,7 @@
           </div>
         </div>
 
+        <!-- 审计结果表：展示操作人、动作、资源、结果与 IP，详情列保留业务上下文 -->
         <div class="panel">
           <a-table :data="filteredAudits" :pagination="false" row-key="id">
             <template #columns>
@@ -193,6 +197,7 @@
 
       <!-- 风险看板：指标卡 + 趋势图 + 事件列表 -->
       <a-tab-pane key="risk" title="风险看板">
+        <!-- 风险指标：越权拦截、异常调用、敏感数据访问与未确认高风险动作，危险项标红 -->
         <div class="stats">
           <div v-for="m in riskMetrics" :key="m.label" class="stat-card">
             <div class="k">
@@ -206,6 +211,7 @@
           </div>
         </div>
 
+        <!-- 风险明细区：左侧趋势图对比越权拦截与异常调用，右侧列出待处置风险事件 -->
         <div class="risk-layout">
           <div class="panel">
             <div class="panel-h">
@@ -223,6 +229,7 @@
               <span class="chip danger">{{ pendingRiskCount }} 条待处理</span>
             </div>
             <div class="panel-b tight">
+              <!-- 风险事件：按等级着色，展示资源、操作人与当前处置状态 -->
               <div v-for="e in riskEvents" :key="e.id" class="risk-item">
                 <span class="chip" :class="e.level === '高' ? 'danger' : 'warning'">{{ e.level }}风险</span>
                 <div class="flex1">
@@ -254,11 +261,13 @@
 <script setup lang="ts">
 /**
  * 治理中心
- * 用户场景：管理员/审计员在同一页面完成用户与角色治理、数据分级核验、密钥轮换、
- * 敏感词维护、审计检索与风险巡检。
- * 开发逻辑：用户/角色/审计数据来自 api；密钥、词库、风险事件为一期前端演示数据，
- * 真实环境分别对接 KMS、内容安全服务与 SIEM。
- * 一期边界：敏感词新增仅本地生效，密钥轮换仅提交模拟审批，不接触真实明文。
+ * 页面职责：以「使用权限 + 管理权限」双轨模型承载数据分级、密钥管理、敏感词库、
+ *           审计日志与风险看板五个治理视图。
+ * 用户场景：管理员核验不同数据等级可调用的模型与可见范围；审计员检索操作留痕并巡检风险事件。
+ * 数据来源：审计日志来自 api.listAudits()；数据分级、密钥、敏感词与风险事件为一期前端演示数据，
+ *           真实环境分别对接 KMS、内容安全服务与 SIEM。
+ * 关键交互：治理页签切换、密钥轮换、敏感词新增与分类标签云、审计多条件筛选与导出、风险趋势图。
+ * 一期边界：敏感词新增仅保存在本地草稿，密钥轮换仅模拟审批并更新本地行，不接触真实明文。
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Message } from '@arco-design/web-vue'
@@ -272,7 +281,12 @@ import { api } from '@/api'
 import type { AuditLog } from '@/types'
 
 /* ============ 数据分级 ============ */
+// 当前治理页签，默认打开数据分级，便于先确认数据与模型的可用边界
 const activeTab = ref('data')
+/**
+ * 四级数据分级定义：级别越高，可用模型越受限、可见范围越窄。
+ * 机密禁止进入公有云模型，绝密要求本地闭环与双人复核，是数据治理的核心约束。
+ */
 const DATA_LEVELS = [
   {
     level: '公开', cls: 'lv-public', chipCls: 'success', scope: '全员 / 可对外',
@@ -301,6 +315,7 @@ const DATA_LEVELS = [
 ]
 
 /* ============ 密钥管理 ============ */
+// 前端只持有掩码后的凭据展示信息，真实明文与轮换由密钥中心（KMS）托管
 interface SecretItem {
   id: string
   name: string
@@ -311,6 +326,7 @@ interface SecretItem {
   status: '正常' | '即将过期' | '已过期'
 }
 
+// 演示用凭据清单：覆盖 API Key、OAuth2、HMAC、mTLS 与 Bearer Token 五类常见形态
 const secrets = ref<SecretItem[]>([
   { id: 'sk-1', name: '企业微信消息服务', type: 'API Key', masked: 'wx-••••••••••••3f9a', cycle: '90 天', lastRotated: '2026-10-08', status: '正常' },
   { id: 'sk-2', name: '会议系统 OAuth2', type: 'OAuth2 Client', masked: 'mt-••••••••••••a71c', cycle: '180 天', lastRotated: '2026-06-20', status: '即将过期' },
@@ -319,12 +335,17 @@ const secrets = ref<SecretItem[]>([
   { id: 'sk-5', name: '模型网关访问令牌', type: 'Bearer Token', masked: 'gw-••••••••••••7b40', cycle: '30 天', lastRotated: '2026-12-01', status: '正常' }
 ])
 
+/** 凭据状态配色：正常安全、即将过期告警、已过期高危 */
 function secretStatusClass(status: SecretItem['status']) {
   if (status === '正常') return 'success'
   if (status === '即将过期') return 'warning'
   return 'danger'
 }
 
+/**
+ * 发起轮换：一期只把本地行标记为"刚刚轮换/正常"并提示审批，
+ * 不请求 KMS，也不回传任何明文；真实轮换由审批通过后的密钥中心完成。
+ */
 function rotateSecret(item: SecretItem) {
   item.lastRotated = '刚刚'
   item.status = '正常'
@@ -332,6 +353,7 @@ function rotateSecret(item: SecretItem) {
 }
 
 /* ============ 敏感词库 ============ */
+// 词库按风险类别聚合：count 为词条数，hits 为近 30 日命中次数，用于评估内容安全压力
 interface WordCategory {
   category: string
   count: number
@@ -339,6 +361,7 @@ interface WordCategory {
   terms: string[]
 }
 
+// 一期演示词库：覆盖政治敏感、商业秘密、个人信息、辱骂低俗与违规导流五类
 const wordCategories = ref<WordCategory[]>([
   { category: '政治敏感', count: 128, hits: 0, terms: ['示例词条 A', '示例词条 B', '示例词条 C'] },
   { category: '商业秘密', count: 86, hits: 12, terms: ['未公开报价', '客户名单', '内部成本', '并购意向'] },
@@ -347,20 +370,24 @@ const wordCategories = ref<WordCategory[]>([
   { category: '违规导流', count: 43, hits: 3, terms: ['私加微信', '站外链接', '代开发票'] }
 ])
 
+// 默认展示商业秘密分类，贴近企业数据防泄露的高频治理场景
 const activeWordCat = ref('商业秘密')
 const wordVisible = ref(false)
 const wordForm = reactive({ category: '', terms: '' })
 
+// 当前分类下的词条列表；分类不存在时回退为空数组，避免标签云报错
 const currentWords = computed(
   () => wordCategories.value.find(c => c.category === activeWordCat.value)?.terms || []
 )
 
+/** 打开新增词条弹窗：清空上次输入，分类留空由用户填写或新建 */
 function openWordModal() {
   wordForm.category = ''
   wordForm.terms = ''
   wordVisible.value = true
 }
 
+/** 新增词条：按逗号/换行拆分，合并到已有分类或创建新分类，一期仅本地草稿生效 */
 function submitWord() {
   const category = wordForm.category.trim()
   const terms = wordForm.terms
@@ -373,6 +400,7 @@ function submitWord() {
     return
   }
 
+  // 已存在分类则累加词条数与词条内容，否则新建分类并置顶，保证最新维护的分类可见
   const existed = wordCategories.value.find(c => c.category === category)
   if (existed) {
     existed.count += terms.length
@@ -386,12 +414,16 @@ function submitWord() {
 }
 
 /* ============ 审计日志 ============ */
+// 资源类型与平台核心资产一一对应，便于按资产维度追溯操作
 const RESOURCE_TYPES: AuditLog['resourceType'][] = ['智能体', '工作流', '知识库', '模型', '密钥', '用户', 'MCP服务']
 const audits = ref<AuditLog[]>([])
+// 审计筛选条件：操作人、资源类型、结果与关键词，空值表示不限制
 const auditFilter = reactive({ actor: '', resourceType: '', result: '', kw: '' })
 
+// 操作人选项从审计结果中去重，避免筛选出没有记录的人员
 const actorOptions = computed(() => [...new Set(audits.value.map(a => a.actor))])
 
+/** 审计过滤：四个条件同时生效，关键词覆盖动作、资源与详情，便于快速定位敏感操作 */
 const filteredAudits = computed(() => {
   const kw = auditFilter.kw.trim()
   return audits.value.filter(a => {
@@ -403,10 +435,12 @@ const filteredAudits = computed(() => {
   })
 })
 
+/** 审计结果配色：仅成功为绿色，失败与拒绝都按高危红色展示，提醒审计员关注 */
 function auditResultClass(result: AuditLog['result']) {
   return result === '成功' ? 'success' : 'danger'
 }
 
+/** 重置审计筛选：清空全部条件，恢复完整日志视图 */
 function resetAuditFilter() {
   auditFilter.actor = ''
   auditFilter.resourceType = ''
@@ -414,11 +448,13 @@ function resetAuditFilter() {
   auditFilter.kw = ''
 }
 
+/** 导出审计：一期仅提示按筛选结果创建任务，真实文件生成与邮件投递由后端异步完成 */
 function exportAudits() {
   Message.success(`已按当前筛选结果（${filteredAudits.value.length} 条）创建导出任务，文件将发送至当前账号邮箱`)
 }
 
 /* ============ 风险看板 ============ */
+// 近 7 日风险趋势样例：block 为越权拦截次数，anomaly 为异常调用次数
 const RISK_TREND = [
   { date: '11-28', block: 4, anomaly: 2 },
   { date: '11-29', block: 6, anomaly: 3 },
@@ -429,6 +465,7 @@ const RISK_TREND = [
   { date: '12-04', block: 6, anomaly: 3 }
 ]
 
+// 风险指标卡：danger 控制副标题配色，用于突出需要立即跟进的异常项
 const riskMetrics = computed(() => [
   { label: '越权拦截', value: 18, unit: '次', desc: '较上周 -12%', danger: false, icon: IconSafe, bg: '#e8f3ff', color: '#165dff' },
   { label: '异常调用', value: 7, unit: '次', desc: '较上周 +2 次，需关注', danger: true, icon: IconExclamationCircle, bg: '#ffece8', color: '#f53f3f' },
@@ -436,6 +473,7 @@ const riskMetrics = computed(() => [
   { label: '未确认高风险动作', value: 3, unit: '项', desc: '已阻断，等待人工确认', danger: true, icon: IconCheckCircle, bg: '#f5e8ff', color: '#722ed1' }
 ])
 
+/** 风险趋势图：柱状图表示越权拦截量，折线表示异常调用量，双轴对比便于发现异常抬升 */
 const riskTrendOption = computed<EChartsOption>(() => ({
   grid: { top: 28, left: 8, right: 12, bottom: 4, containLabel: true },
   tooltip: { trigger: 'axis' },
@@ -475,6 +513,7 @@ const riskTrendOption = computed<EChartsOption>(() => ({
   ]
 }))
 
+// 风险事件：level 决定标签颜色，status 用于统计待处理数量
 interface RiskEvent {
   id: string
   time: string
@@ -485,6 +524,7 @@ interface RiskEvent {
   status: '待处理' | '已阻断'
 }
 
+// 演示风险事件：覆盖越权访问、异常频率、敏感数据访问与高风险动作未确认四类场景
 const riskEvents: RiskEvent[] = [
   { id: 'r-1', time: '09:42', type: '越权访问', actor: '未知账号', resource: '合同模板与条款库', level: '高', status: '已阻断' },
   { id: 'r-2', time: '09:18', type: '异常调用频率', actor: '服务账号', resource: '文档检索与编辑服务', level: '中', status: '待处理' },
@@ -492,8 +532,10 @@ const riskEvents: RiskEvent[] = [
   { id: 'r-4', time: '08:12', type: '高风险动作未确认', actor: '系统', resource: '合同用印流程', level: '高', status: '待处理' }
 ]
 
+// 待处理风险数：用于风险事件面板的角标，提醒审计员还有多少事项未闭环
 const pendingRiskCount = computed(() => riskEvents.filter(e => e.status === '待处理').length)
 
+// 审计日志是唯一走接口的数据；其余治理视图为一期静态演示数据
 onMounted(async () => {
   audits.value = await api.listAudits()
 })

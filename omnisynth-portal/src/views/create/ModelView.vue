@@ -8,6 +8,7 @@
         </div>
       </div>
       <div class="acts">
+        <span v-if="serverMode" class="chip success">LiteLLM · {{ modeLabel || '已接入' }}</span>
         <a-button :loading="pinging" @click="testConnection">
           <template #icon><icon-thunderbolt /></template>接入测试
         </a-button>
@@ -52,6 +53,7 @@
       </div>
     </div>
 
+    <!-- 模型清单：能力标签、私有化与合规属性决定可用数据等级，操作列仅允许正常状态模型启停 -->
     <div class="panel">
       <div class="panel-h">
         <b>模型清单</b>
@@ -111,10 +113,19 @@
               ><span class="mono">{{ record.avgLatency }} ms</span></template
             >
           </a-table-column>
-          <a-table-column title="操作" :width="90" fixed="right">
+          <a-table-column title="操作" :width="170" fixed="right">
             <template #cell="{ record }">
               <a-button
                 size="mini"
+                :loading="trialingId === record.id"
+                :disabled="record.status !== '启用'"
+                @click="runTrial(record)"
+              >
+                试跑
+              </a-button>
+              <a-button
+                size="mini"
+                style="margin-left: 6px"
                 :status="record.status === '启用' ? 'danger' : 'success'"
                 :disabled="record.status === '维护中' || record.status === '已下线'"
                 @click="onToggle(record.id)"
@@ -127,6 +138,7 @@
       </a-table>
     </div>
 
+    <!-- 下半区：左侧调用量图表用于识别主力模型，右侧路由策略说明平台如何自动择模与兜底 -->
     <div class="model-grid mt16">
       <div class="panel">
         <div class="panel-h">
@@ -138,6 +150,7 @@
         </div>
       </div>
 
+      <!-- 路由策略：静态说明智能路由、故障转移与限流保护的生效规则，不提供在线编辑 -->
       <div class="panel">
         <div class="panel-h">
           <b>路由策略</b>
@@ -159,15 +172,19 @@
 
 <script setup lang="ts">
 /**
- * 模型管理
- * 用户场景：平台管理员查看模型能力、合规与成本，启用/禁用模型；
- * 通过路由策略说明理解平台如何自动择模、故障转移与限流。
- * 开发逻辑：数据来自 api.listModels；启用/禁用调用 api.toggleModel 并回写列表；
- * 调用量图表用 BaseChart 横向柱状图展示，接入测试为前端模拟 ping。
+ * 创建中心 / 模型管理
+ * 页面职责：统一纳管外部大模型，展示能力标签、上下文窗口、私有化与合规属性、
+ *           调用量/延迟/成本，并支持启用或禁用模型。
+ * 用户场景：平台管理员按任务能力、数据合规与成本预算选择模型，异常时依赖路由策略自动转移。
+ * 数据来源：后端可用时走 runtime.listModels / toggleModel / testModel / pingModels 真实接口；
+ *           后端不可用时回退 api.listModels() 的本地 Mock 数据。
+ * 关键交互：模型启用/禁用、单模型试跑（真实 LiteLLM 调用）、接入测试、调用量图表、路由策略说明。
+ * 二期边界（P2-D）：模型调用统一经模型路由服务转发到 LiteLLM，支持按优先级择模与故障转移；
+ *           演示环境未配置密钥时自动返回 mock 回答，配置 OMNI_LLM_MODE=live 后走真实模型。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, h, onMounted, ref } from 'vue'
 import type { EChartsOption } from 'echarts'
-import { Message } from '@arco-design/web-vue'
+import { Message, Modal } from '@arco-design/web-vue'
 import {
   IconCloud,
   IconClockCircle,
@@ -179,12 +196,23 @@ import {
 } from '@arco-design/web-vue/es/icon'
 import BaseChart from '@/components/BaseChart.vue'
 import { api } from '@/api'
+import { runtime, runtimeAvailable } from '@/api/runtime'
 import type { ModelItem } from '@/types'
 
+// 模型全量清单：指标卡、表格与调用量图表共用该数据
 const models = ref<ModelItem[]>([])
+// 表格加载标记，首次请求完成前展示占位
 const loading = ref(true)
+// 接入测试进行中标记，避免管理员重复点击触发多次模拟 ping
 const pinging = ref(false)
+// 是否为后端真实模式：true 时台账/试跑/接入测试均走 LiteLLM 路由，false 回退一期 Mock
+const serverMode = ref(false)
+// LiteLLM 运行模式：mock / live，接入测试后回填
+const modeLabel = ref('')
+// 正在试跑的模型 ID，用于按钮加载态
+const trialingId = ref('')
 
+/** 头部指标：启用模型数、今日总调用、启用模型平均延迟与今日成本估算 */
 const metrics = computed(() => {
   const enabledModels = models.value.filter((m) => m.status === '启用')
   const calls = models.value.reduce((sum, m) => sum + m.callsToday, 0)
@@ -199,6 +227,7 @@ const metrics = computed(() => {
   return { enabled: enabledModels.length, calls, avgLatency, cost: cost.toFixed(2) }
 })
 
+// 路由策略文案：解释网关在择模、故障与限流场景下的默认行为，便于管理员理解成本与可用性取舍
 const policies = [
   {
     title: '智能路由',
@@ -217,16 +246,19 @@ const policies = [
   },
 ]
 
+/** 模型状态配色：启用可用、维护中告警、已下线高危，禁用状态默认中性 */
 function statusClass(s: ModelItem['status']): string {
   return s === '启用' ? 'success' : s === '维护中' ? 'warning' : s === '已下线' ? 'danger' : ''
 }
 
+/** 合规标签配色：境内合规安全，需评估提示风险，境外模型标红提醒数据出境限制 */
 function complianceClass(c: ModelItem['compliance']): string {
   return c === '境内' ? 'success' : c === '需评估' ? 'warning' : 'danger'
 }
 
 /** 图表：横向柱状图，按调用量升序排列，使最高值显示在顶部 */
 const callsOption = computed<EChartsOption>(() => {
+  // 过滤零调用模型，避免空柱占位；升序后配合类目轴自下而上渲染，最高值落在顶部
   const ranking = models.value
     .filter((m) => m.callsToday > 0)
     .sort((a, b) => a.callsToday - b.callsToday)
@@ -245,6 +277,7 @@ const callsOption = computed<EChartsOption>(() => {
       axisTick: { show: false },
       axisLabel: { color: '#4e5969', fontSize: 11 },
     },
+    // 单系列柱状图聚焦调用量对比，圆角只在右侧，强调从 0 到调用量的增长方向
     series: [
       {
         type: 'bar',
@@ -257,7 +290,20 @@ const callsOption = computed<EChartsOption>(() => {
   }
 })
 
+/** 启用/禁用模型：接口返回最新列表后回写，并按切换后的状态给出提示 */
 async function onToggle(id: string) {
+  if (serverMode.value) {
+    try {
+      models.value = await runtime.toggleModel(id)
+      const item = models.value.find((m) => m.id === id)
+      if (item) {
+        Message.success(`「${item.name}」已${item.status === '启用' ? '启用' : '禁用'}`)
+      }
+    } catch (e) {
+      Message.error((e as Error).message || '状态切换失败')
+    }
+    return
+  }
   models.value = await api.toggleModel(id)
   const item = models.value.find((m) => m.id === id)
   if (item) {
@@ -265,7 +311,43 @@ async function onToggle(id: string) {
   }
 }
 
-/** 接入测试：对所有启用模型模拟 ping，验证网关到模型的连通性 */
+/** 单模型试跑：后端模式下真实调用 LiteLLM 路由，并展示回答、耗时与 Token */
+async function runTrial(record: ModelItem) {
+  if (record.status !== '启用') {
+    Message.warning('仅启用模型可以试跑')
+    return
+  }
+  if (!serverMode.value) {
+    Message.success(`「${record.name}」试跑成功（演示）：连接正常，可返回文本结果`)
+    return
+  }
+  trialingId.value = record.id
+  try {
+    const res = await runtime.testModel({
+      model: record.modelId || record.name,
+      prompt: '请用一句话说明你能做什么',
+    })
+    const refs = res.contextHits?.length
+      ? `\n引用：${res.contextHits.map((c) => `${c.docName} 第${c.chunkNo}段`).join('；')}`
+      : ''
+    Modal.info({
+      title: `模型试跑 · ${res.modelName}`,
+      content: () =>
+        h(
+          'div',
+          { style: 'white-space: pre-wrap; line-height: 1.75; max-height: 360px; overflow: auto' },
+          `${res.content}\n\n耗时 ${res.latencyMs}ms · tokens ${res.usage.totalTokens}`
+            + `${res.fallback ? ' · 已触发故障转移' : ''}${refs}`,
+        ),
+    })
+  } catch (e) {
+    Message.error((e as Error).message || '试跑失败')
+  } finally {
+    trialingId.value = ''
+  }
+}
+
+/** 接入测试：后端模式真实检查 LiteLLM 连通性，否则模拟 ping 全部启用模型 */
 async function testConnection() {
   const enabled = models.value.filter((m) => m.status === '启用')
   if (!enabled.length) {
@@ -273,14 +355,37 @@ async function testConnection() {
     return
   }
   pinging.value = true
+  if (serverMode.value) {
+    try {
+      const res = await runtime.pingModels()
+      modeLabel.value = res.mode
+      if (res.ok) {
+        Message.success(`接入测试通过：${res.message}`)
+      } else {
+        Message.warning(`接入测试未通过：${res.message}`)
+      }
+    } catch (e) {
+      Message.error((e as Error).message || '接入测试失败')
+    } finally {
+      pinging.value = false
+    }
+    return
+  }
   await new Promise((resolve) => setTimeout(resolve, 900))
   pinging.value = false
   Message.success(`接入测试通过：${enabled.length} 个启用模型均返回 pong（模拟）`)
 }
 
+// 首次进入拉取模型清单；后端可用时走 LiteLLM 模型台账，否则回退一期 Mock
 onMounted(async () => {
-  models.value = await api.listModels()
-  loading.value = false
+  try {
+    serverMode.value = await runtimeAvailable()
+    models.value = serverMode.value ? await runtime.listModels() : await api.listModels()
+  } catch (e) {
+    Message.error((e as Error).message || '模型清单加载失败')
+  } finally {
+    loading.value = false
+  }
 })
 </script>
 

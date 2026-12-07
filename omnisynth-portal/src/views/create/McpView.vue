@@ -52,6 +52,7 @@
       </div>
     </div>
 
+    <!-- 服务清单：鉴权信息脱敏展示，操作列按需打开工具清单或调试台 -->
     <div class="panel">
       <div class="panel-h">
         <b>服务清单</b>
@@ -107,11 +108,15 @@
               ><span class="mono">{{ record.p95 }} ms</span></template
             >
           </a-table-column>
-          <a-table-column title="操作" :width="150" fixed="right">
+          <a-table-column title="操作" :width="210" fixed="right">
             <template #cell="{ record }">
               <a-link @click="openDrawer(record.id, 'debug')">调试台</a-link>
               <a-divider direction="vertical" />
               <a-link @click="openDrawer(record.id, 'tools')">工具清单</a-link>
+              <a-divider direction="vertical" />
+              <a-link :status="record.status === '已上架' ? 'danger' : undefined" @click="toggleStatus(record)">
+                {{ record.status === '已上架' ? '下架' : '上架' }}
+              </a-link>
             </template>
           </a-table-column>
         </template>
@@ -170,9 +175,14 @@
         </div>
         <a-descriptions :data="descRows" :column="2" bordered size="small" />
 
+        <!-- 抽屉页签：工具清单用于确认契约，调试台用于查看 JSON-RPC 请求/响应并模拟调用 -->
         <a-tabs v-model:active-key="drawerTab" type="rounded" class="mt16">
+          <!-- 工具清单：按服务所属系统映射静态工具定义，含方法、说明与示例参数 -->
           <a-tab-pane key="tools" title="工具清单">
             <div class="tool-list">
+              <div v-if="!toolList.length" class="small muted">
+                暂无工具，请等待服务端同步或检查服务状态
+              </div>
               <div v-for="t in toolList" :key="t.name" class="tool-item">
                 <div class="row between gap8">
                   <b class="mono">{{ t.name }}</b>
@@ -185,6 +195,7 @@
             </div>
           </a-tab-pane>
 
+          <!-- 调试台：展示 tools/call 请求示例，点击后生成模拟响应与耗时，不发起真实网关调用 -->
           <a-tab-pane key="debug" title="调试台">
             <div class="row between mb8">
               <b class="small">请求（JSON-RPC 2.0）</b>
@@ -208,11 +219,15 @@
 
 <script setup lang="ts">
 /**
- * MCP 服务网关
- * 用户场景：平台管理员盘点已接入的企业系统服务，查看传输协议、鉴权方式与调用健康度；
- * 开发者通过「工具清单」确认可用工具，在「调试台」查看请求/响应示例并模拟调用。
- * 开发逻辑：服务数据来自 api.listMcp；调试台的工具与响应由系统类型映射生成；
- * 服务注册仅做本地校验并 Message 提示，不写入 Mock 数据库。
+ * 创建中心 / MCP 服务网关
+ * 页面职责：统一纳管企业系统能力，展示服务所属系统、传输协议、鉴权方式、工具数量与调用健康度，
+ *           并提供工具清单与 JSON-RPC 调试入口。
+ * 用户场景：平台管理员盘点已接入服务与调用表现；开发者确认可用工具并查看请求/响应结构。
+ * 数据来源：后端可用时走 runtime.listMcpServices / listMcpTools / invokeMcpTool 真实接口；
+ *           后端不可用时回退 api.listMcp() 的本地 Mock 数据。
+ * 关键交互：调试台（真实 tools/call 调用）、工具清单、注册服务、服务上下架。
+ * 二期边界（P2-C）：真实工具调用由 MCP 网关完成，HTTP 传输支持真实端点与 mock:// 演示端点；
+ *           stdio / SSE 传输明确返回「待接入」；调用包含限流、熔断、统计与审计留痕。
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Message } from '@arco-design/web-vue'
@@ -226,7 +241,8 @@ import {
   IconTool,
 } from '@arco-design/web-vue/es/icon'
 import { api } from '@/api'
-import type { McpService } from '@/types'
+import { runtime, runtimeAvailable } from '@/api/runtime'
+import type { McpService, McpToolView } from '@/types'
 
 interface McpTool {
   name: string
@@ -235,13 +251,22 @@ interface McpTool {
   sample: Record<string, unknown>
 }
 
+// 传输协议与鉴权方式枚举与 MCP 网关注册规范保持一致，注册表单只允许选择受支持的值
 const TRANSPORTS: McpService['transport'][] = ['Streamable HTTP', 'SSE', 'stdio']
 const AUTHS: McpService['auth'][] = ['OAuth2', 'API Key', 'mTLS']
+// 系统枚举决定工具库映射：新系统未配置工具时会回退到 tools/list、tools/call 默认工具
 const SYSTEMS = ['企业微信', '会议系统', 'OA 系统', '文档系统', 'CRM 系统', '工单系统', '其他']
 
+// MCP 服务全量清单：指标卡与表格共用该数据
 const services = ref<McpService[]>([])
+// 表格加载标记，首次请求完成前展示占位
 const loading = ref(true)
+// 是否为后端真实模式：true 时台账/工具/调试均走后端，false 回退一期 Mock
+const serverMode = ref(false)
+// 后端返回的真实工具清单：打开抽屉时按服务加载
+const runtimeTools = ref<McpToolView[]>([])
 
+/** 头部指标：已上架服务数、工具总数、近 30 日调用量与平均成功率 */
 const metrics = computed(() => {
   const online = services.value.filter((s) => s.status === '已上架').length
   const tools = services.value.reduce((sum, s) => sum + s.tools, 0)
@@ -252,15 +277,21 @@ const metrics = computed(() => {
   return { online, tools, calls, avgSuccess: avgSuccess.toFixed(1) }
 })
 
+/** 服务状态配色：已上架可直接使用，调试中提示尚未完成连通性验证 */
 function statusClass(s: McpService['status']): string {
   return s === '已上架' ? 'success' : s === '调试中' ? 'warning' : ''
 }
 
+/** 鉴权方式配色：OAuth2 主色、mTLS 紫色、API Key 青色，仅用于视觉区分 */
 function authClass(a: McpService['auth']): string {
   return a === 'OAuth2' ? 'primary' : a === 'mTLS' ? 'purple' : 'cyan'
 }
 
 /* ---------------- 工具库（按系统映射） ---------------- */
+/**
+ * 各企业系统的工具定义映射：一期用于展示"该服务能提供哪些工具"以及调试示例，
+ * 不包含真实接口地址与凭证；二期由 MCP 网关 tools/list 动态返回替换本常量。
+ */
 const TOOL_LIBRARY: Record<string, McpTool[]> = {
   企业微信: [
     {
@@ -456,6 +487,7 @@ const TOOL_LIBRARY: Record<string, McpTool[]> = {
   ],
 }
 
+// 兜底工具：未匹配到具体系统时，至少展示 MCP 协议层的工具发现与调用能力
 const DEFAULT_TOOLS: McpTool[] = [
   { name: 'tools/list', method: 'GET', desc: '列出服务提供的工具定义', sample: {} },
   {
@@ -467,18 +499,34 @@ const DEFAULT_TOOLS: McpTool[] = [
 ]
 
 /* ---------------- 调试台 / 工具清单 ---------------- */
+// 服务详情抽屉可见性
 const drawerVisible = ref(false)
+// 打开抽屉时的默认页签：从「工具清单」进入便于先确认契约，再切到调试台
 const drawerTab = ref<string | number>('tools')
+// 当前查看的 MCP 服务；null 时抽屉内容不渲染，防止切换服务时闪现旧服务信息
 const current = ref<McpService | null>(null)
+// 调试请求进行中标记：控制按钮 loading
 const debugging = ref(false)
+// 最近一次模拟调用耗时；为 0 时响应头部不显示耗时标签
 const debugCost = ref(0)
+// 格式化后的 JSON-RPC 响应文本
 const debugResponse = ref('')
 
-const toolList = computed(() => {
+/** 根据服务所属系统取工具定义；后端模式优先使用网关返回的工具清单 */
+const toolList = computed<McpTool[]>(() => {
+  if (serverMode.value) {
+    return runtimeTools.value.map((t) => ({
+      name: t.name,
+      method: t.method === 'GET' ? 'GET' : 'POST',
+      desc: t.description,
+      sample: t.sample,
+    }))
+  }
   const system = current.value?.system ?? ''
   return TOOL_LIBRARY[system] ?? DEFAULT_TOOLS
 })
 
+// 抽屉顶部描述项：把服务的关键治理属性（协议、鉴权、负责人、SLA）整理成标签/值结构
 const descRows = computed(() => {
   const s = current.value
   if (!s) return []
@@ -494,6 +542,7 @@ const descRows = computed(() => {
   ]
 })
 
+// 请求示例：固定 JSON-RPC 2.0 信封，params 取该服务第一个工具的名称与示例参数
 const requestExample = computed(() => {
   const tool = toolList.value[0]
   return JSON.stringify(
@@ -511,6 +560,7 @@ const requestExample = computed(() => {
   )
 })
 
+/** 重置调试响应：在未发送请求前展示"已连接、等待调用"的占位响应 */
 function resetResponse() {
   const name = current.value?.name ?? 'MCP 服务'
   debugResponse.value = JSON.stringify(
@@ -527,19 +577,60 @@ function resetResponse() {
   )
 }
 
-function openDrawer(id: string, tab: 'tools' | 'debug') {
+/** 打开服务抽屉：按入口定位页签，并重置耗时与响应占位，避免残留上一次调试结果 */
+async function openDrawer(id: string, tab: 'tools' | 'debug') {
   current.value = services.value.find((s) => s.id === id) ?? null
   drawerTab.value = tab
   debugCost.value = 0
+  runtimeTools.value = []
   resetResponse()
   drawerVisible.value = true
+  // 后端模式：加载网关真实工具清单，用于展示契约与调试默认参数
+  if (serverMode.value && current.value) {
+    try {
+      runtimeTools.value = await runtime.listMcpTools(current.value.id)
+    } catch (e) {
+      Message.error((e as Error).message || '工具清单加载失败')
+    }
+  }
 }
 
+/** 发送调试请求：后端模式真实调用网关，Mock 模式返回模拟 JSON-RPC 响应 */
 async function runDebug() {
   const service = current.value
   if (!service) return
   const tool = toolList.value[0]
+  if (!tool) {
+    Message.warning('该服务暂无可用工具')
+    return
+  }
   debugging.value = true
+  // 后端模式：经 MCP 网关调用工具，返回真实 result 与耗时
+  if (serverMode.value) {
+    try {
+      const res = await runtime.invokeMcpTool(service.id, tool.name, tool.sample)
+      debugResponse.value = JSON.stringify(
+        {
+          jsonrpc: '2.0',
+          traceId: res.traceId,
+          ok: res.ok,
+          latencyMs: res.latencyMs,
+          result: res.result,
+          error: res.error,
+        },
+        null,
+        2,
+      )
+      debugCost.value = res.latencyMs
+      Message.success(`工具 ${tool.name} 调用完成`)
+    } catch (e) {
+      debugResponse.value = JSON.stringify({ ok: false, error: (e as Error).message }, null, 2)
+      Message.error((e as Error).message || '调用失败')
+    } finally {
+      debugging.value = false
+    }
+    return
+  }
   await new Promise((resolve) => setTimeout(resolve, 600))
   debugResponse.value = JSON.stringify(
     {
@@ -558,13 +649,16 @@ async function runDebug() {
     null,
     2,
   )
+  // 以服务 P95 为基准浮动生成耗时，模拟不同系统网关的真实延迟差异
   debugCost.value = Math.round(service.p95 * (0.7 + Math.random() * 0.5))
   debugging.value = false
   Message.success('调试请求已完成（模拟）')
 }
 
 /* ---------------- 服务注册 ---------------- */
+// 注册服务弹窗可见性
 const registerVisible = ref(false)
+// 注册表单默认值：企业微信 + Streamable HTTP + OAuth2，覆盖最常见的接入组合
 const registerForm = reactive({
   name: '',
   system: '企业微信',
@@ -572,6 +666,7 @@ const registerForm = reactive({
   auth: 'OAuth2',
 })
 
+/** 打开注册弹窗：每次恢复默认值，避免沿用上一次填写的服务名与协议 */
 function openRegister() {
   registerForm.name = ''
   registerForm.system = '企业微信'
@@ -580,19 +675,59 @@ function openRegister() {
   registerVisible.value = true
 }
 
-function submitRegister() {
+/** 提交注册：后端模式真实注册并刷新台账，Mock 模式仅提示 */
+async function submitRegister() {
   const name = registerForm.name.trim()
   if (!name) {
     Message.warning('请填写服务名称')
+    return
+  }
+  if (serverMode.value) {
+    try {
+      await runtime.registerMcpService({
+        name,
+        system: registerForm.system,
+        transport: registerForm.transport as McpService['transport'],
+        auth: registerForm.auth as McpService['auth'],
+      })
+      services.value = await runtime.listMcpServices()
+      registerVisible.value = false
+      Message.success(`服务「${name}」已注册，当前为「调试中」，可在调试台验证连通性`)
+    } catch (e) {
+      Message.error((e as Error).message || '注册失败')
+    }
     return
   }
   registerVisible.value = false
   Message.success(`服务「${name}」注册申请已提交，等待安全评审与连通性测试（演示）`)
 }
 
+/** 启停服务：后端模式真实切换状态并刷新；Mock 模式仅提示 */
+async function toggleStatus(record: McpService) {
+  if (!serverMode.value) {
+    Message.warning('演示环境不支持启停，请连接后端服务后操作')
+    return
+  }
+  const next: McpService['status'] = record.status === '已上架' ? '已下架' : '已上架'
+  try {
+    await runtime.updateMcpServiceStatus(record.id, next)
+    services.value = await runtime.listMcpServices()
+    Message.success(`服务已${next === '已上架' ? '上架' : '下架'}`)
+  } catch (e) {
+    Message.error((e as Error).message || '状态变更失败')
+  }
+}
+
+// 首次进入拉取 MCP 服务清单；后端可用时走真实网关台账，否则回退一期 Mock
 onMounted(async () => {
-  services.value = await api.listMcp()
-  loading.value = false
+  try {
+    serverMode.value = await runtimeAvailable()
+    services.value = serverMode.value ? await runtime.listMcpServices() : await api.listMcp()
+  } catch (e) {
+    Message.error((e as Error).message || 'MCP 服务清单加载失败')
+  } finally {
+    loading.value = false
+  }
 })
 </script>
 

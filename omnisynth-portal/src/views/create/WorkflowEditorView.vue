@@ -50,6 +50,16 @@
         <a-button size="small" :loading="running" @click="runTrial">
           <template #icon><icon-play-arrow /></template>试运行
         </a-button>
+        <!-- 真实执行状态：接入后端运行引擎后展示进度与取消入口 -->
+        <span v-if="execution" class="chip" :class="execChipClass(execution.status)">
+          {{ execution.statusText }} · {{ execution.progress }}%
+        </span>
+        <a-button
+          v-if="execution && (execution.status === 'RUNNING' || execution.status === 'WAITING_HITL')"
+          size="small"
+          status="danger"
+          @click="cancelRun"
+        >取消执行</a-button>
         <a-popconfirm content="确认发布？发布后流程状态变为「已上线」" @ok="publish">
           <a-button size="small" type="primary" status="success">发布</a-button>
         </a-popconfirm>
@@ -240,6 +250,18 @@
               <a-input v-model="selectedConfig.service" placeholder="如 meeting.getReceiptStatus" />
             </a-form-item>
 
+            <template v-if="selectedKind === 'knowledge'">
+              <a-form-item label="知识库 ID">
+                <a-input v-model="selectedConfig.knowledgeBaseIds" placeholder="如 kb-1,kb-2（逗号分隔）" />
+              </a-form-item>
+              <a-form-item label="检索问题">
+                <a-input v-model="selectedConfig.query" placeholder="留空则取执行入参中的 query/question" />
+              </a-form-item>
+              <a-form-item label="TopK">
+                <a-input-number v-model="selectedConfig.topK" :min="1" :max="20" style="width: 100%" />
+              </a-form-item>
+            </template>
+
             <a-form-item v-if="selectedKind === 'control'" label="条件表达式">
               <a-input v-model="selectedConfig.expression" placeholder="如 未回执人数 > 0" />
             </a-form-item>
@@ -320,6 +342,30 @@
       placeholder="version: v1.0&#10;nodes:&#10;  - id: start&#10;    type: trigger&#10;    label: 手动触发&#10;    x: 120&#10;    y: 160&#10;    config: {}"
     />
   </a-modal>
+
+  <!-- 人工确认弹窗：真实执行到 HITL 节点时强制弹出，未确认不推进下游 -->
+  <a-modal
+    v-model:visible="hitlVisible"
+    title="人工确认（HITL）"
+    :width="540"
+    :closable="false"
+    :mask-closable="false"
+    :footer="false"
+  >
+    <div v-if="currentHitl" class="hitl-box">
+      <div class="hitl-title">{{ currentHitl.title }}</div>
+      <div class="small muted mt8">
+        风险等级 <b :class="currentHitl.risk === '高' ? 'danger-text' : ''">{{ currentHitl.risk }}</b>
+        · 截止 {{ currentHitl.deadline }}
+      </div>
+      <div class="hitl-payload mono small">{{ currentHitl.payload }}</div>
+      <a-textarea v-model="hitlOpinion" :rows="3" placeholder="填写确认意见（可选，将写入审计日志）" />
+      <div class="row gap8" style="justify-content: flex-end; margin-top: 12px">
+        <a-button status="danger" :loading="hitlSubmitting" @click="submitHitl(false)">驳回并终止</a-button>
+        <a-button type="primary" :loading="hitlSubmitting" @click="submitHitl(true)">确认通过并继续</a-button>
+      </div>
+    </div>
+  </a-modal>
 </template>
 
 <script setup lang="ts">
@@ -351,12 +397,16 @@ import { MiniMap } from '@vue-flow/minimap'
 import yaml from 'js-yaml'
 import type { Component } from 'vue'
 import {
-  IconBranch, IconCode, IconDelete, IconDown, IconExport, IconFullscreen, IconHistory,
+  IconBook, IconBranch, IconCode, IconDelete, IconDown, IconExport, IconFullscreen, IconHistory,
   IconImport, IconLeft, IconMinus, IconPlayArrow, IconPlus, IconRefresh, IconRight,
   IconRobot, IconSave, IconSend, IconSettings, IconSync, IconThunderbolt, IconUser
 } from '@arco-design/web-vue/es/icon'
 import { api } from '@/api'
-import type { FlowEdge, FlowNode, FlowNodeConfig, FlowNodeKind, LifecycleStatus, Workflow } from '@/types'
+import { openExecutionStream, runtime, runtimeAvailable } from '@/api/runtime'
+import type {
+  ExecutionStatus, ExecutionView, FlowEdge, FlowNode, FlowNodeConfig, FlowNodeKind, HitlView,
+  LifecycleStatus, NodeRunStatus, Workflow
+} from '@/types'
 
 /** 节点运行态（仅编辑器内使用） */
 type NodeRuntimeStatus = 'idle' | 'running' | 'success' | 'waiting' | 'error'
@@ -404,14 +454,15 @@ interface NodeMeta {
   defaultConfig: FlowNodeConfig
 }
 
-const NODE_KINDS: FlowNodeKind[] = ['trigger', 'agent', 'model', 'tool', 'control', 'hitl', 'output']
+const NODE_KINDS: FlowNodeKind[] = ['trigger', 'agent', 'model', 'tool', 'knowledge', 'control', 'hitl', 'output']
 
-/** 七类节点的统一视觉口径（颜色与需求一致） */
+/** 节点类型统一视觉口径（二期新增知识检索节点） */
 const NODE_META: Record<FlowNodeKind, NodeMeta> = {
   trigger: { kind: 'trigger', label: '触发器', desc: '手动 / 定时 / Webhook / 事件', color: '#86909C', bg: '#f2f3f5', icon: IconThunderbolt, defaultLabel: '触发节点', defaultConfig: { triggerType: '手动', schedule: '' } },
   agent: { kind: 'agent', label: '智能体', desc: '调用已发布的智能体能力', color: '#165DFF', bg: '#e8f3ff', icon: IconRobot, defaultLabel: '智能体节点', defaultConfig: { agentName: '会议通知提醒与回执催办' } },
   model: { kind: 'model', label: '大模型', desc: '文本生成 / 推理 / 结构化抽取', color: '#722ED1', bg: '#f5e8ff', icon: IconCode, defaultLabel: '大模型节点', defaultConfig: { model: 'DeepSeek-V3' } },
   tool: { kind: 'tool', label: '工具', desc: 'MCP 服务 / 内部 API 调用', color: '#FF7D00', bg: '#fff7e8', icon: IconSettings, defaultLabel: '工具节点', defaultConfig: { service: 'meeting.getReceiptStatus' } },
+  knowledge: { kind: 'knowledge', label: '知识检索', desc: '检索知识库并拼接引用上下文', color: '#7CB305', bg: '#f0fbe6', icon: IconBook, defaultLabel: '知识检索', defaultConfig: { knowledgeBaseIds: '', query: '', topK: 3 } },
   control: { kind: 'control', label: '控制', desc: '条件分支 / 循环 / 变量映射', color: '#00B42A', bg: '#e8ffea', icon: IconBranch, defaultLabel: '条件分支', defaultConfig: { expression: '未回执人数 > 0' } },
   hitl: { kind: 'hitl', label: '人工确认', desc: '高风险动作强制 HITL 停点', color: '#F53F3F', bg: '#ffece8', icon: IconUser, defaultLabel: '人工确认', defaultConfig: { confirmRole: '会议发起人', timeout: 15, escalateTo: '团队负责人' } },
   output: { kind: 'output', label: '输出', desc: '消息推送 / 结果回写', color: '#13C2C2', bg: '#e8fffb', icon: IconSend, defaultLabel: '结果输出', defaultConfig: { channel: '企业微信' } }
@@ -431,6 +482,22 @@ const wf = ref<Workflow | null>(null)
 const loading = ref(true)
 const saving = ref(false)
 const running = ref(false)
+
+/* ============ 真实执行（P2-A）运行态 ============ */
+/** 当前后端执行记录；为空表示本地模拟模式 */
+const execution = ref<ExecutionView | null>(null)
+/** 后端是否可用：首次试运行时探测一次，结果缓存 */
+const backendReady = ref<boolean | null>(null)
+/** HITL 确认弹窗 */
+const hitlVisible = ref(false)
+const currentHitl = ref<HitlView | null>(null)
+const hitlOpinion = ref('')
+const hitlSubmitting = ref(false)
+/** SSE 关闭函数与轮询定时器 */
+let closeStream: (() => void) | null = null
+let pollTimer: number | null = null
+/** 节点状态去重：只有状态变化时才写日志，避免轮询刷屏 */
+const loggedNodeStatus = new Map<string, NodeRunStatus>()
 
 /** Vue Flow 使用 ref 数组承载节点与连线，保证画布响应式更新 */
 const nodes = ref<WFNode[]>([])
@@ -599,6 +666,7 @@ function buildWorkflow(): Workflow | null {
 
 async function loadWorkflow() {
   loading.value = true
+  resetRuntime()
   try {
     const id = String(route.params.id ?? '')
     if (!id) {
@@ -805,6 +873,12 @@ function topoOrder(): WFNode[] {
   return ordered
 }
 
+/**
+ * 试运行入口。
+ *
+ * 优先接入 P2-A 真实运行引擎（后端可用时走 SSE + 轮询）；
+ * 后端不可用时自动回退到一期本地模拟，保证演示不中断。
+ */
 async function runTrial() {
   if (running.value) return
   if (!nodes.value.length) {
@@ -812,11 +886,30 @@ async function runTrial() {
     return
   }
 
-  running.value = true
+  resetRuntime()
   logVisible.value = true
   logs.value = []
   for (const node of nodes.value) node.data.status = 'idle'
-  appendLog('info', `开始试运行「${wf.value?.name ?? ''}」，按拓扑顺序执行`)
+  loggedNodeStatus.clear()
+  appendLog('info', `开始试运行「${wf.value?.name ?? ''}」`)
+  running.value = true
+
+  if (backendReady.value === null) backendReady.value = await runtimeAvailable()
+  if (backendReady.value) {
+    try {
+      await runOnBackend()
+      return
+    } catch (error) {
+      appendLog('error', `运行引擎启动失败：${(error as Error).message}，已回退本地模拟`)
+      Message.warning('后端运行引擎不可用，本次使用本地模拟')
+    }
+  }
+  await runSimulated()
+}
+
+/** 本地模拟：一期保留的演示路径，按拓扑顺序推进并遵守 HITL 停点 */
+async function runSimulated() {
+  appendLog('info', '按拓扑顺序执行（本地模拟）')
 
   for (const item of topoOrder()) {
     const node = nodes.value.find(n => n.id === item.id)
@@ -841,6 +934,160 @@ async function runTrial() {
   appendLog('success', '试运行完成，全部节点执行成功')
   Message.success('试运行完成')
   running.value = false
+}
+
+/* ============ P2-A 真实执行：提交 / 订阅 / 人工确认 / 取消 ============ */
+
+/** 清理上一次执行的连接与状态 */
+function resetRuntime() {
+  closeStream?.()
+  closeStream = null
+  if (pollTimer !== null) {
+    window.clearInterval(pollTimer)
+    pollTimer = null
+  }
+  execution.value = null
+  hitlVisible.value = false
+  currentHitl.value = null
+  hitlOpinion.value = ''
+}
+
+/** 把当前画布提交给后端运行引擎（无需先保存） */
+async function runOnBackend() {
+  const payload = buildWorkflow()
+  if (!payload) {
+    appendLog('error', '流程尚未加载完成，无法提交运行引擎')
+    running.value = false
+    return
+  }
+  const created = await runtime.runInline(payload.name, payload.nodes, payload.edges, {})
+  execution.value = created
+  appendLog('info', `已提交运行引擎，执行 ID ${created.id}`)
+  applyExecution(created)
+  watchExecution(created.id)
+}
+
+/** 订阅执行事件：SSE 实时推送为主，轮询兜底防止代理层拦截长连接 */
+function watchExecution(id: string) {
+  closeStream = openExecutionStream(id, {
+    onSnapshot: ex => applyExecution(ex),
+    onHitl: hitl => {
+      currentHitl.value = hitl
+      hitlVisible.value = true
+    },
+    onDone: ex => {
+      applyExecution(ex)
+      running.value = false
+    },
+    onError: () => {
+      // 交由轮询兜底，不打断用户操作
+    }
+  })
+
+  if (pollTimer !== null) window.clearInterval(pollTimer)
+  pollTimer = window.setInterval(async () => {
+    try {
+      const latest = await runtime.getExecution(id)
+      applyExecution(latest)
+      if (['SUCCESS', 'FAILED', 'CANCELLED'].includes(latest.status) && pollTimer !== null) {
+        window.clearInterval(pollTimer)
+        pollTimer = null
+      }
+    } catch {
+      // 单次轮询失败忽略，下一轮重试
+    }
+  }, 1200)
+}
+
+/** 把后端执行快照映射回画布节点状态与日志 */
+function applyExecution(ex: ExecutionView) {
+  execution.value = ex
+  for (const item of ex.nodes) {
+    const node = nodes.value.find(n => n.id === item.nodeId)
+    if (!node) continue
+    node.data.status = mapNodeStatus(item.status)
+    const prev = loggedNodeStatus.get(item.nodeId)
+    if (prev !== item.status) {
+      loggedNodeStatus.set(item.nodeId, item.status)
+      if (item.status === 'RUNNING') appendLog('running', `执行节点「${item.label}」`)
+      else if (item.status === 'SUCCESS') appendLog('success', `节点「${item.label}」执行成功`)
+      else if (item.status === 'WAITING') appendLog('waiting', `「${item.label}」等待人工确认，流程已暂停`)
+      else if (item.status === 'FAILED') appendLog('error', `节点「${item.label}」执行失败：${item.errorMessage || ''}`)
+      else if (item.status === 'SKIPPED') appendLog('info', `节点「${item.label}」已跳过`)
+    }
+  }
+
+  if (ex.hitl && ex.status === 'WAITING_HITL') {
+    currentHitl.value = ex.hitl
+    hitlVisible.value = true
+  }
+  if (ex.status === 'SUCCESS') {
+    if (running.value) {
+      appendLog('success', `执行完成，共 ${ex.totalNodes} 个节点，耗时 ${ex.durationMs}ms`)
+      Message.success('执行完成')
+    }
+    running.value = false
+  } else if (ex.status === 'FAILED') {
+    if (running.value) appendLog('error', `执行失败：${ex.errorMessage || '未知错误'}`)
+    running.value = false
+  } else if (ex.status === 'CANCELLED') {
+    appendLog('waiting', '执行已取消')
+    running.value = false
+  } else {
+    running.value = true
+  }
+}
+
+/** 后端节点状态 → 画布节点状态 */
+function mapNodeStatus(status: NodeRunStatus): NodeRuntimeStatus {
+  const map: Record<NodeRunStatus, NodeRuntimeStatus> = {
+    PENDING: 'idle',
+    RUNNING: 'running',
+    SUCCESS: 'success',
+    WAITING: 'waiting',
+    FAILED: 'error',
+    SKIPPED: 'idle'
+  }
+  return map[status]
+}
+
+/** 执行状态对应的标签样式 */
+function execChipClass(status: ExecutionStatus) {
+  if (status === 'SUCCESS') return 'success'
+  if (status === 'WAITING_HITL') return 'warning'
+  if (status === 'FAILED') return 'danger'
+  if (status === 'RUNNING') return 'primary'
+  return ''
+}
+
+/** 提交人工确认：通过则继续下游，驳回则终止流程 */
+async function submitHitl(approved: boolean) {
+  if (!execution.value) return
+  hitlSubmitting.value = true
+  try {
+    const latest = await runtime.resumeExecution(execution.value.id, approved, hitlOpinion.value.trim())
+    applyExecution(latest)
+    hitlVisible.value = false
+    hitlOpinion.value = ''
+    appendLog(approved ? 'success' : 'error',
+      approved ? '人工确认通过，继续执行下游节点' : '人工确认驳回，流程终止')
+  } catch (error) {
+    Message.error((error as Error).message || '人工确认提交失败')
+  } finally {
+    hitlSubmitting.value = false
+  }
+}
+
+/** 取消执行 */
+async function cancelRun() {
+  if (!execution.value) return
+  try {
+    const latest = await runtime.cancelExecution(execution.value.id)
+    applyExecution(latest)
+    Message.info('已取消执行')
+  } catch (error) {
+    Message.error((error as Error).message || '取消失败')
+  }
 }
 
 /* ============ 保存 / 版本 / 发布 ============ */
@@ -1010,6 +1257,8 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
+  // 离开页面必须关闭 SSE 与轮询，避免后台持续请求
+  resetRuntime()
 })
 </script>
 
@@ -1098,6 +1347,15 @@ onBeforeUnmount(() => {
 /* 版本抽屉 */
 .version-tip { line-height: 1.6; padding-bottom: 10px; border-bottom: 1px solid var(--line-2); }
 .ver-item { padding: 12px 0; border-bottom: 1px dashed var(--line-2); }
+
+/* 人工确认弹窗内容 */
+.hitl-title { font-size: 15px; font-weight: 600; }
+.hitl-payload {
+  background: #f8f9fb; border: 1px solid var(--line-2); border-radius: 8px;
+  padding: 8px 10px; margin: 10px 0 12px; max-height: 150px; overflow: auto;
+  white-space: pre-wrap; word-break: break-all;
+}
+.danger-text { color: var(--danger); }
 
 @media (max-width: 1200px) {
   .lib { width: 176px; flex-basis: 176px; }

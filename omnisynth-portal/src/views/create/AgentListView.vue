@@ -23,7 +23,7 @@
       一期窄边界：本页仅管理智能体元数据（名称、业务域、形态、优先级、责任人等），Prompt 编排、模型选择、工具挂载与知识库绑定统一在「智能体工作台」内完成。
     </div>
 
-    <!-- 头部指标：总数 / 已上线 / 灰度中 / 草稿 -->
+    <!-- 头部指标：总数 / 已上线 / 灰度中 / 草稿，用于判断创建中心的产出与上线节奏 -->
     <div class="stats">
       <div class="stat-card">
         <div class="k">智能体总数<div class="stat-icon"><icon-robot /></div></div>
@@ -149,6 +149,7 @@
       </a-table>
     </div>
 
+    <!-- 分页：卡片与表格共用同一页数据，筛选变化会重置到第一页 -->
     <div class="pager">
       <a-pagination
         v-model:current="page"
@@ -210,11 +211,15 @@
 
 <script setup lang="ts">
 /**
- * 创建中心 / 智能体创建
- * 用户场景：开发者或业务负责人在平台登记智能体元数据，通过业务域 / 形态 / 状态快速检索，
- * 点击「打开工作台」进入 Prompt、模型、工具、知识库的深度编排。
- * 逻辑：页面只负责列表与新建；新建成功后跳转 /create/workbench/:id。
- * 后续接口：listAgents / createAgent 由 Mock 切换为 GET /api/v1/agents、POST /api/v1/agents。
+ * 创建中心 / 智能体创建（列表页）
+ * 页面职责：登记与检索智能体元数据（名称、业务域、形态、优先级、责任人、HITL 策略），
+ *           并提供进入智能体工作台与详情页的入口。
+ * 用户场景：开发者或业务负责人先在此确认智能体是否已存在，再新建草稿并进入工作台完成编排。
+ * 数据来源：api.listAgents() 读取列表、api.createAgent() 新建草稿（后续切换为
+ *           GET /api/v1/agents、POST /api/v1/agents，页面无需改动）。
+ * 关键交互：卡片 / 表格双视图切换、多条件筛选、分页、新建后自动跳转 /create/workbench/:id。
+ * 一期边界：本页只管理元数据，Prompt 编排、模型选择、工具挂载、知识库绑定均在工作台完成；
+ *           头部指标为前端按状态聚合，暂未接入独立统计接口。
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -231,16 +236,24 @@ import { useUserStore } from '@/stores/user'
 const router = useRouter()
 const user = useUserStore()
 
+// 形态与生命周期枚举与智能体工作台共用同一套口径，避免列表与详情出现状态名称不一致
 const FORMS: AgentForm[] = ['监测预警型', '流程执行型', '内容生成型', '检索问答型', '审核校验型', '交互服务型']
 const STATUSES: LifecycleStatus[] = ['草稿', '待审核', '灰度中', '已上线', '已下线']
+// 业务域直接取自种子数据的分组键，保证筛选选项与后端返回的 domain 字段一致
 const domainOptions = Object.keys(SEED_AGENT_GROUPS)
 
+// 智能体全量列表：筛选、分页与指标卡均以这一份数据为唯一来源
 const agents = ref<Agent[]>([])
+// 首屏加载标记：只驱动表格 loading，卡片视图通过空态兜底
 const loading = ref(false)
+// 默认卡片视图便于业务方浏览简介，表格视图用于密集检索与快速操作
 const viewMode = ref<'card' | 'table'>('card')
+// 当前页码：与分页器双向绑定，筛选条件变化时重置
 const page = ref(1)
+// 卡片每页 8 条，两列布局下约四行，兼顾首屏信息量与滚动成本
 const pageSize = 8
 
+// 筛选条件集中管理，空字符串表示不限制该维度
 const filter = reactive<{ kw: string; domain: string; form: AgentForm | ''; status: LifecycleStatus | '' }>({
   kw: '',
   domain: '',
@@ -267,13 +280,16 @@ const filtered = computed(() => {
     return true
   })
 })
+// 当前页切片：仅对已筛选结果分页，避免前端在未过滤数据上计算页码
 const paged = computed(() => filtered.value.slice((page.value - 1) * pageSize, page.value * pageSize))
 
 // 筛选条件变化回到第一页，避免停留在不存在的页码
 watch(() => [filter.kw, filter.domain, filter.form, filter.status], () => { page.value = 1 })
 
 /* ---------------- 新建智能体 ---------------- */
+// 新建弹窗可见性
 const createVisible = ref(false)
+// 提交中标记：防止重复点击造成重复创建
 const submitting = ref(false)
 
 interface CreateForm {
@@ -286,6 +302,7 @@ interface CreateForm {
   hitl: boolean
 }
 
+/** 新建表单默认值：默认落在会议保障域与内容生成型，降低填写成本 */
 const createDefault = (): CreateForm => ({
   name: '',
   domain: '会议全流程智能保障',
@@ -297,20 +314,24 @@ const createDefault = (): CreateForm => ({
 })
 const form = reactive<CreateForm>(createDefault())
 
+/** 打开新建弹窗：每次重置为默认值，避免上次填写内容残留 */
 function openCreate() {
   Object.assign(form, createDefault())
   createVisible.value = true
 }
 
+/** 提交新建：仅校验必填项，成功后写入列表并跳转工作台继续编排 */
 async function submitCreate() {
   if (!form.name.trim()) { Message.warning('请填写智能体名称'); return }
   if (!form.group.trim()) { Message.warning('请填写场景组'); return }
   submitting.value = true
   try {
+    // 责任人取当前登录人；后端会补齐 id、版本号、初始状态等字段
     const created = await api.createAgent({ ...form, owner: user.name || '当前用户' })
     agents.value.unshift(created)
     createVisible.value = false
     Message.success('草稿已创建，进入工作台继续编排')
+    // 新建后不留在列表，直接进入工作台完成 Prompt、模型、工具与知识库配置
     router.push(`/create/workbench/${created.id}`)
   } finally {
     submitting.value = false
@@ -318,16 +339,20 @@ async function submitCreate() {
 }
 
 /* ---------------- 跳转与展示 ---------------- */
+/** 打开工作台：进入编排画布，完成 Prompt、模型、工具与知识库配置 */
 function openWorkbench(id: string) {
   router.push(`/create/workbench/${id}`)
 }
+/** 查看详情：复用智能体广场的详情页，展示运行指标、输入输出与使用范围 */
 function viewDetail(id: string) {
   router.push(`/square/${id}`)
 }
+/** 状态到 Arco 标签配色的映射：上线成功、灰度告警、待审核主色，其余保持中性 */
 function statusClass(s: LifecycleStatus) {
   return s === '已上线' ? 'success' : s === '灰度中' ? 'warning' : s === '待审核' ? 'primary' : ''
 }
 
+// 首屏加载列表：进入页面即拉取全部智能体，筛选与分页均在前端完成（一期数据量较小）
 onMounted(async () => {
   loading.value = true
   try {

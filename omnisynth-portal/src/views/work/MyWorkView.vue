@@ -294,8 +294,9 @@ import {
   IconCheck, IconCheckSquare, IconClockCircle, IconClose, IconExclamationCircle,
   IconMessage, IconRefresh, IconSend, IconThunderbolt
 } from '@arco-design/web-vue/es/icon'
-import type { ApprovalTask, ChatSession, HitlTask, WorkTask } from '@/types'
+import type { ApprovalTask, ChatSession, ExecutionView, HitlTask, HitlView, WorkTask } from '@/types'
 import { api } from '@/api'
+import { runtime, runtimeAvailable } from '@/api/runtime'
 
 const activeTab = ref('sessions')
 const loading = ref(true)
@@ -304,6 +305,10 @@ const sessions = ref<ChatSession[]>([])
 const tasks = ref<WorkTask[]>([])
 const approvals = ref<ApprovalTask[]>([])
 const hitlTasks = ref<HitlTask[]>([])
+
+/** 来自后端运行引擎的任务 / 待办 ID，用于决定走真实接口还是 Mock 接口 */
+const realTaskIds = new Set<string>()
+const realHitlIds = new Set<string>()
 
 /** 指标卡：直接从列表计算，保证与下方表格一致 */
 const activeSessions = computed(() => sessions.value.filter(s => s.status === '进行中').length)
@@ -360,8 +365,63 @@ async function loadAll(showTip = false) {
   tasks.value = t
   approvals.value = a
   hitlTasks.value = h
+
+  // 二期：后端可用时，把真实执行记录与 HITL 待办合并到列表最前面
+  realTaskIds.clear()
+  realHitlIds.clear()
+  if (await runtimeAvailable()) {
+    try {
+      const [executions, pending] = await Promise.all([
+        runtime.listExecutions({ mine: true }),
+        runtime.listPendingHitl()
+      ])
+      const realTasks = executions.map(toWorkTask)
+      realTasks.forEach(item => realTaskIds.add(item.id))
+      const realHitl = pending.map(toHitlTask)
+      realHitl.forEach(item => realHitlIds.add(item.id))
+      tasks.value = [...realTasks, ...t]
+      hitlTasks.value = [...realHitl, ...h]
+    } catch {
+      // 后端瞬时不可用不阻断页面，继续展示 Mock 数据
+    }
+  }
+
   loading.value = false
   if (showTip) Message.success('已刷新我的工作数据')
+}
+
+/** 后端执行记录 → 我的任务行 */
+function toWorkTask(ex: ExecutionView): WorkTask {
+  const statusMap: Record<ExecutionView['status'], WorkTask['status']> = {
+    RUNNING: '运行中', WAITING_HITL: '待确认', SUCCESS: '成功', FAILED: '失败', CANCELLED: '失败'
+  }
+  return {
+    id: ex.id,
+    workflowId: ex.workflowId,
+    workflowName: ex.workflowName,
+    status: statusMap[ex.status],
+    currentNode: ex.currentNodeLabel || ex.currentNodeId || '已结束',
+    initiator: ex.initiator,
+    startedAt: ex.startedAt,
+    duration: ex.durationMs > 0 ? `${(ex.durationMs / 1000).toFixed(1)}s` : '—'
+  }
+}
+
+/** 后端 HITL 待办 → 我的待确认卡片 */
+function toHitlTask(view: HitlView): HitlTask {
+  const risk = (['高', '中', '低'].includes(view.risk) ? view.risk : '高') as HitlTask['risk']
+  return {
+    id: view.taskId,
+    title: view.title,
+    agentName: '运行引擎',
+    workflowName: view.workflowName,
+    risk,
+    applicant: view.applicant,
+    createdAt: view.createdAt,
+    deadline: view.deadline,
+    payload: view.payload,
+    status: '待确认'
+  }
 }
 
 function refresh() {
@@ -440,12 +500,25 @@ async function decideHitlAction(approved: boolean) {
     return
   }
   hitlSubmitting.value = true
-  hitlTasks.value = await api.decideHitl(task.id, approved, opinion)
-  hitlSubmitting.value = false
-  hitlVisible.value = false
-  currentHitl.value = null
-  hitlOpinion.value = ''
-  Message.success(approved ? '已确认通过，流程将继续执行' : '已驳回，已通知发起人')
+  try {
+    // 真实待办走运行引擎：确认后流程从断点继续，驳回则终止
+    if (realHitlIds.has(task.id)) {
+      await runtime.decideHitl(task.id, approved, opinion)
+      await loadAll(false)
+    } else if (approved) {
+      hitlTasks.value = await api.decideHitl(task.id, true, opinion)
+    } else {
+      hitlTasks.value = await api.decideHitl(task.id, false, opinion)
+    }
+    Message.success(approved ? '已确认通过，流程将继续执行' : '已驳回，已通知发起人')
+  } catch (error) {
+    Message.error((error as Error).message || '确认提交失败')
+  } finally {
+    hitlSubmitting.value = false
+    hitlVisible.value = false
+    currentHitl.value = null
+    hitlOpinion.value = ''
+  }
 }
 
 onMounted(() => loadAll())

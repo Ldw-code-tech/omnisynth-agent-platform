@@ -1,0 +1,310 @@
+/**
+ * 二期后端接口封装（P2-A 运行引擎 + P2-G 广场补全）
+ * ------------------------------------------------------------------
+ * 一期页面继续使用 src/api/index.ts 的 Mock 数据；二期新增能力统一走本文件。
+ * 后端未启动时，调用方通过 runtimeAvailable() 判断并回退到本地演示逻辑，
+ * 保证「有后端走真实、无后端不白屏」。
+ */
+import type {
+  ExecutionView, FlowEdge, FlowNode, HitlView, KnowledgeBase, KnowledgeDocView,
+  KnowledgeRetrieveResult, McpInvokeResult, McpService, McpStats, McpToolView,
+  ModelChatResult, ModelItem, ModelPingResult, ModelStats,
+  RankingItem, RuntimeLoginResult, WorkflowCard, WorkflowDetail
+} from '@/types'
+import { request, sseUrl } from './http'
+
+/** 运行模式：mock 强制本地 / server 强制后端 / auto 自动探测 */
+const MODE = (import.meta.env.VITE_RUNTIME_MODE as string) || 'auto'
+
+let available: boolean | undefined
+
+/**
+ * 探测后端是否可用。
+ * - mock：直接返回 false；
+ * - server：不探测，直接调用（失败由调用方提示）；
+ * - auto：首次探测 /v1/auth/health，带 1.5 秒超时，结果缓存。
+ */
+export async function runtimeAvailable(force = false): Promise<boolean> {
+  if (MODE === 'mock') return false
+  if (MODE === 'server') return true
+  if (!force && available !== undefined) return available
+  try {
+    await request('/v1/auth/health', {}, 1500)
+    available = true
+  } catch {
+    available = false
+  }
+  return available
+}
+
+/** 登录（供后续切换真实账号体系使用） */
+export function runtimeLogin(account: string, password: string) {
+  return request<RuntimeLoginResult>('/v1/auth/login', { method: 'POST', body: { account, password } })
+}
+
+export const runtime = {
+  /* ============ P2-A 运行引擎 ============ */
+
+  /** 发起已保存的工作流 */
+  runWorkflow(workflowId: string, input: Record<string, unknown> = {}) {
+    return request<ExecutionView>(`/v1/workflows/${encodeURIComponent(workflowId)}/run`, {
+      method: 'POST',
+      body: { input }
+    })
+  },
+
+  /** 编辑器内联试运行：直接提交画布 DSL，无需先保存 */
+  runInline(name: string, nodes: FlowNode[], edges: FlowEdge[], input: Record<string, unknown> = {}) {
+    return request<ExecutionView>('/v1/workflows/run-inline', {
+      method: 'POST',
+      body: { name, dsl: { name, nodes, edges }, input }
+    })
+  },
+
+  /** 执行详情（轮询兜底） */
+  getExecution(id: string) {
+    return request<ExecutionView>(`/v1/executions/${encodeURIComponent(id)}`)
+  },
+
+  /** 执行列表 */
+  listExecutions(params: { workflowId?: string; status?: string; mine?: boolean } = {}) {
+    const search = new URLSearchParams()
+    if (params.workflowId) search.set('workflowId', params.workflowId)
+    if (params.status) search.set('status', params.status)
+    if (params.mine) search.set('mine', 'true')
+    const query = search.toString()
+    return request<ExecutionView[]>(`/v1/executions${query ? `?${query}` : ''}`)
+  },
+
+  /** 人工确认：approved=true 继续，false 驳回 */
+  resumeExecution(id: string, approved: boolean, opinion = '') {
+    return request<ExecutionView>(`/v1/executions/${encodeURIComponent(id)}/resume`, {
+      method: 'POST',
+      body: { approved, opinion }
+    })
+  },
+
+  /** 取消执行 */
+  cancelExecution(id: string) {
+    return request<ExecutionView>(`/v1/executions/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
+  },
+
+  /** 我的待确认列表 */
+  listPendingHitl() {
+    return request<HitlView[]>('/v1/hitl/tasks')
+  },
+
+  /** 处理待确认任务 */
+  decideHitl(taskId: string, approved: boolean, opinion = '') {
+    return request<ExecutionView>(`/v1/hitl/tasks/${encodeURIComponent(taskId)}/decide`, {
+      method: 'POST',
+      body: { approved, opinion }
+    })
+  },
+
+  /** SSE 事件地址（供 EventSource 使用） */
+  executionEventsUrl(id: string) {
+    return sseUrl(`/v1/executions/${encodeURIComponent(id)}/events`)
+  },
+
+  /* ============ P2-G 广场补全 ============ */
+
+  /** 工作流广场检索 */
+  listWorkflowSquare(params: { kw?: string; domain?: string; status?: string; subscribed?: boolean } = {}) {
+    const search = new URLSearchParams()
+    if (params.kw) search.set('kw', params.kw)
+    if (params.domain) search.set('domain', params.domain)
+    if (params.status) search.set('status', params.status)
+    if (params.subscribed) search.set('subscribed', 'true')
+    const query = search.toString()
+    return request<WorkflowCard[]>(`/v1/workflow-square${query ? `?${query}` : ''}`)
+  },
+
+  /** 工作流广场详情 */
+  getWorkflowSquare(id: string) {
+    return request<WorkflowDetail>(`/v1/workflow-square/${encodeURIComponent(id)}`)
+  },
+
+  /** 订阅 / 取消订阅 */
+  toggleWorkflowSubscription(id: string, subscribe: boolean) {
+    return request<{ subscribed: boolean }>(`/v1/workflow-square/${encodeURIComponent(id)}/subscribe`, {
+      method: subscribe ? 'POST' : 'DELETE'
+    })
+  },
+
+  /** 用量排行 */
+  rankings(limit = 10) {
+    return request<RankingItem[]>(`/v1/workflow-square/rankings?limit=${limit}`)
+  },
+
+  /** 我的草稿 */
+  listDrafts() {
+    return request<WorkflowCard[]>('/v1/drafts')
+  },
+
+  /** 删除草稿 */
+  deleteDraft(id: string) {
+    return request<void>(`/v1/drafts/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
+  /* ============ P2-B 知识库 ============ */
+
+  /** 知识库列表 */
+  listKnowledgeBases() {
+    return request<KnowledgeBase[]>('/v1/knowledge-bases')
+  },
+
+  /** 新建知识库 */
+  createKnowledgeBase(payload: {
+    name: string
+    visibility?: KnowledgeBase['visibility']
+    description?: string
+    department?: string
+    retrieval?: KnowledgeBase['retrieval']
+  }) {
+    return request<KnowledgeBase>('/v1/knowledge-bases', { method: 'POST', body: payload })
+  },
+
+  /** 删除知识库（级联文档与切片） */
+  deleteKnowledgeBase(id: string) {
+    return request<void>(`/v1/knowledge-bases/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
+  /** 文档列表 */
+  listKnowledgeDocs(kbId: string) {
+    return request<KnowledgeDocView[]>(`/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents`)
+  },
+
+  /** 上传文本文档：入库后由后端切分 */
+  uploadKnowledgeDocument(kbId: string, payload: { fileName: string; content: string; fileType?: string }) {
+    return request<KnowledgeDocView>(`/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents`, {
+      method: 'POST',
+      body: payload
+    })
+  },
+
+  /** 检索测试：返回带引用来源的命中片段 */
+  retrieveKnowledge(payload: { query: string; kbIds?: string[]; topK?: number }) {
+    return request<KnowledgeRetrieveResult>('/v1/knowledge-bases/retrieve', { method: 'POST', body: payload })
+  },
+
+  /* ============ P2-C MCP 网关 ============ */
+
+  /** MCP 服务清单 */
+  listMcpServices() {
+    return request<McpService[]>('/v1/mcp/services')
+  },
+
+  /** 注册 MCP 服务 */
+  registerMcpService(payload: {
+    name: string
+    system?: string
+    transport?: McpService['transport']
+    auth?: McpService['auth']
+    endpoint?: string
+    secretRef?: string
+    description?: string
+  }) {
+    return request<McpService>('/v1/mcp/services', { method: 'POST', body: payload })
+  },
+
+  /** 启停服务 */
+  updateMcpServiceStatus(id: string, status: McpService['status']) {
+    return request<McpService>(`/v1/mcp/services/${encodeURIComponent(id)}/status`, {
+      method: 'POST',
+      body: { status }
+    })
+  },
+
+  /** 工具清单 */
+  listMcpTools(serviceId: string) {
+    return request<McpToolView[]>(`/v1/mcp/services/${encodeURIComponent(serviceId)}/tools`)
+  },
+
+  /** 调试台调用 */
+  invokeMcpTool(serviceId: string, tool: string, params: Record<string, unknown> = {}) {
+    return request<McpInvokeResult>(`/v1/mcp/services/${encodeURIComponent(serviceId)}/invoke`, {
+      method: 'POST',
+      body: { tool, params }
+    })
+  },
+
+  /** 网关总览指标 */
+  mcpStats() {
+    return request<McpStats>('/v1/mcp/stats')
+  },
+
+  /* ============ P2-D 模型路由 ============ */
+
+  /** 模型清单 */
+  listModels() {
+    return request<ModelItem[]>('/v1/models')
+  },
+
+  /** 启用 / 禁用模型 */
+  toggleModel(id: string) {
+    return request<ModelItem[]>(`/v1/models/${encodeURIComponent(id)}/toggle`, { method: 'POST' })
+  },
+
+  /** 试跑：可携带知识库 ID 验证 RAG */
+  testModel(payload: {
+    model?: string
+    prompt: string
+    systemPrompt?: string
+    temperature?: number
+    maxTokens?: number
+    knowledgeBaseIds?: string[]
+    topK?: number
+  }) {
+    return request<ModelChatResult>('/v1/models/test', { method: 'POST', body: payload })
+  },
+
+  /** 接入测试：LiteLLM 连通性 */
+  pingModels() {
+    return request<ModelPingResult>('/v1/models/ping', { method: 'POST' })
+  },
+
+  /** 模型路由总览指标 */
+  modelStats() {
+    return request<ModelStats>('/v1/models/stats')
+  }
+}
+
+export interface ExecutionStreamHandlers {
+  onSnapshot?: (execution: ExecutionView) => void
+  onNode?: (node: unknown) => void
+  onHitl?: (hitl: HitlView) => void
+  onDone?: (execution: ExecutionView) => void
+  onError?: () => void
+}
+
+/**
+ * 订阅执行事件（SSE）。
+ *
+ * <p>返回关闭函数；连接异常时触发 onError，由调用方降级为轮询。</p>
+ */
+export function openExecutionStream(id: string, handlers: ExecutionStreamHandlers): () => void {
+  const source = new EventSource(runtime.executionEventsUrl(id))
+  const bind = <T>(name: string, callback?: (data: T) => void) => {
+    if (!callback) return
+    source.addEventListener(name, (event) => {
+      try {
+        callback(JSON.parse((event as MessageEvent).data) as T)
+      } catch {
+        // 单条事件解析失败不影响后续事件
+      }
+    })
+  }
+  bind<ExecutionView>('snapshot', handlers.onSnapshot)
+  bind<unknown>('node', handlers.onNode)
+  bind<HitlView>('hitl', handlers.onHitl)
+  bind<ExecutionView>('done', (data) => {
+    handlers.onDone?.(data)
+    source.close()
+  })
+  source.onerror = () => {
+    handlers.onError?.()
+    source.close()
+  }
+  return () => source.close()
+}
