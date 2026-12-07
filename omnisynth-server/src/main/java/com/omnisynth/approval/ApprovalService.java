@@ -1,0 +1,219 @@
+package com.omnisynth.approval;
+
+import com.omnisynth.agent.AgentEntity;
+import com.omnisynth.agent.AgentRepository;
+import com.omnisynth.audit.AuditService;
+import com.omnisynth.auth.UserEntity;
+import com.omnisynth.auth.UserRepository;
+import com.omnisynth.common.ActorContext;
+import com.omnisynth.common.BizException;
+import com.omnisynth.common.Ids;
+import com.omnisynth.workflow.WorkflowEntity;
+import com.omnisynth.workflow.WorkflowRepository;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * 发布审批服务。
+ *
+ * <p>统一处理智能体 / 工作流的上架审批：提交、待办、通过、驳回、撤回。
+ * 审批通过后才允许进入灰度；审批人限定为平台管理员与运营角色，且不能审批自己提交的申请。</p>
+ */
+@Service
+public class ApprovalService {
+
+    private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+    /** 具备发布审批权限的角色 */
+    private static final Set<String> REVIEWER_ROLES = Set.of("admin", "operator");
+
+    private final ApprovalRepository repository;
+    private final AgentRepository agentRepository;
+    private final WorkflowRepository workflowRepository;
+    private final UserRepository userRepository;
+    private final AuditService auditService;
+
+    public ApprovalService(ApprovalRepository repository,
+                           AgentRepository agentRepository,
+                           WorkflowRepository workflowRepository,
+                           UserRepository userRepository,
+                           AuditService auditService) {
+        this.repository = repository;
+        this.agentRepository = agentRepository;
+        this.workflowRepository = workflowRepository;
+        this.userRepository = userRepository;
+        this.auditService = auditService;
+    }
+
+    /** 提交审核时创建审批单；同一对象不允许存在多张待审批单 */
+    @Transactional
+    public void createRequest(String targetType, String targetId, String targetName,
+                              String targetVersion, String snapshotJson) {
+        if (repository.existsByTargetTypeAndTargetIdAndStatus(targetType, targetId, "待审批")) {
+            throw BizException.conflict("该对象已有待审批申请，请勿重复提交");
+        }
+        ApprovalEntity entity = new ApprovalEntity();
+        entity.setId(Ids.next("ap"));
+        entity.setTargetType(targetType);
+        entity.setTargetId(targetId);
+        entity.setTargetName(targetName);
+        entity.setTargetVersion(targetVersion);
+        entity.setApplicant(ActorContext.get());
+        entity.setStatus("待审批");
+        entity.setSnapshotJson(snapshotJson);
+        entity.setCreatedAt(LocalDateTime.now());
+        entity.setTenantId("t-1");
+        repository.save(entity);
+    }
+
+    /**
+     * 审批列表。
+     *
+     * @param scope pending 待我审批 / processed 我已处理 / mine 我发起的 / all 全部（仅管理员）
+     */
+    @Transactional(readOnly = true)
+    public List<ApprovalDtos.View> list(String scope) {
+        String actor = ActorContext.get();
+        String role = roleOf(actor);
+        String normalized = scope == null || scope.isBlank() ? "pending" : scope;
+        List<ApprovalEntity> rows = switch (normalized) {
+            case "processed" -> repository.findByReviewerOrderByReviewedAtDesc(actor);
+            case "mine" -> repository.findByApplicantOrderByCreatedAtDesc(actor);
+            case "all" -> {
+                if (!"admin".equals(role)) {
+                    throw new BizException(403, "仅平台管理员可查看全部审批单");
+                }
+                yield repository.findAllByOrderByCreatedAtDesc();
+            }
+            default -> REVIEWER_ROLES.contains(role)
+                    ? repository.findByStatusOrderByCreatedAtDesc("待审批").stream()
+                    .filter(a -> !actor.equals(a.getApplicant()))
+                    .toList()
+                    : List.of();
+        };
+        return rows.stream().map(this::toView).toList();
+    }
+
+    /** 审批通过：对象进入灰度中，由灰度观察后再全量发布 */
+    @Transactional
+    public ApprovalDtos.View approve(String id, String opinion) {
+        ApprovalEntity entity = requirePending(id);
+        ensureReviewer(entity);
+        entity.setStatus("已通过");
+        markReviewed(entity, opinion);
+        updateTargetStatus(entity, "灰度中");
+        auditService.success("审批通过", entity.getTargetName(), "发布审批",
+                "版本 " + entity.getTargetVersion() + detailOf(opinion));
+        return toView(entity);
+    }
+
+    /** 审批驳回：必须填写意见，对象退回草稿 */
+    @Transactional
+    public ApprovalDtos.View reject(String id, String opinion) {
+        if (opinion == null || opinion.isBlank()) {
+            throw BizException.badRequest("驳回必须填写审批意见");
+        }
+        ApprovalEntity entity = requirePending(id);
+        ensureReviewer(entity);
+        entity.setStatus("已驳回");
+        markReviewed(entity, opinion);
+        updateTargetStatus(entity, "草稿");
+        auditService.success("审批驳回", entity.getTargetName(), "发布审批",
+                "版本 " + entity.getTargetVersion() + detailOf(opinion));
+        return toView(entity);
+    }
+
+    /** 申请人撤回：仅限本人待审批的申请 */
+    @Transactional
+    public ApprovalDtos.View withdraw(String id) {
+        ApprovalEntity entity = requirePending(id);
+        String actor = ActorContext.get();
+        if (!actor.equals(entity.getApplicant())) {
+            throw new BizException(403, "只能撤回自己提交的审批申请");
+        }
+        entity.setStatus("已撤回");
+        entity.setReviewer(actor);
+        entity.setReviewedAt(LocalDateTime.now());
+        repository.save(entity);
+        updateTargetStatus(entity, "草稿");
+        auditService.success("撤回审批", entity.getTargetName(), "发布审批", "版本 " + entity.getTargetVersion());
+        return toView(entity);
+    }
+
+    private ApprovalEntity requirePending(String id) {
+        ApprovalEntity entity = repository.findById(id)
+                .orElseThrow(() -> BizException.notFound("审批单不存在：" + id));
+        if (!"待审批".equals(entity.getStatus())) {
+            throw BizException.conflict("审批单已处理，不能重复操作");
+        }
+        return entity;
+    }
+
+    /** 审批人约束：具备审核角色，且不能自审 */
+    private void ensureReviewer(ApprovalEntity entity) {
+        String actor = ActorContext.get();
+        if (actor.equals(entity.getApplicant())) {
+            throw new BizException(403, "不能审批自己提交的申请");
+        }
+        if (!REVIEWER_ROLES.contains(roleOf(actor))) {
+            throw new BizException(403, "当前角色无发布审批权限");
+        }
+    }
+
+    private void markReviewed(ApprovalEntity entity, String opinion) {
+        entity.setReviewer(ActorContext.get());
+        entity.setReviewedAt(LocalDateTime.now());
+        entity.setOpinion(opinion == null ? "" : opinion.trim());
+        repository.save(entity);
+    }
+
+    /** 同步对象状态：仅审批服务可推动待审核 → 灰度中 / 草稿 */
+    private void updateTargetStatus(ApprovalEntity approval, String status) {
+        LocalDateTime now = LocalDateTime.now();
+        if ("AGENT".equals(approval.getTargetType())) {
+            agentRepository.findById(approval.getTargetId()).ifPresent(agent -> {
+                agent.setStatus(status);
+                agent.setUpdatedAt(now);
+                agentRepository.save(agent);
+            });
+            return;
+        }
+        if ("WORKFLOW".equals(approval.getTargetType())) {
+            workflowRepository.findById(approval.getTargetId()).ifPresent(workflow -> {
+                workflow.setStatus(status);
+                workflow.setUpdatedAt(now);
+                workflowRepository.save(workflow);
+            });
+            return;
+        }
+        throw BizException.badRequest("不支持的审批对象类型：" + approval.getTargetType());
+    }
+
+    private String roleOf(String actor) {
+        return userRepository.findFirstByName(actor).map(UserEntity::getRole).orElse("");
+    }
+
+    private String detailOf(String opinion) {
+        return opinion == null || opinion.isBlank() ? "" : " · " + opinion.trim();
+    }
+
+    private ApprovalDtos.View toView(ApprovalEntity entity) {
+        return new ApprovalDtos.View(
+                entity.getId(),
+                entity.getTargetType(),
+                entity.getTargetId(),
+                entity.getTargetName(),
+                entity.getTargetVersion(),
+                entity.getApplicant(),
+                entity.getStatus(),
+                entity.getReviewer(),
+                entity.getReviewedAt() == null ? null : TIME_FMT.format(entity.getReviewedAt()),
+                entity.getOpinion(),
+                entity.getSnapshotJson(),
+                TIME_FMT.format(entity.getCreatedAt()));
+    }
+}

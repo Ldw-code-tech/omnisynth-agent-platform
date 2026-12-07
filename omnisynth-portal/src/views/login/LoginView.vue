@@ -5,7 +5,7 @@
     用户场景：企业员工使用管理员开通的账号登录工作台；忘记密码时联系管理员重置。
     数据来源：src/stores/user 的 user.login()，内部调用 src/api 的 api.login 完成校验。
     权限与路由：路由 /login，meta.public = true；已登录用户访问会被重定向到 /home。
-    一期边界：凭证由前端 Mock 校验，不保存明文；真实环境由 Keycloak / 统一身份服务承担。
+    一期边界：凭证由后端账号服务校验并下发 JWT，前端不保存明文密码。
   -->
   <div class="login-page">
     <!-- 品牌介绍区：产品定位、一期能力与关键指标，窄屏隐藏 -->
@@ -98,7 +98,7 @@
  * 登录页
  * 生产口径：账号 + 密码表单，不在页面暴露任何测试账号或快捷登录入口；
  * 真实环境由 Keycloak / 企业统一身份完成凭证校验，前端只负责接收登录结果。
- * 一期实现：user.login 调用 api.login，在 Mock 用户库中校验账号、密码与启用状态。
+ * 一期实现：user.login 调用 api.login，由后端校验账号、密码与启用状态并写入 JWT。
  */
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

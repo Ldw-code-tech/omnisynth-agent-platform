@@ -151,9 +151,9 @@ function moduleName(key: string) {
   return MODULE_OPTIONS.find(m => m.key === key)?.label || key
 }
 
-/** 首屏加载：角色字典为本地常量，用户列表用于统计成员数 */
+/** 首屏加载：角色与用户均来自后端，用户列表用于统计成员数 */
 async function load() {
-  roles.value = api.roles()
+  roles.value = await api.roles()
   users.value = await api.listUsers()
 }
 

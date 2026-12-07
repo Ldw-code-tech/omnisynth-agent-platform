@@ -64,7 +64,7 @@ const router = createRouter({
   routes
 })
 
-router.beforeEach((to) => {
+router.beforeEach(async (to) => {
   const user = useUserStore()
   document.title = `${to.meta.title || '智能体应用门户'} · 万象智合 OmniSynth`
 
@@ -73,6 +73,9 @@ router.beforeEach((to) => {
     return true
   }
   if (!user.isLoggedIn) return { path: '/login', query: { redirect: to.fullPath } }
+
+  // 角色与菜单权限由后端下发，首次进入受限页面前先加载，避免误判无权限
+  await user.ensureRoles()
 
   const module = to.meta.module as string | undefined
   if (module && !user.canAccess(module)) {

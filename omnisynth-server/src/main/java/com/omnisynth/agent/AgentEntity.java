@@ -1,0 +1,116 @@
+package com.omnisynth.agent;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import lombok.Getter;
+import lombok.Setter;
+
+import java.time.LocalDateTime;
+
+/**
+ * 智能体。
+ *
+ * <p>「流程即智能体」：智能体与工作流共用生命周期与分类口径，{@code workflowId}
+ * 指向其编排流程。工作台配置（提示词、模型、工具、知识库）以 JSON 文本保存，
+ * 便于随版本演进扩展字段而不改表结构。</p>
+ */
+@Getter
+@Setter
+@Entity
+@Table(name = "os_agent")
+public class AgentEntity {
+
+    @Id
+    @Column(length = 64)
+    private String id;
+
+    @Column(nullable = false, length = 120)
+    private String name;
+
+    /** 业务域 */
+    @Column(length = 80)
+    private String domain;
+
+    /** 分类目录（列名避开 SQL 保留字 group） */
+    @Column(name = "group_name", length = 80)
+    private String group;
+
+    /** 形态：监测预警型 / 流程执行型 / 内容生成型 / 检索问答型 / 审核校验型 / 交互服务型 */
+    @Column(length = 30)
+    private String form = "流程执行型";
+
+    @Column(length = 40)
+    private String owner;
+
+    /** P0 / P1 / P2 */
+    @Column(length = 4)
+    private String priority = "P1";
+
+    /** 草稿 / 待审核 / 灰度中 / 已上线 / 已下线 */
+    @Column(nullable = false, length = 16)
+    private String status = "草稿";
+
+    @Column(nullable = false, length = 16)
+    private String version = "v0.1";
+
+    @Column(length = 500)
+    private String description;
+
+    /** 是否含高风险动作，含则强制人工确认 */
+    @Column(nullable = false)
+    private boolean hitl;
+
+    private long calls;
+
+    private double successRate;
+
+    private double satisfaction;
+
+    /** 输入参数定义 JSON：数组，元素为 {name,type,required,desc} */
+    @Column(columnDefinition = "TEXT")
+    private String inputsJson;
+
+    /** 能力清单 JSON：字符串数组 */
+    @Column(columnDefinition = "TEXT")
+    private String capabilitiesJson;
+
+    @Column(length = 64)
+    private String workflowId;
+
+    /** 可见范围 JSON：字符串数组 */
+    @Column(columnDefinition = "TEXT")
+    private String visibleToJson;
+
+    /** 使用权限 JSON：字符串数组 */
+    @Column(columnDefinition = "TEXT")
+    private String usageScopesJson;
+
+    /** 管理权限 JSON：字符串数组 */
+    @Column(columnDefinition = "TEXT")
+    private String manageScopesJson;
+
+    /** 工作台：系统提示词 */
+    @Column(columnDefinition = "TEXT")
+    private String prompt;
+
+    /** 工作台：默认模型别名 */
+    @Column(length = 120)
+    private String modelId;
+
+    /** 工作台：工具清单 JSON */
+    @Column(columnDefinition = "TEXT")
+    private String toolsJson;
+
+    /** 工作台：绑定的知识库 ID 列表 JSON */
+    @Column(columnDefinition = "TEXT")
+    private String knowledgeIdsJson;
+
+    @Column(length = 40)
+    private String tenantId = "t-1";
+
+    private LocalDateTime createdAt;
+
+    private LocalDateTime updatedAt;
+}

@@ -52,4 +52,24 @@ public class ExecutorConfig {
         executor.initialize();
         return executor;
     }
+
+    /**
+     * 会话流式回复线程池。
+     *
+     * <p>大模型调用耗时较长，放到独立线程池执行，SSE 连接不占用 Web 请求线程；
+     * 线程数与队列保持克制，避免下游模型配额被瞬时打满。</p>
+     */
+    @Bean("chatExecutor")
+    public ThreadPoolTaskExecutor chatExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(4);
+        executor.setMaxPoolSize(16);
+        executor.setQueueCapacity(100);
+        executor.setThreadNamePrefix("omni-chat-");
+        executor.setRejectedExecutionHandler(new java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy());
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(20);
+        executor.initialize();
+        return executor;
+    }
 }

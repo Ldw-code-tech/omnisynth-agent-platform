@@ -5,166 +5,242 @@
         <h1>治理中心</h1>
       </div>
       <div class="acts">
-        <span class="chip primary"><span class="dot"></span>一期治理范围：用户 / 角色 / 数据 / 密钥 / 审计</span>
+        <a-button :loading="loading" @click="loadAll">
+          <template #icon><icon-refresh /></template>刷新
+        </a-button>
       </div>
     </div>
 
-    <a-tabs v-model:active-key="activeTab" type="line" class="govern-tabs">
-      <!-- 数据分级：四级可见范围与模型可用性 -->
-      <a-tab-pane key="data" title="数据分级">
-        <div class="level-grid">
-          <!-- 数据分级卡片：每级展示可调用模型、可见范围与使用限制，机密/绝密额外标红提醒 -->
-          <div v-for="l in DATA_LEVELS" :key="l.level" class="panel level-card" :class="l.cls">
-            <div class="level-head">
-              <b>{{ l.level }}</b>
-              <span class="chip" :class="l.chipCls">{{ l.scope }}</span>
-            </div>
-            <div class="level-row">
-              <span class="level-k">可调用模型</span>
-              <span class="level-v" :class="{ danger: l.level === '机密' || l.level === '绝密' }">{{ l.models }}</span>
-            </div>
-            <div class="level-row">
-              <span class="level-k">可见范围</span>
-              <span class="level-v">{{ l.visible }}</span>
-            </div>
-            <p class="level-note">{{ l.note }}</p>
+    <!-- 治理指标：全部来自后端 /governance/stats -->
+    <div class="stats five">
+      <div v-for="m in statCards" :key="m.label" class="stat-card">
+        <div class="k">
+          {{ m.label }}
+          <div class="stat-icon" :style="{ background: m.bg, color: m.color }">
+            <component :is="m.icon" />
           </div>
         </div>
-        <div class="notice warn mt16">
-          <icon-exclamation-circle />
-          机密数据仅允许私有化部署模型处理，禁止进入公有云模型上下文；绝密数据默认不出域，仅支持本地知识库闭环检索。
-        </div>
-      </a-tab-pane>
+        <div class="v">{{ m.value }}<small>{{ m.suffix }}</small></div>
+        <div class="d" :class="{ danger: m.danger }">{{ m.desc }}</div>
+      </div>
+    </div>
 
-      <!-- 密钥管理：值一律掩码，仅展示轮换信息 -->
-      <a-tab-pane key="secrets" title="密钥管理">
+    <a-tabs v-model:active-key="activeTab" type="rounded" class="govern-tabs">
+      <!-- ================= 数据分级策略 ================= -->
+      <a-tab-pane key="policies" title="分级策略">
         <div class="panel">
           <div class="panel-h">
-            <b>平台凭据</b>
-            <span class="small muted">密钥明文不落前端，轮换经审批流下发</span>
+            <div class="row gap8">
+              <b>数据分级策略</b>
+              <span class="chip">{{ policies.length }} 条</span>
+              <span class="chip success">{{ enabledPolicies }} 条生效</span>
+            </div>
+            <a-button type="primary" @click="openPolicyCreate">
+              <template #icon><icon-plus /></template>新增策略
+            </a-button>
           </div>
-          <!-- 凭据表：只展示掩码值、轮换周期与状态，轮换操作仅提交模拟审批 -->
-          <a-table :data="secrets" :pagination="false" row-key="id">
+
+          <a-table :data="policies" :pagination="false" row-key="id" :loading="loading">
             <template #columns>
-              <a-table-column title="名称" data-index="name" :width="190">
-                <template #cell="{ record }"><b>{{ record.name }}</b></template>
-              </a-table-column>
-              <a-table-column title="类型" data-index="type" :width="130" />
-              <a-table-column title="凭据值" :width="220">
-                <template #cell="{ record }"><span class="mono muted">{{ record.masked }}</span></template>
-              </a-table-column>
-              <a-table-column title="轮换周期" data-index="cycle" :width="120" />
-              <a-table-column title="上次轮换" data-index="lastRotated" :width="150" />
-              <a-table-column title="状态" :width="110">
+              <a-table-column title="策略" :width="300">
                 <template #cell="{ record }">
-                  <span class="chip" :class="secretStatusClass(record.status)">
-                    <span class="dot"></span>{{ record.status }}
-                  </span>
+                  <b>{{ record.name }}</b>
+                  <div class="small muted">{{ record.rule || '未填写规则' }}</div>
                 </template>
               </a-table-column>
+              <a-table-column title="数据级别" :width="110">
+                <template #cell="{ record }">
+                  <span class="chip" :class="levelClass(record.level)">{{ record.level }}</span>
+                </template>
+              </a-table-column>
+              <a-table-column title="适用范围" :width="130">
+                <template #cell="{ record }">{{ record.scope || '未指定' }}</template>
+              </a-table-column>
+              <a-table-column title="状态" :width="140">
+                <template #cell="{ record }">
+                  <a-switch :model-value="record.enabled" size="small" @change="togglePolicy(record)" />
+                  <span class="small muted" style="margin-left: 8px">{{ record.enabled ? '生效' : '停用' }}</span>
+                </template>
+              </a-table-column>
+              <a-table-column title="创建时间" data-index="createdAt" :width="170" />
               <a-table-column title="操作" :width="90">
                 <template #cell="{ record }">
-                  <a-button size="mini" @click="rotateSecret(record)">
-                    <template #icon><icon-refresh /></template>轮换
-                  </a-button>
+                  <a-button size="mini" @click="openPolicyEdit(record)">编辑</a-button>
                 </template>
               </a-table-column>
             </template>
           </a-table>
+          <div v-if="!policies.length" class="empty-box">暂无分级策略，点击「新增策略」建立数据分级规则</div>
         </div>
       </a-tab-pane>
 
-      <!-- 敏感词库：标签云 + 统计表，新增仅本地 -->
+      <!-- ================= 敏感词库 ================= -->
       <a-tab-pane key="words" title="敏感词库">
-        <div class="word-layout">
-          <div class="panel">
-            <div class="panel-h">
-              <b>分类标签云</b>
-              <a-link @click="openWordModal"><icon-plus /> 新增词条</a-link>
+        <div class="panel">
+          <div class="panel-h">
+            <div class="row gap8">
+              <b>敏感词与处置动作</b>
+              <span class="chip">{{ words.length }} 条</span>
+              <span class="chip success">{{ enabledWords }} 条启用</span>
             </div>
-            <div class="panel-b">
-              <!-- 分类标签云：点击切换查看该分类词条，右侧展示词条数量 -->
-              <div class="tag-cloud">
-                <span
-                  v-for="c in wordCategories"
-                  :key="c.category"
-                  class="word-tag"
-                  :class="{ active: activeWordCat === c.category }"
-                  @click="activeWordCat = c.category"
-                >
-                  {{ c.category }} <b>{{ c.count }}</b>
-                </span>
-              </div>
-              <div class="cloud-words mt12">
-                <span v-for="t in currentWords" :key="t" class="chip">{{ t }}</span>
-                <span v-if="!currentWords.length" class="small muted">点击上方分类查看词条</span>
-              </div>
+            <div class="row gap8">
+              <a-button @click="openCheck">
+                <template #icon><icon-safe /></template>文本检测
+              </a-button>
+              <a-button type="primary" @click="openWordCreate">
+                <template #icon><icon-plus /></template>新增词条
+              </a-button>
             </div>
           </div>
 
-          <div class="panel">
-            <div class="panel-h">
-              <b>词库统计</b>
-              <span class="small muted">命中次数按近 30 日统计</span>
-            </div>
-            <a-table :data="wordCategories" :pagination="false" row-key="category">
-              <template #columns>
-                <a-table-column title="类别" data-index="category" :width="160">
-                  <template #cell="{ record }"><b>{{ record.category }}</b></template>
-                </a-table-column>
-                <a-table-column title="词条数" :width="110">
-                  <template #cell="{ record }"><span class="mono">{{ record.count }}</span></template>
-                </a-table-column>
-                <a-table-column title="命中次数" :width="110">
-                  <template #cell="{ record }"><span class="mono">{{ record.hits }}</span></template>
-                </a-table-column>
-                <a-table-column title="操作" :width="90">
-                  <template #cell="{ record }">
-                    <a-link @click="activeWordCat = record.category">查看</a-link>
-                  </template>
-                </a-table-column>
-              </template>
-            </a-table>
+          <div class="panel-b tight filter-bar">
+            <a-input v-model="wordKeyword" placeholder="搜索词条" allow-clear style="width: 200px">
+              <template #prefix><icon-search /></template>
+            </a-input>
+            <a-select v-model="wordCategory" placeholder="全部分类" allow-clear style="width: 150px">
+              <a-option v-for="c in wordCategories" :key="c" :value="c">{{ c }}</a-option>
+            </a-select>
+            <a-select v-model="wordStatus" placeholder="全部状态" allow-clear style="width: 130px">
+              <a-option value="启用">启用</a-option>
+              <a-option value="停用">停用</a-option>
+            </a-select>
+            <span class="small muted" style="margin-left: auto">共 {{ filteredWords.length }} 条</span>
           </div>
+
+          <a-table :data="filteredWords" :pagination="false" row-key="id" :loading="loading">
+            <template #columns>
+              <a-table-column title="词条" :width="200">
+                <template #cell="{ record }"><b class="mono">{{ record.word }}</b></template>
+              </a-table-column>
+              <a-table-column title="分类" :width="120">
+                <template #cell="{ record }">{{ record.category || '自定义' }}</template>
+              </a-table-column>
+              <a-table-column title="级别" :width="90">
+                <template #cell="{ record }">
+                  <span class="chip" :class="levelClass(record.level)">{{ record.level }}</span>
+                </template>
+              </a-table-column>
+              <a-table-column title="处置动作" :width="110">
+                <template #cell="{ record }">
+                  <span class="chip" :class="actionClass(record.action)">{{ record.action }}</span>
+                </template>
+              </a-table-column>
+              <a-table-column title="替换为" :width="120">
+                <template #cell="{ record }"><span class="mono muted">{{ record.replacement || '—' }}</span></template>
+              </a-table-column>
+              <a-table-column title="状态" :width="90">
+                <template #cell="{ record }">
+                  <span class="chip" :class="record.status === '启用' ? 'success' : ''">{{ record.status }}</span>
+                </template>
+              </a-table-column>
+              <a-table-column title="创建时间" data-index="createdAt" :width="170" />
+              <a-table-column title="操作" :width="200">
+                <template #cell="{ record }">
+                  <a-button size="mini" @click="openWordEdit(record)">编辑</a-button>
+                  <a-link style="margin-left: 10px" @click="toggleWord(record)">
+                    {{ record.status === '启用' ? '停用' : '启用' }}
+                  </a-link>
+                  <a-link status="danger" style="margin-left: 10px" @click="removeWord(record)">删除</a-link>
+                </template>
+              </a-table-column>
+            </template>
+          </a-table>
+          <div v-if="!filteredWords.length" class="empty-box">暂无匹配词条</div>
         </div>
       </a-tab-pane>
 
-      <!-- 审计日志：多条件筛选 + 结果 chip + 导出 -->
+      <!-- ================= 风险事件 ================= -->
+      <a-tab-pane key="risks" title="风险事件">
+        <div class="panel">
+          <div class="panel-h">
+            <div class="row gap8">
+              <b>风险事件处置</b>
+              <span class="chip danger">{{ pendingRiskCount }} 条待处置</span>
+            </div>
+            <div class="row gap8">
+              <a-select v-model="riskStatus" style="width: 130px">
+                <a-option value="">全部状态</a-option>
+                <a-option value="待处置">待处置</a-option>
+                <a-option value="已关闭">已关闭</a-option>
+              </a-select>
+              <a-button @click="loadRisks">
+                <template #icon><icon-refresh /></template>刷新
+              </a-button>
+              <a-button type="primary" @click="openRiskCreate">
+                <template #icon><icon-plus /></template>上报风险
+              </a-button>
+            </div>
+          </div>
+
+          <a-table :data="filteredRisks" :pagination="false" row-key="id" :loading="loading">
+            <template #columns>
+              <a-table-column title="级别" :width="90">
+                <template #cell="{ record }">
+                  <span class="chip" :class="levelClass(record.level)">{{ record.level }}</span>
+                </template>
+              </a-table-column>
+              <a-table-column title="事件" :width="280">
+                <template #cell="{ record }">
+                  <b>{{ record.title }}</b>
+                  <div class="small muted">{{ record.type }} · {{ record.target || '未指定目标' }}</div>
+                </template>
+              </a-table-column>
+              <a-table-column title="上报人" data-index="reporter" :width="110" />
+              <a-table-column title="状态" :width="100">
+                <template #cell="{ record }">
+                  <span class="chip" :class="riskStatusClass(record.status)">{{ record.status }}</span>
+                </template>
+              </a-table-column>
+              <a-table-column title="创建时间" data-index="createdAt" :width="170" />
+              <a-table-column title="操作" :width="170">
+                <template #cell="{ record }">
+                  <a-button size="mini" @click="openRiskDetail(record)">详情</a-button>
+                  <a-button
+                    v-if="record.status !== '已关闭'"
+                    size="mini" type="primary" style="margin-left: 6px"
+                    @click="openResolve(record)"
+                  >处置</a-button>
+                </template>
+              </a-table-column>
+            </template>
+          </a-table>
+          <div v-if="!filteredRisks.length" class="empty-box">当前筛选条件下暂无风险事件</div>
+        </div>
+      </a-tab-pane>
+
+      <!-- ================= 审计日志 ================= -->
       <a-tab-pane key="audits" title="审计日志">
         <div class="panel mb16">
-          <div class="panel-b audit-filter">
+          <div class="panel-b filter-bar">
             <a-select v-model="auditFilter.actor" placeholder="全部操作人" allow-clear style="width: 150px">
               <a-option v-for="a in actorOptions" :key="a" :value="a">{{ a }}</a-option>
             </a-select>
-            <a-select v-model="auditFilter.resourceType" placeholder="全部资源类型" allow-clear style="width: 150px">
-              <a-option v-for="t in RESOURCE_TYPES" :key="t" :value="t">{{ t }}</a-option>
-            </a-select>
+            <a-input v-model="auditFilter.action" placeholder="动作关键字" allow-clear style="width: 150px" />
             <a-select v-model="auditFilter.result" placeholder="全部结果" allow-clear style="width: 130px">
               <a-option value="成功">成功</a-option>
               <a-option value="失败">失败</a-option>
               <a-option value="拒绝">拒绝</a-option>
             </a-select>
-            <a-input v-model="auditFilter.kw" placeholder="搜索动作 / 资源 / 详情" allow-clear style="width: 240px">
+            <a-input v-model="auditFilter.kw" placeholder="搜索动作 / 资源 / 详情" allow-clear style="width: 220px">
               <template #prefix><icon-search /></template>
             </a-input>
             <a-button @click="resetAuditFilter">
               <template #icon><icon-refresh /></template>重置
             </a-button>
-            <span class="small muted" style="margin-left: auto">共 {{ filteredAudits.length }} 条</span>
-            <a-button type="primary" @click="exportAudits">
-              <template #icon><icon-download /></template>导出
+            <a-button type="outline" @click="exportAudits">
+              <template #icon><icon-download /></template>导出 CSV
             </a-button>
+            <span class="small muted" style="margin-left: auto">共 {{ filteredAudits.length }} 条</span>
           </div>
         </div>
 
-        <!-- 审计结果表：展示操作人、动作、资源、结果与 IP，详情列保留业务上下文 -->
         <div class="panel">
-          <a-table :data="filteredAudits" :pagination="false" row-key="id">
+          <a-table :data="filteredAudits" :pagination="{ pageSize: 15, showTotal: true }" row-key="id">
             <template #columns>
-              <a-table-column title="时间" data-index="time" :width="150" />
+              <a-table-column title="时间" data-index="time" :width="160" />
               <a-table-column title="操作人" data-index="actor" :width="100" />
-              <a-table-column title="动作" data-index="action" :width="130" />
-              <a-table-column title="资源" :width="220">
+              <a-table-column title="动作" data-index="action" :width="150" />
+              <a-table-column title="资源" :width="230">
                 <template #cell="{ record }">
                   <b>{{ record.resource }}</b>
                   <div class="small muted">{{ record.resourceType }}</div>
@@ -172,444 +248,704 @@
               </a-table-column>
               <a-table-column title="结果" :width="90">
                 <template #cell="{ record }">
-                  <span class="chip" :class="auditResultClass(record.result)">
+                  <span class="chip" :class="record.result === '成功' ? 'success' : 'danger'">
                     <span class="dot"></span>{{ record.result }}
                   </span>
                 </template>
               </a-table-column>
-              <a-table-column title="IP" :width="120">
+              <a-table-column title="IP" :width="130">
                 <template #cell="{ record }"><span class="mono small">{{ record.ip }}</span></template>
               </a-table-column>
-              <a-table-column title="详情" data-index="detail" />
+              <a-table-column title="操作" :width="90">
+                <template #cell="{ record }">
+                  <a-link @click="openAuditDetail(record)">详情</a-link>
+                </template>
+              </a-table-column>
             </template>
           </a-table>
         </div>
       </a-tab-pane>
 
-      <!-- 风险看板：指标卡 + 趋势图 + 事件列表 -->
-      <a-tab-pane key="risk" title="风险看板">
-        <!-- 风险指标：越权拦截、异常调用、敏感数据访问与未确认高风险动作，危险项标红 -->
-        <div class="stats">
-          <div v-for="m in riskMetrics" :key="m.label" class="stat-card">
-            <div class="k">
-              {{ m.label }}
-              <div class="stat-icon" :style="{ background: m.bg, color: m.color }">
-                <component :is="m.icon" />
-              </div>
+      <!-- ================= 密钥台账 ================= -->
+      <a-tab-pane key="secrets" title="密钥台账">
+        <div class="panel">
+          <div class="panel-h">
+            <div class="row gap8">
+              <b>密钥引用台账</b>
+              <span class="chip success">已配置 {{ configuredSecrets }} / {{ secrets.length }}</span>
             </div>
-            <div class="v">{{ m.value }}<small>{{ m.unit }}</small></div>
-            <div class="d" :style="{ color: m.danger ? 'var(--danger)' : 'var(--success)' }">{{ m.desc }}</div>
+            <span class="small muted">仅展示 env: / prop: 引用，明文由密钥中心托管</span>
           </div>
-        </div>
-
-        <!-- 风险明细区：左侧趋势图对比越权拦截与异常调用，右侧列出待处置风险事件 -->
-        <div class="risk-layout">
-          <div class="panel">
-            <div class="panel-h">
-              <b>近 7 日风险趋势</b>
-              <span class="small muted">越权拦截 / 异常调用</span>
-            </div>
-            <div class="panel-b">
-              <BaseChart :option="riskTrendOption" height="252px" />
-            </div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-h">
-              <b>风险事件</b>
-              <span class="chip danger">{{ pendingRiskCount }} 条待处理</span>
-            </div>
-            <div class="panel-b tight">
-              <!-- 风险事件：按等级着色，展示资源、操作人与当前处置状态 -->
-              <div v-for="e in riskEvents" :key="e.id" class="risk-item">
-                <span class="chip" :class="e.level === '高' ? 'danger' : 'warning'">{{ e.level }}风险</span>
-                <div class="flex1">
-                  <b>{{ e.type }} · {{ e.resource }}</b>
-                  <span>{{ e.time }} · {{ e.actor }} · {{ e.status }}</span>
-                </div>
-              </div>
-            </div>
-          </div>
+          <a-table :data="secrets" :pagination="false" row-key="name">
+            <template #columns>
+              <a-table-column title="名称" :width="260">
+                <template #cell="{ record }"><b>{{ record.name }}</b></template>
+              </a-table-column>
+              <a-table-column title="配置引用" :width="320">
+                <template #cell="{ record }"><span class="mono muted">{{ record.ref || '未配置' }}</span></template>
+              </a-table-column>
+              <a-table-column title="提供方" data-index="provider" :width="140" />
+              <a-table-column title="状态" :width="120">
+                <template #cell="{ record }">
+                  <span class="chip" :class="record.configured ? 'success' : 'warning'">
+                    <span class="dot"></span>{{ record.configured ? '已配置' : '未配置' }}
+                  </span>
+                </template>
+              </a-table-column>
+            </template>
+          </a-table>
         </div>
       </a-tab-pane>
     </a-tabs>
 
-    <!-- 新增敏感词条：一期仅保存本地草稿 -->
-    <a-modal v-model:visible="wordVisible" title="新增敏感词条" :width="520" @ok="submitWord">
-      <a-form :model="wordForm" layout="vertical">
-        <a-form-item label="分类" required>
-          <a-input v-model="wordForm.category" placeholder="输入已有分类或新建分类，例如：商业秘密" />
+    <!-- 策略新增 / 编辑 -->
+    <a-modal
+      v-model:visible="policyVisible"
+      :title="policyForm.id ? '编辑分级策略' : '新增分级策略'"
+      :width="560" :on-before-ok="submitPolicy" ok-text="保存" cancel-text="取消"
+    >
+      <a-form :model="policyForm" layout="vertical">
+        <a-form-item label="策略名称" required>
+          <a-input v-model="policyForm.name" placeholder="例如：机密数据仅限私有化模型" allow-clear />
         </a-form-item>
-        <a-form-item label="词条" required>
-          <a-textarea v-model="wordForm.terms" :rows="4" placeholder="多个词条用逗号或换行分隔" />
+        <div class="form-grid">
+          <a-form-item label="数据级别">
+            <a-select v-model="policyForm.level">
+              <a-option v-for="l in LEVELS" :key="l" :value="l">{{ l }}</a-option>
+            </a-select>
+          </a-form-item>
+          <a-form-item label="适用范围">
+            <a-select v-model="policyForm.scope">
+              <a-option v-for="s in SCOPES" :key="s" :value="s">{{ s }}</a-option>
+            </a-select>
+          </a-form-item>
+        </div>
+        <a-form-item label="规则说明">
+          <a-textarea v-model="policyForm.rule" :auto-size="{ minRows: 3, maxRows: 6 }" placeholder="描述该级别允许的模型、可见范围与使用限制" />
+        </a-form-item>
+        <a-form-item label="立即生效">
+          <a-switch v-model="policyForm.enabled" />
+          <span class="small muted" style="margin-left: 8px">停用后策略保留配置但不参与运行校验</span>
         </a-form-item>
       </a-form>
-      <div class="small muted">一期边界：词条仅保存在本地草稿，发布需经治理审批后同步至运行引擎。</div>
     </a-modal>
+
+    <!-- 敏感词新增 / 编辑 -->
+    <a-modal
+      v-model:visible="wordVisible"
+      :title="wordForm.id ? '编辑敏感词条' : '新增敏感词条'"
+      :width="560" :on-before-ok="submitWord" ok-text="保存" cancel-text="取消"
+    >
+      <a-form :model="wordForm" layout="vertical">
+        <div class="form-grid">
+          <a-form-item label="词条" required>
+            <a-input v-model="wordForm.word" placeholder="敏感词内容" allow-clear />
+          </a-form-item>
+          <a-form-item label="分类">
+            <a-input v-model="wordForm.category" placeholder="例如：商业秘密" allow-clear />
+          </a-form-item>
+        </div>
+        <div class="form-grid">
+          <a-form-item label="风险级别">
+            <a-select v-model="wordForm.level">
+              <a-option v-for="l in RISK_LEVELS" :key="l" :value="l">{{ l }}</a-option>
+            </a-select>
+          </a-form-item>
+          <a-form-item label="命中动作">
+            <a-select v-model="wordForm.action">
+              <a-option v-for="a in WORD_ACTIONS" :key="a" :value="a">{{ a }}</a-option>
+            </a-select>
+          </a-form-item>
+        </div>
+        <a-form-item label="替换文本">
+          <a-input v-model="wordForm.replacement" placeholder="脱敏时替换为，例如 ***" allow-clear />
+        </a-form-item>
+        <a-form-item label="启用">
+          <a-switch v-model="wordForm.enabled" />
+          <span class="small muted" style="margin-left: 8px">仅启用词条参与检测与脱敏</span>
+        </a-form-item>
+      </a-form>
+    </a-modal>
+
+    <!-- 文本检测 -->
+    <a-modal v-model:visible="checkVisible" title="文本合规检测" :width="600" :footer="false">
+      <a-textarea v-model="checkText" :auto-size="{ minRows: 4, maxRows: 8 }" placeholder="粘贴需要检测的文本" />
+      <div class="row gap8 mt12">
+        <a-button type="primary" :loading="checking" @click="runCheck">开始检测</a-button>
+        <span class="small muted">命中高风险词条会自动登记风险事件</span>
+      </div>
+      <div v-if="checkResult" class="check-result mt16">
+        <span class="chip" :class="checkResult.hit ? 'danger' : 'success'">
+          {{ checkResult.hit ? `命中 ${checkResult.hits.length} 个词条` : '未命中敏感词' }}
+        </span>
+        <div v-if="checkResult.hit" class="hit-list mt12">
+          <div v-for="h in checkResult.hits" :key="h.word" class="hit-row">
+            <b class="mono">{{ h.word }}</b>
+            <span class="chip" :class="levelClass(h.level)">{{ h.level }}</span>
+            <span class="chip" :class="actionClass(h.action)">{{ h.action }}</span>
+            <span class="small muted">出现 {{ h.count }} 次</span>
+          </div>
+        </div>
+        <div class="mt12">
+          <div class="small muted mb8">脱敏结果</div>
+          <pre class="sanitized">{{ checkResult.sanitized || '（空）' }}</pre>
+        </div>
+      </div>
+    </a-modal>
+
+    <!-- 上报风险 -->
+    <a-modal
+      v-model:visible="riskVisible" title="上报风险事件" :width="560"
+      :on-before-ok="submitRisk" ok-text="上报" cancel-text="取消"
+    >
+      <a-form :model="riskForm" layout="vertical">
+        <a-form-item label="事件标题" required>
+          <a-input v-model="riskForm.title" placeholder="例如：外部系统异常调用" allow-clear />
+        </a-form-item>
+        <div class="form-grid">
+          <a-form-item label="风险级别">
+            <a-select v-model="riskForm.level">
+              <a-option v-for="l in RISK_LEVELS" :key="l" :value="l">{{ l }}</a-option>
+            </a-select>
+          </a-form-item>
+          <a-form-item label="事件类型">
+            <a-select v-model="riskForm.type">
+              <a-option v-for="t in RISK_TYPES" :key="t" :value="t">{{ t }}</a-option>
+            </a-select>
+          </a-form-item>
+        </div>
+        <a-form-item label="影响目标">
+          <a-input v-model="riskForm.target" placeholder="受影响的智能体 / 工作流 / 系统" allow-clear />
+        </a-form-item>
+        <a-form-item label="事件详情">
+          <a-textarea v-model="riskForm.detail" :auto-size="{ minRows: 3, maxRows: 6 }" placeholder="描述现象、影响范围与初步判断" />
+        </a-form-item>
+      </a-form>
+    </a-modal>
+
+    <!-- 处置风险 -->
+    <a-modal
+      v-model:visible="resolveVisible" title="处置风险事件" :width="540"
+      :on-before-ok="submitResolve" ok-text="关闭事件" cancel-text="取消"
+    >
+      <div v-if="resolvingRisk" class="resolve-target">
+        <b>{{ resolvingRisk.title }}</b>
+        <div class="small muted">{{ resolvingRisk.level }}风险 · {{ resolvingRisk.type }} · {{ resolvingRisk.target || '未指定目标' }}</div>
+      </div>
+      <a-form :model="resolutionForm" layout="vertical">
+        <a-form-item label="处置结论" required>
+          <a-textarea v-model="resolutionForm.resolution" :auto-size="{ minRows: 3, maxRows: 6 }" placeholder="填写处置动作与结论，关闭后写入审计" />
+        </a-form-item>
+      </a-form>
+    </a-modal>
+
+    <!-- 风险详情 -->
+    <a-drawer v-model:visible="riskDetailVisible" :width="520" title="风险事件详情" unmount-on-close>
+      <template v-if="riskDetail">
+        <div class="detail-grid">
+          <div><span class="muted">事件</span><b>{{ riskDetail.title }}</b></div>
+          <div><span class="muted">状态</span><b>{{ riskDetail.status }}</b></div>
+          <div><span class="muted">级别</span><b>{{ riskDetail.level }}</b></div>
+          <div><span class="muted">类型</span><b>{{ riskDetail.type }}</b></div>
+          <div><span class="muted">目标</span><b>{{ riskDetail.target || '—' }}</b></div>
+          <div><span class="muted">上报人</span><b>{{ riskDetail.reporter }}</b></div>
+          <div><span class="muted">创建时间</span><b>{{ riskDetail.createdAt }}</b></div>
+          <div><span class="muted">处置人</span><b>{{ riskDetail.handler || '—' }}</b></div>
+        </div>
+        <div class="mt16">
+          <div class="small muted mb8">事件详情</div>
+          <pre class="text-block">{{ riskDetail.detail || '（无）' }}</pre>
+        </div>
+        <div class="mt16">
+          <div class="small muted mb8">处置结论</div>
+          <pre class="text-block">{{ riskDetail.resolution || '尚未处置' }}</pre>
+        </div>
+      </template>
+    </a-drawer>
+
+    <!-- 审计详情 -->
+    <a-drawer v-model:visible="auditDetailVisible" :width="520" title="审计详情" unmount-on-close>
+      <template v-if="auditDetail">
+        <div class="detail-grid">
+          <div><span class="muted">时间</span><b>{{ auditDetail.time }}</b></div>
+          <div><span class="muted">操作人</span><b>{{ auditDetail.actor }}</b></div>
+          <div><span class="muted">动作</span><b>{{ auditDetail.action }}</b></div>
+          <div><span class="muted">结果</span><b>{{ auditDetail.result }}</b></div>
+          <div><span class="muted">资源类型</span><b>{{ auditDetail.resourceType }}</b></div>
+          <div><span class="muted">IP</span><b class="mono">{{ auditDetail.ip }}</b></div>
+        </div>
+        <div class="mt16">
+          <div class="small muted mb8">资源</div>
+          <pre class="text-block">{{ auditDetail.resource }}</pre>
+        </div>
+        <div class="mt16">
+          <div class="small muted mb8">详情</div>
+          <pre class="text-block">{{ auditDetail.detail || '（无）' }}</pre>
+        </div>
+      </template>
+    </a-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
 /**
  * 治理中心
- * 页面职责：以「使用权限 + 管理权限」双轨模型承载数据分级、密钥管理、敏感词库、
- *           审计日志与风险看板五个治理视图。
- * 用户场景：管理员核验不同数据等级可调用的模型与可见范围；审计员检索操作留痕并巡检风险事件。
- * 数据来源：审计日志来自 api.listAudits()；数据分级、密钥、敏感词与风险事件为一期前端演示数据，
- *           真实环境分别对接 KMS、内容安全服务与 SIEM。
- * 关键交互：治理页签切换、密钥轮换、敏感词新增与分类标签云、审计多条件筛选与导出、风险趋势图。
- * 一期边界：敏感词新增仅保存在本地草稿，密钥轮换仅模拟审批并更新本地行，不接触真实明文。
+ * 页面职责：把后端治理能力完整落成可操作控制台，而不是只读看板。
+ * 操作链路：
+ *   1. 分级策略：新增、编辑、启停，约束数据在模型与知识库中的使用边界；
+ *   2. 敏感词：新增、编辑、启停、删除，并提供文本检测与脱敏结果预览；
+ *   3. 风险事件：上报、筛选、处置关闭，形成闭环并回写审计；
+ *   4. 审计日志：服务端留痕的多条件检索与 CSV 导出；
+ *   5. 密钥台账：只读展示引用与配置状态，不返回明文。
+ * 数据来源：全部调用 /api/v1/governance 真实接口，无本地演示数据。
  */
-import { computed, onMounted, reactive, ref } from 'vue'
-import { Message } from '@arco-design/web-vue'
-import type { EChartsOption } from 'echarts'
+import { computed, onMounted, ref } from 'vue'
+import { Message, Modal } from '@arco-design/web-vue'
 import {
-  IconCheckCircle, IconDownload, IconExclamationCircle, IconInfoCircle, IconLock,
-  IconPlus, IconRefresh, IconSafe, IconSearch
+  IconCheckCircle, IconDownload, IconExclamationCircle, IconLock, IconPlus,
+  IconRefresh, IconSafe, IconSearch
 } from '@arco-design/web-vue/es/icon'
-import BaseChart from '@/components/BaseChart.vue'
-import { api } from '@/api'
+import {
+  api, type GovernanceStats, type PolicyView, type RiskView, type SecretView,
+  type SensitiveCheckResult, type SensitiveWordView
+} from '@/api'
 import type { AuditLog } from '@/types'
 
-/* ============ 数据分级 ============ */
-// 当前治理页签，默认打开数据分级，便于先确认数据与模型的可用边界
-const activeTab = ref('data')
-/**
- * 四级数据分级定义：级别越高，可用模型越受限、可见范围越窄。
- * 机密禁止进入公有云模型，绝密要求本地闭环与双人复核，是数据治理的核心约束。
- */
-const DATA_LEVELS = [
+const LEVELS = ['公开', '内部', '机密', '绝密']
+const RISK_LEVELS = ['高', '中', '低']
+const WORD_ACTIONS = ['告警', '脱敏', '拦截']
+const RISK_TYPES = ['敏感内容', '异常调用', '越权访问', '数据外泄', '其他']
+const SCOPES = ['知识库', '智能体', '工作流', '全局']
+
+const activeTab = ref('policies')
+const loading = ref(false)
+
+const stats = ref<GovernanceStats>({
+  audits: 0, sensitiveWords: 0, openRisks: 0, policies: 0, secretRefs: 0, configuredSecrets: 0
+})
+const policies = ref<PolicyView[]>([])
+const words = ref<SensitiveWordView[]>([])
+const risks = ref<RiskView[]>([])
+const audits = ref<AuditLog[]>([])
+const secrets = ref<SecretView[]>([])
+
+const enabledPolicies = computed(() => policies.value.filter(p => p.enabled).length)
+const enabledWords = computed(() => words.value.filter(w => w.status === '启用').length)
+const configuredSecrets = computed(() => secrets.value.filter(s => s.configured).length)
+const pendingRiskCount = computed(() => risks.value.filter(r => r.status !== '已关闭').length)
+
+const statCards = computed(() => [
   {
-    level: '公开', cls: 'lv-public', chipCls: 'success', scope: '全员 / 可对外',
-    models: '公有云模型（境内节点）',
-    visible: '全员可见，可用于对外宣传与公开问答',
-    note: '允许进入模型微调与评测数据集，输出前做基础校验。'
+    label: '审计日志', value: stats.value.audits, suffix: '条', desc: '平台操作留痕',
+    icon: IconSearch, bg: '#e8f3ff', color: '#165dff', danger: false
   },
   {
-    level: '内部', cls: 'lv-internal', chipCls: 'primary', scope: '本组织',
-    models: '公有云模型 + 私有化模型',
-    visible: '本组织员工，按部门/角色可见',
-    note: '默认脱敏后使用，禁止整体导出到外部系统。'
+    label: '敏感词条', value: stats.value.sensitiveWords, suffix: '条', desc: '内容安全词库',
+    icon: IconSafe, bg: '#e8ffea', color: '#00b42a', danger: false
   },
   {
-    level: '机密', cls: 'lv-secret', chipCls: 'warning', scope: '授权岗位',
-    models: '仅私有化部署模型',
-    visible: '按项目授权，最小可见范围',
-    note: '禁止调用公有云模型，检索结果需带引用并全程留痕。'
+    label: '未闭环风险', value: stats.value.openRisks, suffix: '项',
+    desc: stats.value.openRisks ? '等待处置闭环' : '全部已闭环',
+    icon: IconExclamationCircle, bg: '#ffece8', color: '#f53f3f', danger: stats.value.openRisks > 0
   },
   {
-    level: '绝密', cls: 'lv-top', chipCls: 'danger', scope: '指定人员',
-    models: '私有化模型 + 本地知识库闭环',
-    visible: '仅指定人员，禁止跨部门共享',
-    note: '数据不出域，不进入任何在线模型上下文，操作双人复核。'
+    label: '分级策略', value: stats.value.policies, suffix: '条', desc: '数据分级规则',
+    icon: IconLock, bg: '#fff7e8', color: '#ff7d00', danger: false
+  },
+  {
+    label: '密钥引用', value: stats.value.configuredSecrets, suffix: `/ ${stats.value.secretRefs}`,
+    desc: '已配置 / 全部引用',
+    icon: IconCheckCircle, bg: '#f5e8ff', color: '#722ed1', danger: false
   }
-]
-
-/* ============ 密钥管理 ============ */
-// 前端只持有掩码后的凭据展示信息，真实明文与轮换由密钥中心（KMS）托管
-interface SecretItem {
-  id: string
-  name: string
-  type: string
-  masked: string
-  cycle: string
-  lastRotated: string
-  status: '正常' | '即将过期' | '已过期'
-}
-
-// 演示用凭据清单：覆盖 API Key、OAuth2、HMAC、mTLS 与 Bearer Token 五类常见形态
-const secrets = ref<SecretItem[]>([
-  { id: 'sk-1', name: '企业微信消息服务', type: 'API Key', masked: 'wx-••••••••••••3f9a', cycle: '90 天', lastRotated: '2026-10-08', status: '正常' },
-  { id: 'sk-2', name: '会议系统 OAuth2', type: 'OAuth2 Client', masked: 'mt-••••••••••••a71c', cycle: '180 天', lastRotated: '2026-06-20', status: '即将过期' },
-  { id: 'sk-3', name: 'OA 审批回调签名', type: 'HMAC Secret', masked: 'oa-••••••••••••0d82', cycle: '90 天', lastRotated: '2026-11-15', status: '正常' },
-  { id: 'sk-4', name: 'CRM mTLS 证书', type: 'mTLS 证书', masked: 'crm-••••••••••f5e1', cycle: '365 天', lastRotated: '2025-12-01', status: '已过期' },
-  { id: 'sk-5', name: '模型网关访问令牌', type: 'Bearer Token', masked: 'gw-••••••••••••7b40', cycle: '30 天', lastRotated: '2026-12-01', status: '正常' }
 ])
 
-/** 凭据状态配色：正常安全、即将过期告警、已过期高危 */
-function secretStatusClass(status: SecretItem['status']) {
-  if (status === '正常') return 'success'
-  if (status === '即将过期') return 'warning'
-  return 'danger'
+async function loadPolicies() {
+  policies.value = await api.listPolicies()
+}
+async function loadWords() {
+  words.value = await api.listSensitiveWords()
+}
+async function loadRisks() {
+  risks.value = await api.listRisks()
+}
+async function loadAudits() {
+  audits.value = await api.listAudits()
+}
+async function loadSecrets() {
+  secrets.value = await api.listSecrets()
+}
+async function loadStats() {
+  stats.value = await api.governanceStats()
 }
 
-/**
- * 发起轮换：一期只把本地行标记为"刚刚轮换/正常"并提示审批，
- * 不请求 KMS，也不回传任何明文；真实轮换由审批通过后的密钥中心完成。
- */
-function rotateSecret(item: SecretItem) {
-  item.lastRotated = '刚刚'
-  item.status = '正常'
-  Message.success(`已提交「${item.name}」轮换申请，新凭据将在审批通过后下发`)
+/** 首屏并行拉取治理数据与总览指标 */
+async function loadAll() {
+  loading.value = true
+  try {
+    await Promise.all([loadStats(), loadPolicies(), loadWords(), loadRisks(), loadAudits(), loadSecrets()])
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '加载治理数据失败')
+  } finally {
+    loading.value = false
+  }
 }
 
-/* ============ 敏感词库 ============ */
-// 词库按风险类别聚合：count 为词条数，hits 为近 30 日命中次数，用于评估内容安全压力
-interface WordCategory {
-  category: string
-  count: number
-  hits: number
-  terms: string[]
+onMounted(loadAll)
+
+/* ================= 分级策略 ================= */
+const policyVisible = ref(false)
+const policyForm = ref({ id: '', name: '', level: '内部', scope: '知识库', rule: '', enabled: true })
+
+function openPolicyCreate() {
+  policyForm.value = { id: '', name: '', level: '内部', scope: '知识库', rule: '', enabled: true }
+  policyVisible.value = true
 }
 
-// 一期演示词库：覆盖政治敏感、商业秘密、个人信息、辱骂低俗与违规导流五类
-const wordCategories = ref<WordCategory[]>([
-  { category: '政治敏感', count: 128, hits: 0, terms: ['示例词条 A', '示例词条 B', '示例词条 C'] },
-  { category: '商业秘密', count: 86, hits: 12, terms: ['未公开报价', '客户名单', '内部成本', '并购意向'] },
-  { category: '个人信息', count: 64, hits: 28, terms: ['身份证号', '手机号', '家庭住址', '银行卡号'] },
-  { category: '辱骂低俗', count: 152, hits: 6, terms: ['示例词条 D', '示例词条 E'] },
-  { category: '违规导流', count: 43, hits: 3, terms: ['私加微信', '站外链接', '代开发票'] }
-])
+function openPolicyEdit(policy: PolicyView) {
+  policyForm.value = {
+    id: policy.id, name: policy.name, level: policy.level,
+    scope: policy.scope || '知识库', rule: policy.rule || '', enabled: policy.enabled
+  }
+  policyVisible.value = true
+}
 
-// 默认展示商业秘密分类，贴近企业数据防泄露的高频治理场景
-const activeWordCat = ref('商业秘密')
+async function submitPolicy(): Promise<boolean> {
+  const form = policyForm.value
+  const name = form.name.trim()
+  if (!name) {
+    Message.warning('请填写策略名称')
+    return false
+  }
+  try {
+    const payload = { name, level: form.level, scope: form.scope, rule: form.rule.trim(), enabled: form.enabled }
+    if (form.id) {
+      await api.updatePolicy(form.id, payload)
+      Message.success('策略已更新')
+    } else {
+      await api.createPolicy(payload)
+      Message.success('策略已创建')
+    }
+    policyVisible.value = false
+    await Promise.all([loadPolicies(), loadStats()])
+    return true
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '保存策略失败')
+    return false
+  }
+}
+
+/** 启停策略：直接落库，运行引擎按启用策略执行校验 */
+async function togglePolicy(policy: PolicyView) {
+  try {
+    await api.updatePolicy(policy.id, {
+      name: policy.name, level: policy.level, scope: policy.scope, rule: policy.rule, enabled: !policy.enabled
+    })
+    Message.success(`策略已${policy.enabled ? '停用' : '启用'}`)
+    await Promise.all([loadPolicies(), loadStats()])
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '状态变更失败')
+  }
+}
+
+/* ================= 敏感词 ================= */
+const wordKeyword = ref('')
+const wordCategory = ref('')
+const wordStatus = ref('')
+const wordCategories = computed(() => [...new Set(words.value.map(w => w.category || '自定义'))])
+
+const filteredWords = computed(() => {
+  const kw = wordKeyword.value.trim().toLowerCase()
+  return words.value.filter(w => {
+    if (kw && !w.word.toLowerCase().includes(kw)) return false
+    if (wordCategory.value && (w.category || '自定义') !== wordCategory.value) return false
+    if (wordStatus.value && w.status !== wordStatus.value) return false
+    return true
+  })
+})
+
 const wordVisible = ref(false)
-const wordForm = reactive({ category: '', terms: '' })
+const wordForm = ref({
+  id: '', word: '', category: '自定义', level: '中', action: '告警', replacement: '***', enabled: true
+})
 
-// 当前分类下的词条列表；分类不存在时回退为空数组，避免标签云报错
-const currentWords = computed(
-  () => wordCategories.value.find(c => c.category === activeWordCat.value)?.terms || []
-)
-
-/** 打开新增词条弹窗：清空上次输入，分类留空由用户填写或新建 */
-function openWordModal() {
-  wordForm.category = ''
-  wordForm.terms = ''
+function openWordCreate() {
+  wordForm.value = { id: '', word: '', category: '自定义', level: '中', action: '告警', replacement: '***', enabled: true }
   wordVisible.value = true
 }
 
-/** 新增词条：按逗号/换行拆分，合并到已有分类或创建新分类，一期仅本地草稿生效 */
-function submitWord() {
-  const category = wordForm.category.trim()
-  const terms = wordForm.terms
-    .split(/[,，\n]/)
-    .map(t => t.trim())
-    .filter(Boolean)
-
-  if (!category || !terms.length) {
-    Message.warning('请填写分类与至少一个词条')
-    return
+function openWordEdit(word: SensitiveWordView) {
+  wordForm.value = {
+    id: word.id, word: word.word, category: word.category || '自定义',
+    level: word.level, action: word.action, replacement: word.replacement || '***',
+    enabled: word.status === '启用'
   }
-
-  // 已存在分类则累加词条数与词条内容，否则新建分类并置顶，保证最新维护的分类可见
-  const existed = wordCategories.value.find(c => c.category === category)
-  if (existed) {
-    existed.count += terms.length
-    existed.terms.unshift(...terms)
-  } else {
-    wordCategories.value.unshift({ category, count: terms.length, hits: 0, terms })
-  }
-  activeWordCat.value = category
-  wordVisible.value = false
-  Message.success('词条已保存到本地草稿，发布后生效')
+  wordVisible.value = true
 }
 
-/* ============ 审计日志 ============ */
-// 资源类型与平台核心资产一一对应，便于按资产维度追溯操作
-const RESOURCE_TYPES: AuditLog['resourceType'][] = ['智能体', '工作流', '知识库', '模型', '密钥', '用户', 'MCP服务']
-const audits = ref<AuditLog[]>([])
-// 审计筛选条件：操作人、资源类型、结果与关键词，空值表示不限制
-const auditFilter = reactive({ actor: '', resourceType: '', result: '', kw: '' })
+async function submitWord(): Promise<boolean> {
+  const form = wordForm.value
+  const word = form.word.trim()
+  if (!word) {
+    Message.warning('请填写词条')
+    return false
+  }
+  try {
+    const payload = {
+      word,
+      category: form.category.trim() || '自定义',
+      level: form.level,
+      action: form.action,
+      replacement: form.replacement.trim() || '***',
+      status: form.enabled ? '启用' : '停用'
+    }
+    if (form.id) {
+      await api.updateSensitiveWord(form.id, payload)
+      Message.success('词条已更新')
+    } else {
+      await api.addSensitiveWord(payload)
+      Message.success('词条已新增')
+    }
+    wordVisible.value = false
+    await Promise.all([loadWords(), loadStats()])
+    return true
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '保存词条失败')
+    return false
+  }
+}
 
-// 操作人选项从审计结果中去重，避免筛选出没有记录的人员
+async function toggleWord(word: SensitiveWordView) {
+  const next = word.status === '启用' ? '停用' : '启用'
+  try {
+    await api.updateSensitiveWord(word.id, {
+      word: word.word, category: word.category, level: word.level,
+      action: word.action, replacement: word.replacement, status: next
+    })
+    Message.success(`「${word.word}」已${next}`)
+    await Promise.all([loadWords(), loadStats()])
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '状态变更失败')
+  }
+}
+
+function removeWord(word: SensitiveWordView) {
+  Modal.confirm({
+    title: '删除敏感词条',
+    content: `确认删除「${word.word}」？删除后不再参与检测与脱敏。`,
+    okText: '删除',
+    okButtonProps: { status: 'danger' },
+    cancelText: '取消',
+    onOk: async () => {
+      try {
+        await api.deleteSensitiveWord(word.id)
+        Message.success('词条已删除')
+        await Promise.all([loadWords(), loadStats()])
+      } catch (e) {
+        Message.error(e instanceof Error ? e.message : '删除失败')
+      }
+    }
+  })
+}
+
+/* ================= 文本检测 ================= */
+const checkVisible = ref(false)
+const checkText = ref('')
+const checking = ref(false)
+const checkResult = ref<SensitiveCheckResult | null>(null)
+
+function openCheck() {
+  checkText.value = ''
+  checkResult.value = null
+  checkVisible.value = true
+}
+
+async function runCheck() {
+  if (!checkText.value.trim()) {
+    Message.warning('请输入待检测文本')
+    return
+  }
+  checking.value = true
+  try {
+    checkResult.value = await api.checkSensitiveText(checkText.value)
+    if (checkResult.value.hit) {
+      Message.warning(`命中 ${checkResult.value.hits.length} 个敏感词条`)
+      await Promise.all([loadStats(), loadRisks()])
+    } else {
+      Message.success('未命中敏感词')
+    }
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '检测失败')
+  } finally {
+    checking.value = false
+  }
+}
+
+/* ================= 风险事件 ================= */
+const riskStatus = ref('')
+const filteredRisks = computed(
+  () => (riskStatus.value ? risks.value.filter(r => r.status === riskStatus.value) : risks.value)
+)
+
+const riskVisible = ref(false)
+const riskForm = ref({ title: '', level: '中', type: '其他', target: '', detail: '' })
+
+function openRiskCreate() {
+  riskForm.value = { title: '', level: '中', type: '其他', target: '', detail: '' }
+  riskVisible.value = true
+}
+
+async function submitRisk(): Promise<boolean> {
+  const form = riskForm.value
+  const title = form.title.trim()
+  if (!title) {
+    Message.warning('请填写事件标题')
+    return false
+  }
+  try {
+    await api.createRisk({
+      title, level: form.level, type: form.type,
+      target: form.target.trim() || undefined,
+      detail: form.detail.trim() || undefined
+    })
+    riskVisible.value = false
+    Message.success('风险事件已上报')
+    await Promise.all([loadRisks(), loadStats()])
+    return true
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '上报失败')
+    return false
+  }
+}
+
+const resolveVisible = ref(false)
+const resolvingRisk = ref<RiskView | null>(null)
+const resolutionForm = ref({ resolution: '' })
+
+function openResolve(risk: RiskView) {
+  resolvingRisk.value = risk
+  resolutionForm.value.resolution = ''
+  resolveVisible.value = true
+}
+
+async function submitResolve(): Promise<boolean> {
+  if (!resolvingRisk.value) return false
+  const resolution = resolutionForm.value.resolution.trim()
+  if (!resolution) {
+    Message.warning('请填写处置结论')
+    return false
+  }
+  try {
+    await api.resolveRisk(resolvingRisk.value.id, resolution)
+    resolveVisible.value = false
+    Message.success('风险事件已关闭')
+    await Promise.all([loadRisks(), loadStats()])
+    return true
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '处置失败')
+    return false
+  }
+}
+
+const riskDetailVisible = ref(false)
+const riskDetail = ref<RiskView | null>(null)
+
+function openRiskDetail(risk: RiskView) {
+  riskDetail.value = risk
+  riskDetailVisible.value = true
+}
+
+/* ================= 审计日志 ================= */
+const auditFilter = ref({ actor: '', action: '', result: '', kw: '' })
 const actorOptions = computed(() => [...new Set(audits.value.map(a => a.actor))])
 
-/** 审计过滤：四个条件同时生效，关键词覆盖动作、资源与详情，便于快速定位敏感操作 */
 const filteredAudits = computed(() => {
-  const kw = auditFilter.kw.trim()
+  const kw = auditFilter.value.kw.trim()
+  const action = auditFilter.value.action.trim()
   return audits.value.filter(a => {
-    if (auditFilter.actor && a.actor !== auditFilter.actor) return false
-    if (auditFilter.resourceType && a.resourceType !== auditFilter.resourceType) return false
-    if (auditFilter.result && a.result !== auditFilter.result) return false
+    if (auditFilter.value.actor && a.actor !== auditFilter.value.actor) return false
+    if (auditFilter.value.result && a.result !== auditFilter.value.result) return false
+    if (action && !a.action.includes(action)) return false
     if (kw && !(a.action + a.resource + a.detail).includes(kw)) return false
     return true
   })
 })
 
-/** 审计结果配色：仅成功为绿色，失败与拒绝都按高危红色展示，提醒审计员关注 */
-function auditResultClass(result: AuditLog['result']) {
-  return result === '成功' ? 'success' : 'danger'
-}
-
-/** 重置审计筛选：清空全部条件，恢复完整日志视图 */
 function resetAuditFilter() {
-  auditFilter.actor = ''
-  auditFilter.resourceType = ''
-  auditFilter.result = ''
-  auditFilter.kw = ''
+  auditFilter.value = { actor: '', action: '', result: '', kw: '' }
 }
 
-/** 导出审计：一期仅提示按筛选结果创建任务，真实文件生成与邮件投递由后端异步完成 */
+const auditDetailVisible = ref(false)
+const auditDetail = ref<AuditLog | null>(null)
+
+function openAuditDetail(audit: AuditLog) {
+  auditDetail.value = audit
+  auditDetailVisible.value = true
+}
+
+/** 导出当前筛选结果，BOM 保证 Excel 打开中文不乱码 */
 function exportAudits() {
-  Message.success(`已按当前筛选结果（${filteredAudits.value.length} 条）创建导出任务，文件将发送至当前账号邮箱`)
+  const rows = filteredAudits.value
+  if (!rows.length) {
+    Message.warning('暂无可导出的审计记录')
+    return
+  }
+  const header = ['时间', '操作人', '动作', '资源', '资源类型', '结果', 'IP', '详情']
+  const body = rows.map(r => [
+    r.time, r.actor, r.action, r.resource, r.resourceType, r.result, r.ip, r.detail
+  ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','))
+  const csv = [header.join(','), ...body].join('\r\n')
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `治理审计-${new Date().toISOString().slice(0, 10)}.csv`
+  link.click()
+  URL.revokeObjectURL(url)
+  Message.success(`已导出 ${rows.length} 条审计记录`)
 }
 
-/* ============ 风险看板 ============ */
-// 近 7 日风险趋势样例：block 为越权拦截次数，anomaly 为异常调用次数
-const RISK_TREND = [
-  { date: '11-28', block: 4, anomaly: 2 },
-  { date: '11-29', block: 6, anomaly: 3 },
-  { date: '11-30', block: 3, anomaly: 1 },
-  { date: '12-01', block: 8, anomaly: 4 },
-  { date: '12-02', block: 5, anomaly: 2 },
-  { date: '12-03', block: 9, anomaly: 5 },
-  { date: '12-04', block: 6, anomaly: 3 }
-]
-
-// 风险指标卡：danger 控制副标题配色，用于突出需要立即跟进的异常项
-const riskMetrics = computed(() => [
-  { label: '越权拦截', value: 18, unit: '次', desc: '较上周 -12%', danger: false, icon: IconSafe, bg: '#e8f3ff', color: '#165dff' },
-  { label: '异常调用', value: 7, unit: '次', desc: '较上周 +2 次，需关注', danger: true, icon: IconExclamationCircle, bg: '#ffece8', color: '#f53f3f' },
-  { label: '敏感数据访问', value: 32, unit: '次', desc: '全部为授权访问', danger: false, icon: IconLock, bg: '#fff7e8', color: '#ff7d00' },
-  { label: '未确认高风险动作', value: 3, unit: '项', desc: '已阻断，等待人工确认', danger: true, icon: IconCheckCircle, bg: '#f5e8ff', color: '#722ed1' }
-])
-
-/** 风险趋势图：柱状图表示越权拦截量，折线表示异常调用量，双轴对比便于发现异常抬升 */
-const riskTrendOption = computed<EChartsOption>(() => ({
-  grid: { top: 28, left: 8, right: 12, bottom: 4, containLabel: true },
-  tooltip: { trigger: 'axis' },
-  legend: {
-    right: 0, top: 0, itemWidth: 10, itemHeight: 10,
-    textStyle: { color: '#86909c', fontSize: 11 }
-  },
-  xAxis: {
-    type: 'category',
-    data: RISK_TREND.map(d => d.date),
-    axisLine: { lineStyle: { color: '#e5e6eb' } },
-    axisLabel: { color: '#86909c', fontSize: 11 }
-  },
-  yAxis: {
-    type: 'value',
-    splitLine: { lineStyle: { color: '#f2f3f5' } },
-    axisLabel: { color: '#86909c', fontSize: 11 }
-  },
-  series: [
-    {
-      name: '越权拦截',
-      type: 'bar',
-      barWidth: 14,
-      data: RISK_TREND.map(d => d.block),
-      itemStyle: { color: '#165dff', borderRadius: [4, 4, 0, 0] }
-    },
-    {
-      name: '异常调用',
-      type: 'line',
-      smooth: true,
-      symbol: 'circle',
-      symbolSize: 6,
-      data: RISK_TREND.map(d => d.anomaly),
-      itemStyle: { color: '#f53f3f' },
-      lineStyle: { width: 2 }
-    }
-  ]
-}))
-
-// 风险事件：level 决定标签颜色，status 用于统计待处理数量
-interface RiskEvent {
-  id: string
-  time: string
-  type: string
-  actor: string
-  resource: string
-  level: '高' | '中' | '低'
-  status: '待处理' | '已阻断'
+/* ================= 展示辅助 ================= */
+function levelClass(level: string) {
+  if (['高', '机密', '绝密'].includes(level)) return 'danger'
+  if (['中', '内部'].includes(level)) return 'warning'
+  return 'success'
 }
 
-// 演示风险事件：覆盖越权访问、异常频率、敏感数据访问与高风险动作未确认四类场景
-const riskEvents: RiskEvent[] = [
-  { id: 'r-1', time: '09:42', type: '越权访问', actor: '未知账号', resource: '合同模板与条款库', level: '高', status: '已阻断' },
-  { id: 'r-2', time: '09:18', type: '异常调用频率', actor: '服务账号', resource: '文档检索与编辑服务', level: '中', status: '待处理' },
-  { id: 'r-3', time: '08:56', type: '敏感数据访问', actor: '张敏', resource: '客户信息知识库', level: '中', status: '待处理' },
-  { id: 'r-4', time: '08:12', type: '高风险动作未确认', actor: '系统', resource: '合同用印流程', level: '高', status: '待处理' }
-]
+function actionClass(action: string) {
+  if (action === '拦截') return 'danger'
+  if (action === '脱敏') return 'warning'
+  return 'primary'
+}
 
-// 待处理风险数：用于风险事件面板的角标，提醒审计员还有多少事项未闭环
-const pendingRiskCount = computed(() => riskEvents.filter(e => e.status === '待处理').length)
-
-// 审计日志是唯一走接口的数据；其余治理视图为一期静态演示数据
-onMounted(async () => {
-  audits.value = await api.listAudits()
-})
+function riskStatusClass(status: string) {
+  if (status === '已关闭') return 'success'
+  if (status === '待处置') return 'danger'
+  return 'warning'
+}
 </script>
 
 <style scoped>
-/* 用户与组织：部门树 + 表格双栏 */
-.user-layout { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 16px; align-items: start; }
-.dept-item {
-  display: flex; align-items: center; gap: 8px; padding: 8px 9px;
-  border-radius: 6px; cursor: pointer; font-size: 12.5px; color: var(--ink-2);
+.govern { max-width: 1440px; }
+.stats.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.stat-card .d.danger { color: var(--danger); }
+.filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.check-result { border-top: 1px dashed var(--line-2); padding-top: 14px; }
+.hit-list { display: flex; flex-direction: column; gap: 8px; }
+.hit-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sanitized, .text-block {
+  margin: 0; padding: 10px 12px; background: #f7f8fa; border-radius: 8px;
+  font-size: 12px; line-height: 1.7; white-space: pre-wrap; word-break: break-all;
+  max-height: 220px; overflow: auto;
 }
-.dept-item:hover { background: #f7f8fa; }
-.dept-item.active { background: var(--brand-bg); color: var(--brand); font-weight: 600; }
-.dept-item .count { font-size: 10.5px; color: var(--ink-3); }
-.dept-item.active .count { color: var(--brand); }
-
-/* 角色权限 */
-.role-notes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
-.note-card {
-  display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px;
-  background: #fff; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);
-  font-size: 16px; color: var(--brand);
+.resolve-target { padding: 10px 12px; background: #f7f8fa; border-radius: 8px; margin-bottom: 14px; }
+.detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.detail-grid > div {
+  display: flex; flex-direction: column; gap: 4px;
+  background: #f7f8fa; border-radius: 8px; padding: 10px 12px;
 }
-.note-card div { display: flex; flex-direction: column; gap: 3px; }
-.note-card b { font-size: 13px; color: var(--ink-1); }
-.note-card span { font-size: 11.5px; color: var(--ink-3); line-height: 1.6; }
-.role-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.role-card { padding: 0; overflow: hidden; }
-.role-head { display: flex; align-items: flex-start; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line-2); }
-.role-ic {
-  width: 34px; height: 34px; border-radius: 9px; flex: 0 0 34px;
-  display: flex; align-items: center; justify-content: center;
-  background: var(--brand-bg); color: var(--brand); font-size: 16px;
-}
-.role-head b { font-size: 14px; }
-.role-body { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 14px 16px; }
-.perm-col { min-width: 0; }
-.perm-title { margin-bottom: 8px; }
-.perm-tags { display: flex; flex-wrap: wrap; gap: 5px; }
-
-/* 数据分级 */
-.level-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.level-card { padding: 0; overflow: hidden; border-top-width: 3px; }
-.level-card.lv-public { border-top-color: #00b42a; }
-.level-card.lv-internal { border-top-color: #165dff; }
-.level-card.lv-secret { border-top-color: #ff7d00; }
-.level-card.lv-top { border-top-color: #f53f3f; }
-.level-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px 8px; }
-.level-head b { font-size: 15px; }
-.level-row { display: flex; flex-direction: column; gap: 2px; padding: 6px 14px; }
-.level-k { font-size: 11px; color: var(--ink-3); }
-.level-v { font-size: 12px; color: var(--ink-2); line-height: 1.6; }
-.level-v.danger { color: var(--danger); font-weight: 600; }
-.level-note { margin: 6px 14px 14px; padding-top: 8px; border-top: 1px dashed var(--line); font-size: 11px; color: var(--ink-3); line-height: 1.65; }
-
-/* 敏感词库 */
-.word-layout { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 16px; align-items: start; }
-.tag-cloud { display: flex; flex-wrap: wrap; gap: 8px; }
-.word-tag {
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 6px 12px; border-radius: 8px; cursor: pointer;
-  border: 1px solid var(--line); background: #fafbfc; font-size: 12.5px; color: var(--ink-2);
-}
-.word-tag:hover { border-color: #b9d3ff; }
-.word-tag.active { background: var(--brand-bg); border-color: transparent; color: var(--brand); font-weight: 600; }
-.word-tag b { font-size: 11px; color: var(--ink-3); }
-.word-tag.active b { color: var(--brand); }
-.cloud-words { display: flex; flex-wrap: wrap; gap: 5px; }
-
-/* 审计筛选 */
-.audit-filter { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 14px; }
-
-/* 风险看板 */
-.risk-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; align-items: start; }
-.risk-item { display: flex; align-items: center; gap: 10px; padding: 10px 8px; border-bottom: 1px solid var(--line-2); }
-.risk-item:last-child { border-bottom: none; }
-.risk-item b { display: block; font-size: 12.5px; }
-.risk-item span { font-size: 11px; color: var(--ink-3); }
-
+.detail-grid .muted { font-size: 11.5px; }
 @media (max-width: 1200px) {
-  .user-layout, .word-layout, .risk-layout { grid-template-columns: 1fr; }
-  .role-grid { grid-template-columns: 1fr; }
-  .level-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stats.five { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>

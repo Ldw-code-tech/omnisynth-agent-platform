@@ -83,7 +83,7 @@
             <i />
             <span><b>4</b> 类原子组件</span>
             <i />
-            <span><b>100%</b> 高风险人工确认</span>
+            <span><b>全量</b> 运行记录审计</span>
           </div>
         </div>
 
@@ -112,16 +112,16 @@
                 <b>{{ stats.online.toFixed(0) }}</b>
               </div>
               <div class="lv-kv">
-                <span>本月调用总量</span>
-                <b>{{ stats.calls.toFixed(1) }}<i> 万次 ▲12.6%</i></b>
+                <span>累计运行总量</span>
+                <b>{{ stats.calls.toFixed(1) }}<i> 万次</i></b>
               </div>
               <div class="lv-kv">
                 <span>平均成功率</span>
                 <b>{{ stats.rate.toFixed(1) }}<i> %</i></b>
               </div>
               <div class="lv-kv">
-                <span>高风险人工确认率</span>
-                <b>{{ stats.hitl.toFixed(0) }}<i> % 合规达标</i></b>
+                <span>待人工确认</span>
+                <b>{{ stats.pendingHitl.toFixed(0) }}<i> 项</i></b>
               </div>
             </div>
           </div>
@@ -390,7 +390,7 @@
         </div>
         <div class="fcopy">
           <span>© 2026 万象智合 OmniSynth · 智能体研发应用管理平台</span>
-          <span>一期演示环境 · 数据为示例</span>
+          <span>运行数据实时同步 · 全流程留痕</span>
         </div>
       </div>
     </footer>
@@ -431,7 +431,7 @@
 <script setup lang="ts">
 /**
  * 门户页逻辑
- * - 数据：智能体列表复用 api.listAgents()，保证与控制台同源；
+ * - 数据：智能体列表与平台指标均来自后端接口，与控制台同源；
  * - 分类：专业/通用由「智能体形态」推导，检索问答型与交互服务型归为通用；
  * - 动效：IntersectionObserver 驱动滚动渐入，requestAnimationFrame 驱动数字增长；
  * - 链路：未登录点击「进入控制台」跳到登录页并携带 redirect，登录后直达控制台首页。
@@ -444,7 +444,6 @@ import {
   IconThunderbolt
 } from '@arco-design/web-vue/es/icon'
 import { api } from '@/api'
-import { PLATFORM_METRICS } from '@/mock/seed'
 import { useUserStore } from '@/stores/user'
 import type { Agent } from '@/types'
 
@@ -513,12 +512,7 @@ const activeNav = ref('top')
 const detail = ref<Agent | null>(null)
 const mallSearchRef = ref<HTMLInputElement | null>(null)
 
-const stats = reactive({ online: 0, calls: 0, rate: 0, hitl: 0 })
-const STAT_TARGET = {
-  calls: PLATFORM_METRICS.callsThisMonth / 10000,
-  rate: PLATFORM_METRICS.successRate,
-  hitl: PLATFORM_METRICS.hitlConfirmRate
-}
+const stats = reactive({ online: 0, calls: 0, rate: 0, pendingHitl: 0 })
 
 /** 已上线智能体数量：按当前智能体库实时统计，不使用规划总量 */
 const onlineCount = computed(() => agents.value.filter(a => a.status === '已上线').length)
@@ -636,11 +630,6 @@ function onScroll() {
 }
 
 onMounted(async () => {
-  // 首屏数字动画（已上线数量在数据加载后按实际统计值播放）
-  countUp('calls', STAT_TARGET.calls)
-  countUp('rate', STAT_TARGET.rate)
-  countUp('hitl', STAT_TARGET.hitl)
-
   // 滚动渐入：一次性观察所有 .reveal 元素
   revealObserver = new IntersectionObserver(
     entries => {
@@ -658,9 +647,13 @@ onMounted(async () => {
   window.addEventListener('scroll', onScroll, { passive: true })
 
   try {
-    agents.value = await api.listAgents()
-    // 与控制台/本地库同源：已上线数量随实际数据同步，不展示规划总量
+    const [agentList, aggregate] = await Promise.all([api.listAgents(), api.metrics()])
+    agents.value = agentList
+    // 首屏数字全部来自后端实时统计
     countUp('online', onlineCount.value)
+    countUp('calls', aggregate.totalRuns / 10000)
+    countUp('rate', aggregate.successRate)
+    countUp('pendingHitl', aggregate.pendingHitl)
   } finally {
     loading.value = false
   }

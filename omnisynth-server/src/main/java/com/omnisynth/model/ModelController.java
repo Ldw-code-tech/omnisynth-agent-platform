@@ -1,6 +1,7 @@
 package com.omnisynth.model;
 
 import com.omnisynth.common.ApiResult;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -30,6 +31,31 @@ public class ModelController {
     @GetMapping
     public ApiResult<List<ModelDtos.ModelView>> list() {
         return ApiResult.ok(routerService.list());
+    }
+
+    /** 接入自定义模型：地址 + 模型 ID + 密钥，密钥加密落库 */
+    @PostMapping
+    public ApiResult<ModelDtos.ModelView> create(@RequestBody ModelDtos.ModelCreateRequest request) {
+        return ApiResult.ok(routerService.create(request));
+    }
+
+    /** 接入前连通性测试 */
+    @PostMapping("/connection-test")
+    public ApiResult<ModelDtos.ConnectionResult> connectionTest(
+            @RequestBody ModelDtos.ModelConnectionRequest request) {
+        return ApiResult.ok(routerService.testConnection(request));
+    }
+
+    /** 删除模型：平台内置与自定义模型均可移除 */
+    @DeleteMapping("/{id}")
+    public ApiResult<List<ModelDtos.ModelView>> delete(@PathVariable String id) {
+        return ApiResult.ok(routerService.delete(id));
+    }
+
+    /** 批量删除模型 */
+    @PostMapping("/batch-delete")
+    public ApiResult<List<ModelDtos.ModelView>> batchDelete(@RequestBody ModelDtos.BatchDeleteRequest request) {
+        return ApiResult.ok(routerService.deleteBatch(request.ids()));
     }
 
     /** 启用 / 禁用模型 */

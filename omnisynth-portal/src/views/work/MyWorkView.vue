@@ -26,9 +26,9 @@
       </div>
       <div class="stat-card">
         <div class="k">待我审批<div class="stat-icon"><icon-check-square /></div></div>
-        <div class="v">{{ pendingApprovals }}<small>项</small></div>
-        <div class="d" :style="{ color: pendingApprovals ? 'var(--warning)' : 'var(--ink-3)' }">
-          {{ pendingApprovals ? '请及时处理，避免阻塞发布' : '暂无待审批事项' }}
+        <div class="v">{{ pendingApprovalCount }}<small>项</small></div>
+        <div class="d" :style="{ color: pendingApprovalCount ? 'var(--warning)' : 'var(--ink-3)' }">
+          {{ pendingApprovalCount ? '请及时处理，避免阻塞发布' : '暂无待审批事项' }}
         </div>
       </div>
       <div class="stat-card">
@@ -114,50 +114,58 @@
           </div>
         </a-tab-pane>
 
-        <!-- 我的审批：通过/驳回均需二次确认，结果写入审批列表 -->
+        <!-- 我的审批：统一审批中心，通过后进入灰度，驳回退回草稿 -->
         <a-tab-pane key="approvals">
           <template #title>
-            我的审批 <span class="chip warning tab-count">{{ pendingApprovals }}</span>
+            我的审批 <span class="chip warning tab-count">{{ pendingApprovalCount }}</span>
           </template>
           <div class="tab-body">
-            <div v-if="!approvals.length" class="empty-box">暂无审批事项。</div>
-            <a-table v-else :data="approvals" :pagination="false" row-key="id" :loading="loading" :scroll="{ x: 860 }">
+            <div class="row between approval-toolbar">
+              <a-radio-group v-model="approvalScope" type="button" size="small" @change="loadApprovals">
+                <a-radio value="pending">待我审批</a-radio>
+                <a-radio value="processed">我已处理</a-radio>
+                <a-radio value="mine">我发起的</a-radio>
+              </a-radio-group>
+              <span class="small muted">通过后进入灰度；驳回退回草稿；结果写入审计</span>
+            </div>
+
+            <div v-if="!approvals.length" class="empty-box">{{ approvalEmptyText }}</div>
+            <a-table v-else :data="approvals" :pagination="false" row-key="id" :loading="loading" :scroll="{ x: 980 }">
               <template #columns>
-                <a-table-column title="审批事项" data-index="title">
+                <a-table-column title="审批事项" :width="240">
                   <template #cell="{ record }">
-                    <b>{{ record.title }}</b>
-                    <div class="tbl-sub">{{ record.category }}</div>
+                    <b>{{ record.targetName }}</b>
+                    <div class="tbl-sub">{{ approvalTypeText(record.targetType) }} · {{ record.targetVersion || '—' }}</div>
                   </template>
                 </a-table-column>
-                <a-table-column title="申请人" data-index="applicant" :width="110" />
-                <a-table-column title="提交时间" data-index="createdAt" :width="170" />
-                <a-table-column title="状态" :width="100">
+                <a-table-column title="申请人" data-index="applicant" :width="100" />
+                <a-table-column title="提交时间" data-index="createdAt" :width="160" />
+                <a-table-column title="状态" :width="90">
                   <template #cell="{ record }">
                     <span class="chip" :class="approvalClass(record.status)">{{ record.status }}</span>
                   </template>
                 </a-table-column>
-                <a-table-column title="操作" :width="170">
+                <a-table-column title="审批人 / 意见" :width="230">
                   <template #cell="{ record }">
-                    <div class="row gap8">
-                      <a-button
-                        size="mini"
-                        type="primary"
-                        status="success"
-                        :disabled="record.status !== '待审批'"
-                        @click.stop="confirmApproval(record, true)"
-                      >
-                        <template #icon><icon-check /></template>通过
-                      </a-button>
-                      <a-button
-                        size="mini"
-                        type="primary"
-                        status="danger"
-                        :disabled="record.status !== '待审批'"
-                        @click.stop="confirmApproval(record, false)"
-                      >
-                        <template #icon><icon-close /></template>驳回
-                      </a-button>
-                    </div>
+                    <span v-if="record.reviewer">{{ record.reviewer }}</span>
+                    <span v-else class="muted">—</span>
+                    <div v-if="record.opinion" class="tbl-sub">{{ record.opinion }}</div>
+                  </template>
+                </a-table-column>
+                <a-table-column title="操作" :width="190">
+                  <template #cell="{ record }">
+                    <template v-if="record.status === '待审批'">
+                      <a-button v-if="approvalScope === 'mine'" size="mini" @click.stop="withdrawApproval(record)">撤回</a-button>
+                      <template v-else>
+                        <a-button size="mini" type="primary" status="success" @click.stop="openDecision(record, true)">
+                          <template #icon><icon-check /></template>通过
+                        </a-button>
+                        <a-button size="mini" type="primary" status="danger" style="margin-left: 6px" @click.stop="openDecision(record, false)">
+                          <template #icon><icon-close /></template>驳回
+                        </a-button>
+                      </template>
+                    </template>
+                    <span v-else class="small muted">已处理</span>
                   </template>
                 </a-table-column>
               </template>
@@ -203,6 +211,33 @@
       </a-tabs>
     </div>
 
+    <!-- 审批决策：驳回必须填写意见，结论与审批人写入审批单与审计 -->
+    <a-modal
+      v-model:visible="approvalVisible"
+      :title="decisionApproved ? '通过审批' : '驳回审批'"
+      :width="520"
+      :ok-loading="deciding"
+      :on-before-ok="submitDecision"
+      :ok-text="decisionApproved ? '确认通过' : '确认驳回'"
+      cancel-text="取消"
+    >
+      <div v-if="decisionRow" class="decision-target">
+        <b>{{ decisionRow.targetName }}</b>
+        <div class="small muted">
+          {{ approvalTypeText(decisionRow.targetType) }} · {{ decisionRow.targetVersion || '—' }} · 申请人 {{ decisionRow.applicant }}
+        </div>
+      </div>
+      <a-form :model="decisionForm" layout="vertical">
+        <a-form-item :label="decisionApproved ? '审批意见（可选）' : '驳回意见（必填）'">
+          <a-textarea
+            v-model="decisionForm.opinion"
+            :auto-size="{ minRows: 3, maxRows: 6 }"
+            placeholder="填写审批结论；驳回时必须说明修改要求"
+          />
+        </a-form-item>
+      </a-form>
+    </a-modal>
+
     <!-- 会话抽屉：消息流 + 输入框，发送后调用 api.sendMessage 并刷新列表与指标 -->
     <a-drawer v-model:visible="chatVisible" :width="520" :footer="false" unmount-on-close>
       <template #title>
@@ -232,7 +267,7 @@
             @press-enter="onChatEnter"
           />
           <div class="row between mt8">
-            <span class="small muted">演示环境：回复由前端 Mock 生成</span>
+            <span class="small muted">回复由模型路由生成并写入会话记录</span>
             <a-button type="primary" :loading="sending" @click="send">
               <template #icon><icon-send /></template>发送
             </a-button>
@@ -293,9 +328,8 @@ import {
   IconCheck, IconCheckSquare, IconClockCircle, IconClose, IconExclamationCircle,
   IconMessage, IconRefresh, IconSend, IconThunderbolt
 } from '@arco-design/web-vue/es/icon'
-import type { ApprovalTask, ChatSession, ExecutionView, HitlTask, HitlView, WorkTask } from '@/types'
+import type { ApprovalTask, ChatSession, HitlTask, WorkTask } from '@/types'
 import { api } from '@/api'
-import { runtime, runtimeAvailable } from '@/api/runtime'
 
 const activeTab = ref('sessions')
 const loading = ref(true)
@@ -305,16 +339,35 @@ const tasks = ref<WorkTask[]>([])
 const approvals = ref<ApprovalTask[]>([])
 const hitlTasks = ref<HitlTask[]>([])
 
-/** 来自后端运行引擎的任务 / 待办 ID，用于决定走真实接口还是 Mock 接口 */
-const realTaskIds = new Set<string>()
-const realHitlIds = new Set<string>()
-
 /** 指标卡：直接从列表计算，保证与下方表格一致 */
 const activeSessions = computed(() => sessions.value.filter(s => s.status === '进行中').length)
 const runningTasks = computed(() => tasks.value.filter(t => t.status === '运行中').length)
-const pendingApprovals = computed(() => approvals.value.filter(a => a.status === '待审批').length)
 const pendingHitl = computed(() => hitlTasks.value.filter(h => h.status === '待确认'))
 const pendingHitlCount = computed(() => pendingHitl.value.length)
+
+/* ============ 我的审批 ============ */
+const approvalScope = ref('pending')
+const pendingApprovalCount = ref(0)
+const approvalEmptyText = computed(() => {
+  const map: Record<string, string> = {
+    pending: '暂无待我审批的发布申请',
+    processed: '暂无已处理的审批记录',
+    mine: '暂无我发起的审批申请'
+  }
+  return map[approvalScope.value] || '暂无审批事项'
+})
+
+function approvalTypeText(type: ApprovalTask['targetType']) {
+  return type === 'AGENT' ? '智能体' : '工作流'
+}
+
+/** 审批列表：按范围拉取；非待办范围额外刷新待办数量 */
+async function loadApprovals() {
+  approvals.value = await api.listApprovals(approvalScope.value as 'pending' | 'processed' | 'mine')
+  pendingApprovalCount.value = approvalScope.value === 'pending'
+    ? approvals.value.filter(a => a.status === '待审批').length
+    : (await api.listApprovals('pending')).length
+}
 
 /* ============ 会话抽屉 ============ */
 const chatVisible = ref(false)
@@ -335,14 +388,14 @@ function sessionClass(s: ChatSession['status']) {
 
 function taskClass(s: WorkTask['status']) {
   const map: Record<WorkTask['status'], string> = {
-    '运行中': 'primary', '待确认': 'warning', '成功': 'success', '失败': 'danger'
+    '运行中': 'primary', '待确认': 'warning', '成功': 'success', '失败': 'danger', '已取消': ''
   }
   return map[s]
 }
 
 function approvalClass(s: ApprovalTask['status']) {
   const map: Record<ApprovalTask['status'], string> = {
-    '待审批': 'primary', '已通过': 'success', '已驳回': 'danger'
+    '待审批': 'primary', '已通过': 'success', '已驳回': 'danger', '已撤回': ''
   }
   return map[s]
 }
@@ -354,73 +407,18 @@ function riskClass(r: HitlTask['risk']) {
 
 async function loadAll(showTip = false) {
   loading.value = true
-  const [s, t, a, h] = await Promise.all([
+  const [s, t, h] = await Promise.all([
     api.listSessions(),
     api.listTasks(),
-    api.listApprovals(),
     api.listHitl()
   ])
   sessions.value = s
   tasks.value = t
-  approvals.value = a
   hitlTasks.value = h
-
-  // 二期：后端可用时，把真实执行记录与 HITL 待办合并到列表最前面
-  realTaskIds.clear()
-  realHitlIds.clear()
-  if (await runtimeAvailable()) {
-    try {
-      const [executions, pending] = await Promise.all([
-        runtime.listExecutions({ mine: true }),
-        runtime.listPendingHitl()
-      ])
-      const realTasks = executions.map(toWorkTask)
-      realTasks.forEach(item => realTaskIds.add(item.id))
-      const realHitl = pending.map(toHitlTask)
-      realHitl.forEach(item => realHitlIds.add(item.id))
-      tasks.value = [...realTasks, ...t]
-      hitlTasks.value = [...realHitl, ...h]
-    } catch {
-      // 后端瞬时不可用不阻断页面，继续展示 Mock 数据
-    }
-  }
+  await loadApprovals()
 
   loading.value = false
   if (showTip) Message.success('已刷新我的工作数据')
-}
-
-/** 后端执行记录 → 我的任务行 */
-function toWorkTask(ex: ExecutionView): WorkTask {
-  const statusMap: Record<ExecutionView['status'], WorkTask['status']> = {
-    RUNNING: '运行中', WAITING_HITL: '待确认', SUCCESS: '成功', FAILED: '失败', CANCELLED: '失败'
-  }
-  return {
-    id: ex.id,
-    workflowId: ex.workflowId,
-    workflowName: ex.workflowName,
-    status: statusMap[ex.status],
-    currentNode: ex.currentNodeLabel || ex.currentNodeId || '已结束',
-    initiator: ex.initiator,
-    startedAt: ex.startedAt,
-    duration: ex.durationMs > 0 ? `${(ex.durationMs / 1000).toFixed(1)}s` : '—'
-  }
-}
-
-/** 后端 HITL 待办 → 我的待确认卡片 */
-function toHitlTask(view: HitlView): HitlTask {
-  const risk = (['高', '中', '低'].includes(view.risk) ? view.risk : '高') as HitlTask['risk']
-  return {
-    id: view.taskId,
-    title: view.title,
-    agentName: '运行引擎',
-    workflowName: view.workflowName,
-    risk,
-    applicant: view.applicant,
-    createdAt: view.createdAt,
-    deadline: view.deadline,
-    payload: view.payload,
-    status: '待确认'
-  }
 }
 
 function refresh() {
@@ -469,15 +467,59 @@ function onChatEnter(ev: KeyboardEvent) {
   }
 }
 
-/** 审批二次确认：结果写入列表后刷新指标卡 */
-function confirmApproval(row: ApprovalTask, approved: boolean) {
+/* ============ 审批决策 ============ */
+const approvalVisible = ref(false)
+const decisionRow = ref<ApprovalTask | null>(null)
+const decisionApproved = ref(true)
+const decisionForm = ref({ opinion: '' })
+const deciding = ref(false)
+
+function openDecision(row: ApprovalTask, approved: boolean) {
+  decisionRow.value = row
+  decisionApproved.value = approved
+  decisionForm.value = { opinion: '' }
+  approvalVisible.value = true
+}
+
+/** 通过 / 驳回：驳回意见必填；成功后刷新审批列表与待办数 */
+async function submitDecision(): Promise<boolean> {
+  const row = decisionRow.value
+  if (!row) return false
+  const opinion = decisionForm.value.opinion.trim()
+  if (!decisionApproved.value && !opinion) {
+    Message.warning('驳回时请填写审批意见')
+    return false
+  }
+  deciding.value = true
+  try {
+    await api.decideApproval(row.id, decisionApproved.value ? 'approve' : 'reject', opinion)
+    Message.success(decisionApproved.value ? '已通过审批，对象进入灰度' : '已驳回，对象退回草稿')
+    approvalVisible.value = false
+    await loadApprovals()
+    return true
+  } catch (error) {
+    Message.error((error as Error).message || '审批提交失败')
+    return false
+  } finally {
+    deciding.value = false
+  }
+}
+
+/** 申请人撤回：对象退回草稿，审批单标记为已撤回 */
+function withdrawApproval(row: ApprovalTask) {
   Modal.confirm({
-    title: approved ? '确认通过该审批？' : '确认驳回该审批？',
-    content: `《${row.title}》 · 申请人 ${row.applicant}。操作结果将写入审批记录与审计日志。`,
-    okButtonProps: { status: approved ? 'success' : 'danger' },
+    title: '撤回审批申请',
+    content: `确认撤回《${row.targetName}》的审批申请？对象将退回草稿。`,
+    okText: '撤回',
+    cancelText: '取消',
     onOk: async () => {
-      approvals.value = await api.decideApproval(row.id, approved)
-      Message.success(approved ? '已通过审批' : '已驳回审批')
+      try {
+        await api.withdrawApproval(row.id)
+        Message.success('已撤回审批申请')
+        await loadApprovals()
+      } catch (error) {
+        Message.error((error as Error).message || '撤回失败')
+      }
     }
   })
 }
@@ -500,15 +542,9 @@ async function decideHitlAction(approved: boolean) {
   }
   hitlSubmitting.value = true
   try {
-    // 真实待办走运行引擎：确认后流程从断点继续，驳回则终止
-    if (realHitlIds.has(task.id)) {
-      await runtime.decideHitl(task.id, approved, opinion)
-      await loadAll(false)
-    } else {
-      // Mock 待办：确认后同步刷新任务列表，保证「我的任务」状态与确认结果一致
-      hitlTasks.value = await api.decideHitl(task.id, approved, opinion)
-      tasks.value = await api.listTasks()
-    }
+    // 待办统一走运行引擎：确认后流程从断点继续，驳回则终止
+    hitlTasks.value = await api.decideHitl(task.id, approved, opinion)
+    tasks.value = await api.listTasks()
     Message.success(approved ? '已确认通过，流程将继续执行' : '已驳回，已通知发起人')
   } catch (error) {
     Message.error((error as Error).message || '确认提交失败')
@@ -529,6 +565,11 @@ onMounted(() => loadAll())
 .work-tabs :deep(.arco-tabs-content) { padding: 0 16px 16px; }
 .tab-body { padding-top: 4px; }
 .tab-count { margin-left: 4px; }
+.approval-toolbar { margin-bottom: 12px; }
+.decision-target {
+  padding: 10px 12px; margin-bottom: 14px;
+  background: #f7f8fa; border-radius: 8px;
+}
 
 /* 会话抽屉 */
 .chat-wrap { display: flex; flex-direction: column; height: calc(100vh - 140px); }

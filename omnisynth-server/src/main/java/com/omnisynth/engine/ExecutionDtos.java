@@ -1,5 +1,6 @@
 package com.omnisynth.engine;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.omnisynth.workflow.WorkflowDsl;
 
 import java.util.List;
@@ -76,6 +77,37 @@ public final class ExecutionDtos {
             String errorMessage,
             List<NodeDto> nodes,
             HitlDto hitl
+    ) {
+    }
+
+    /** 回放节点：在节点运行态基础上补上节点输出，便于复盘 */
+    public record ReplayNode(
+            String nodeId,
+            String nodeType,
+            String label,
+            int seq,
+            String status,
+            String startedAt,
+            String finishedAt,
+            long durationMs,
+            int retryCount,
+            String errorMessage,
+            JsonNode output
+    ) {
+    }
+
+    /** 执行回放：冻结的 DSL 快照 + 按序节点轨迹 */
+    public record ReplayView(
+            String executionId,
+            String workflowId,
+            String workflowName,
+            String status,
+            String initiator,
+            String startedAt,
+            String finishedAt,
+            long durationMs,
+            JsonNode dsl,
+            List<ReplayNode> nodes
     ) {
     }
 }

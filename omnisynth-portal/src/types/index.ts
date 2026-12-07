@@ -41,6 +41,11 @@ export interface Agent {
   usageScopes: string[]
   /** 管理权限（管理轨） */
   manageScopes: string[]
+  /** 工作台编排配置（后端 AgentView 返回） */
+  prompt?: string
+  modelId?: string
+  tools?: string[]
+  knowledgeIds?: string[]
 }
 
 /** 工作流节点类别（PRD 4.2.3.1 七类节点 + 二期知识检索节点） */
@@ -162,6 +167,36 @@ export interface ModelItem {
   modelId?: string
   priority?: number
   fallbackModelId?: string
+  /** 自定义接入配置（后端返回，密钥仅给掩码） */
+  apiFormat?: string
+  baseUrl?: string
+  modelSeries?: string
+  contextWindowIn?: string
+  contextWindowOut?: string
+  hasApiKey?: boolean
+  apiKeyMasked?: string
+}
+
+/** 自定义模型接入请求 */
+export interface CustomModelPayload {
+  provider?: string
+  name?: string
+  modelId: string
+  apiFormat?: string
+  baseUrl: string
+  apiKey: string
+  modelSeries?: string
+  contextWindowIn?: string
+  contextWindowOut?: string
+  capabilities?: string[]
+}
+
+/** 模型连通性测试结果 */
+export interface ModelConnectionResult {
+  ok: boolean
+  status: number
+  message: string
+  latencyMs: number
 }
 
 /** 模型调用 Token 使用量 */
@@ -289,7 +324,7 @@ export interface WorkTask {
   id: string
   workflowId: string
   workflowName: string
-  status: '运行中' | '待确认' | '成功' | '失败'
+  status: '运行中' | '待确认' | '成功' | '失败' | '已取消'
   startedAt: string
   duration: string
   currentNode: string
@@ -312,11 +347,17 @@ export interface HitlTask {
 
 export interface ApprovalTask {
   id: string
-  title: string
-  category: string
+  targetType: 'AGENT' | 'WORKFLOW'
+  targetId: string
+  targetName: string
+  targetVersion?: string
   applicant: string
+  status: '待审批' | '已通过' | '已驳回' | '已撤回'
+  reviewer?: string
+  reviewedAt?: string
+  opinion?: string
+  snapshotJson?: string
   createdAt: string
-  status: '待审批' | '已通过' | '已驳回'
 }
 
 /** 审计日志 */

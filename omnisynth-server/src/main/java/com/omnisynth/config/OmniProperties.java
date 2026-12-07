@@ -17,6 +17,7 @@ public class OmniProperties {
     private final Mcp mcp = new Mcp();
     private final Llm llm = new Llm();
     private final Secret secret = new Secret();
+    private final WeCom wecom = new WeCom();
 
     public Auth getAuth() {
         return auth;
@@ -46,12 +47,25 @@ public class OmniProperties {
         return secret;
     }
 
+    public WeCom getWecom() {
+        return wecom;
+    }
+
     /** 鉴权相关配置 */
     public static class Auth {
         /** 是否强制校验 Token；开发态关闭，生产态必须开启 */
         private boolean enabled = false;
         /** Token 有效期（分钟） */
         private int tokenTtlMinutes = 720;
+        /**
+         * JWT 签名密钥。
+         *
+         * <p>生产环境必须通过环境变量 OMNI_JWT_SECRET 注入至少 32 字节的随机串；
+         * 默认值仅供本地开发，部署前务必覆盖。</p>
+         */
+        private String jwtSecret = "omnisynth-dev-secret-please-change-in-production";
+        /** 签发方标识，写入 JWT iss，便于多系统共用密钥时隔离 */
+        private String jwtIssuer = "omnisynth";
 
         public boolean isEnabled() {
             return enabled;
@@ -67,6 +81,22 @@ public class OmniProperties {
 
         public void setTokenTtlMinutes(int tokenTtlMinutes) {
             this.tokenTtlMinutes = tokenTtlMinutes;
+        }
+
+        public String getJwtSecret() {
+            return jwtSecret;
+        }
+
+        public void setJwtSecret(String jwtSecret) {
+            this.jwtSecret = jwtSecret;
+        }
+
+        public String getJwtIssuer() {
+            return jwtIssuer;
+        }
+
+        public void setJwtIssuer(String jwtIssuer) {
+            this.jwtIssuer = jwtIssuer;
         }
     }
 
@@ -491,6 +521,82 @@ public class OmniProperties {
 
         public void setVaultTimeoutMs(int vaultTimeoutMs) {
             this.vaultTimeoutMs = vaultTimeoutMs;
+        }
+    }
+
+    /**
+     * 企业微信「应用 API」配置。
+     *
+     * <p>使用企业内部应用的 CorpId + AgentId + Secret 换取 access_token，
+     * 再调用消息接口向成员或群聊推送。凭证只从环境变量读取，不落库、不回显。</p>
+     */
+    public static class WeCom {
+        /** 企业 ID */
+        private String corpId = "";
+        /** 应用 AgentId */
+        private String agentId = "";
+        /** 应用 Secret，生产环境通过 OMNI_WECOM_SECRET 注入 */
+        private String secret = "";
+        /** 接口基址，私有化代理时可替换 */
+        private String baseUrl = "https://qyapi.weixin.qq.com";
+        /** HTTP 超时（毫秒） */
+        private int timeoutMs = 8000;
+        /** access_token 提前刷新秒数，避免临界过期 */
+        private int tokenRefreshAheadSeconds = 300;
+
+        public String getCorpId() {
+            return corpId;
+        }
+
+        public void setCorpId(String corpId) {
+            this.corpId = corpId;
+        }
+
+        public String getAgentId() {
+            return agentId;
+        }
+
+        public void setAgentId(String agentId) {
+            this.agentId = agentId;
+        }
+
+        public String getSecret() {
+            return secret;
+        }
+
+        public void setSecret(String secret) {
+            this.secret = secret;
+        }
+
+        public String getBaseUrl() {
+            return baseUrl;
+        }
+
+        public void setBaseUrl(String baseUrl) {
+            this.baseUrl = baseUrl;
+        }
+
+        public int getTimeoutMs() {
+            return timeoutMs;
+        }
+
+        public void setTimeoutMs(int timeoutMs) {
+            this.timeoutMs = timeoutMs;
+        }
+
+        public int getTokenRefreshAheadSeconds() {
+            return tokenRefreshAheadSeconds;
+        }
+
+        public void setTokenRefreshAheadSeconds(int tokenRefreshAheadSeconds) {
+            this.tokenRefreshAheadSeconds = tokenRefreshAheadSeconds;
+        }
+
+        /** 是否已完成必要凭证配置 */
+        public boolean isConfigured() {
+            return corpId != null && !corpId.isBlank()
+                    && agentId != null && !agentId.isBlank()
+                    && secret != null && !secret.isBlank();
         }
     }
 }

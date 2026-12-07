@@ -40,8 +40,8 @@ public class UserEntity {
     @Column(nullable = false, length = 64)
     private String salt;
 
-    /** 角色：admin / developer / user / operator / auditor */
-    @Column(nullable = false, length = 30)
+    /** 角色：admin / developer / user / operator / auditor（列名避开 MySQL 8 关键字 role） */
+    @Column(name = "role_key", nullable = false, length = 30)
     private String role;
 
     @Column(length = 60)

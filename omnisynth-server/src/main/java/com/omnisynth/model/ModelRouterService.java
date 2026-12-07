@@ -2,6 +2,7 @@ package com.omnisynth.model;
 
 import com.omnisynth.audit.AuditService;
 import com.omnisynth.common.BizException;
+import com.omnisynth.common.Ids;
 import com.omnisynth.config.OmniProperties;
 import com.omnisynth.knowledge.KnowledgeDtos;
 import com.omnisynth.knowledge.KnowledgeService;
@@ -41,6 +42,7 @@ public class ModelRouterService {
     private final KnowledgeService knowledgeService;
     private final AuditService auditService;
     private final OmniProperties properties;
+    private final ApiKeyCipher apiKeyCipher;
     /** 指标更新锁：避免并发调用把累计值写回旧数据 */
     private final ConcurrentHashMap<String, Object> locks = new ConcurrentHashMap<>();
 
@@ -48,12 +50,14 @@ public class ModelRouterService {
                               LiteLlmClient llmClient,
                               KnowledgeService knowledgeService,
                               AuditService auditService,
-                              OmniProperties properties) {
+                              OmniProperties properties,
+                              ApiKeyCipher apiKeyCipher) {
         this.modelRepository = modelRepository;
         this.llmClient = llmClient;
         this.knowledgeService = knowledgeService;
         this.auditService = auditService;
         this.properties = properties;
+        this.apiKeyCipher = apiKeyCipher;
     }
 
     /* ============================================================
@@ -78,6 +82,114 @@ public class ModelRouterService {
         modelRepository.save(model);
         auditService.success("变更模型状态", model.getName(), "模型", model.getStatus());
         return list();
+    }
+
+    /**
+     * 接入自定义模型。
+     *
+     * <p>要求「请求地址 + 模型 ID + API 密钥」三要素齐全；密钥加密后落库，
+     * 响应仅回传掩码。模型默认启用，优先级排在平台已有模型之后，避免自动接管默认路由。</p>
+     */
+    @Transactional
+    public ModelDtos.ModelView create(ModelDtos.ModelCreateRequest request) {
+        if (request == null) {
+            throw BizException.badRequest("接入参数不能为空");
+        }
+        String modelId = trim(request.modelId());
+        String baseUrl = normalizeBaseUrl(request.baseUrl());
+        String apiKey = trim(request.apiKey());
+        if (modelId.isBlank()) {
+            throw BizException.badRequest("请填写模型 ID");
+        }
+        if (baseUrl.isBlank()) {
+            throw BizException.badRequest("请填写自定义请求地址");
+        }
+        if (apiKey.isBlank()) {
+            throw BizException.badRequest("请填写 API 密钥");
+        }
+        if (modelRepository.findByModelId(modelId).isPresent()) {
+            throw BizException.badRequest("模型 ID「" + modelId + "」已存在");
+        }
+        String name = trim(request.name());
+        if (name.isBlank()) {
+            name = modelId;
+        }
+        if (name.length() > 64) {
+            throw BizException.badRequest("模型展示名称不能超过 64 个字符");
+        }
+
+        LlmModelEntity model = new LlmModelEntity();
+        model.setId(Ids.next("m"));
+        model.setProvider(trim(request.provider()).isBlank() ? "自定义" : request.provider().trim());
+        model.setName(name);
+        model.setModelId(modelId);
+        model.setApiFormat(trim(request.apiFormat()).isBlank() ? "OpenAI" : request.apiFormat().trim());
+        model.setBaseUrl(baseUrl);
+        model.setApiKeyCipher(apiKeyCipher.encrypt(apiKey));
+        model.setModelSeries(trim(request.modelSeries()));
+        model.setContextWindowIn(trim(request.contextWindowIn()));
+        model.setContextWindowOut(trim(request.contextWindowOut()));
+        model.setContextWindow(displayContext(model.getContextWindowIn(), model.getContextWindowOut()));
+        List<String> capabilities = request.capabilities() == null || request.capabilities().isEmpty()
+                ? List.of("文本生成") : request.capabilities();
+        model.setCapabilities(String.join(",", capabilities));
+        model.setPriceIn(request.priceIn() == null ? 0 : Math.max(0, request.priceIn()));
+        model.setPriceOut(request.priceOut() == null ? 0 : Math.max(0, request.priceOut()));
+        model.setStatus("启用");
+        model.setPrivateDeploy(Boolean.TRUE.equals(request.privateDeploy()));
+        model.setCompliance(trim(request.compliance()).isBlank() ? "需评估" : request.compliance().trim());
+        model.setPriority(request.priority() == null ? nextPriority() : request.priority());
+        model.setFallbackModelId(trim(request.fallbackModelId()).isBlank()
+                ? null : request.fallbackModelId().trim());
+        model.setTenantId("t-1");
+        model.setCreatedAt(LocalDateTime.now());
+        model.setUpdatedAt(LocalDateTime.now());
+        modelRepository.save(model);
+        auditService.success("接入自定义模型", model.getName(), "模型", baseUrl);
+        return toView(model);
+    }
+
+    /** 删除模型：平台内置与自定义模型均可移除，删除后不再参与路由 */
+    @Transactional
+    public List<ModelDtos.ModelView> delete(String id) {
+        LlmModelEntity model = modelRepository.findById(id)
+                .orElseThrow(() -> BizException.notFound("模型不存在：" + id));
+        modelRepository.delete(model);
+        auditService.success("删除模型", model.getName(), "模型",
+                model.getProvider() + " · " + model.getModelId());
+        return list();
+    }
+
+    /** 批量删除模型：逐个审计，返回最新清单 */
+    @Transactional
+    public List<ModelDtos.ModelView> deleteBatch(List<String> ids) {
+        if (ids == null || ids.isEmpty()) {
+            throw BizException.badRequest("请选择要删除的模型");
+        }
+        List<LlmModelEntity> targets = modelRepository.findAllById(ids);
+        if (targets.isEmpty()) {
+            throw BizException.notFound("所选模型不存在或已被删除");
+        }
+        for (LlmModelEntity model : targets) {
+            modelRepository.delete(model);
+            auditService.success("删除模型", model.getName(), "模型",
+                    model.getProvider() + " · " + model.getModelId());
+        }
+        return list();
+    }
+
+    /** 接入前连通性测试：不落库，直接使用表单中的地址与密钥发起最小请求 */
+    public ModelDtos.ConnectionResult testConnection(ModelDtos.ModelConnectionRequest request) {
+        if (request == null) {
+            throw BizException.badRequest("测试参数不能为空");
+        }
+        String baseUrl = normalizeBaseUrl(request.baseUrl());
+        String apiKey = trim(request.apiKey());
+        String modelId = trim(request.modelId());
+        if (baseUrl.isBlank() || apiKey.isBlank() || modelId.isBlank()) {
+            throw BizException.badRequest("请先完整填写地址、模型 ID 与 API 密钥");
+        }
+        return llmClient.probe(baseUrl, apiKey, modelId);
     }
 
     /** 模型路由总览指标：与前端模型管理页的统计口径一致 */
@@ -321,12 +433,49 @@ public class ModelRouterService {
                 ? List.of()
                 : Arrays.stream(model.getCapabilities().split(","))
                 .map(String::trim).filter(text -> !text.isBlank()).toList();
+        boolean hasKey = model.getApiKeyCipher() != null && !model.getApiKeyCipher().isBlank();
         return new ModelDtos.ModelView(
                 model.getId(), model.getProvider(), model.getName(), modelRefOf(model),
-                model.getContextWindow(), capabilities, model.getPriceIn(), model.getPriceOut(),
+                model.getApiFormat() == null ? "OpenAI" : model.getApiFormat(),
+                model.getBaseUrl(), model.getModelSeries(),
+                model.getContextWindow(), model.getContextWindowIn(), model.getContextWindowOut(),
+                capabilities, model.getPriceIn(), model.getPriceOut(),
                 model.getStatus(), model.isPrivateDeploy(), model.getCompliance(),
                 model.getCallsToday(), model.getAvgLatency(), model.getPriority(),
-                model.getFallbackModelId());
+                model.getFallbackModelId(), hasKey, hasKey ? apiKeyCipher.mask(model.getApiKeyCipher()) : "");
+    }
+
+    private String trim(String value) {
+        return value == null ? "" : value.trim();
+    }
+
+    /** 请求地址统一去掉尾部斜杠，前缀必须是 http(s) */
+    private String normalizeBaseUrl(String baseUrl) {
+        String normalized = trim(baseUrl);
+        while (normalized.endsWith("/")) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        if (normalized.isBlank()) {
+            return "";
+        }
+        if (!normalized.startsWith("http://") && !normalized.startsWith("https://")) {
+            throw BizException.badRequest("请求地址必须以 http:// 或 https:// 开头");
+        }
+        return normalized;
+    }
+
+    /** 上下文窗口展示：输入/输出都有值时合并展示 */
+    private String displayContext(String input, String output) {
+        if (input.isBlank()) {
+            return output;
+        }
+        return output.isBlank() ? input : input + "/" + output;
+    }
+
+    /** 自定义模型默认排在已有模型之后，避免自动成为默认路由 */
+    private int nextPriority() {
+        return modelRepository.findAll().stream().mapToInt(LlmModelEntity::getPriority)
+                .max().orElse(10) + 10;
     }
 
     private List<ModelDtos.ContextHit> toContextHits(List<KnowledgeDtos.HitView> hits) {

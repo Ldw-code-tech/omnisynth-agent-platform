@@ -5,7 +5,7 @@
     用户场景：超级管理员为租户开通账号、调整角色、停用离职账号或重置登录凭证。
     数据来源：src/api 的 api.listUsers / api.roles / api.listTenants（读），api.addUser / api.updateUser / api.toggleUser / api.resetUserPassword（写）。
     权限与路由：路由 /system/users，meta.module = 'system'；仅超级管理员（admin）可访问。
-    一期边界：用户数据为前端 Mock 内存库；初始密码由统一身份系统下发，平台不保存明文。
+    一期边界：用户数据来自后端账号接口，密码以哈希存储，平台不保存明文。
   -->
   <div>
     <div class="page-head">
@@ -138,6 +138,9 @@
         <a-form-item label="部门" required>
           <a-input v-model="form.department" placeholder="请输入所属部门" :max-length="30" />
         </a-form-item>
+        <a-form-item v-if="!editing" label="初始密码" required>
+          <a-input-password v-model="form.password" placeholder="至少 6 位，创建后由用户自行修改" />
+        </a-form-item>
         <div class="form-grid">
           <a-form-item label="角色" required>
             <a-select v-model="form.role" :disabled="isSelf">
@@ -160,6 +163,22 @@
           <icon-info-circle />
           新建用户后，初始凭证由统一身份系统通过企业邮箱发送；平台不保存明文密码。
         </div>
+      </a-form>
+    </a-modal>
+
+    <!-- 重置密码：后端要求提交新密码，重置后原密码立即失效 -->
+    <a-modal
+      v-model:visible="passwordVisible"
+      title="重置密码"
+      :width="460"
+      :on-before-ok="submitPassword"
+      ok-text="确认重置"
+      cancel-text="取消"
+    >
+      <a-form :model="passwordForm" layout="vertical">
+        <a-form-item :label="`为「${passwordTarget?.name || ''}」设置新密码`" required>
+          <a-input-password v-model="passwordForm.password" placeholder="至少 6 位" />
+        </a-form-item>
       </a-form>
     </a-modal>
   </div>
@@ -208,10 +227,16 @@ const form = reactive({
   name: '',
   account: '',
   department: '',
+  password: '',
   role: 'user' as RoleKey,
   tenantId: '',
   status: '启用' as User['status']
 })
+
+/** 重置密码弹窗状态 */
+const passwordVisible = ref(false)
+const passwordTarget = ref<User | null>(null)
+const passwordForm = reactive({ password: '' })
 
 /** 是否正在编辑当前登录账号：此时锁定角色与状态，避免误改导致管理入口丢失 */
 const isSelf = computed(() => !!editing.value && editing.value.account === user.account)
@@ -262,7 +287,7 @@ async function load() {
   try {
     // 角色字典为本地常量，租户用于下拉与名称展示
     users.value = await api.listUsers()
-    roles.value = api.roles()
+    roles.value = await api.roles()
     tenants.value = await api.listTenants()
   } finally {
     loading.value = false
@@ -273,7 +298,7 @@ async function load() {
 function openCreate() {
   editing.value = null
   Object.assign(form, {
-    name: '', account: '', department: '', role: 'user' as RoleKey,
+    name: '', account: '', department: '', password: '', role: 'user' as RoleKey,
     tenantId: tenants.value[0]?.id || '', status: '启用' as User['status']
   })
   visible.value = true
@@ -283,7 +308,7 @@ function openCreate() {
 function openEdit(u: User) {
   editing.value = u
   Object.assign(form, {
-    name: u.name, account: u.account, department: u.department,
+    name: u.name, account: u.account, department: u.department, password: '',
     role: u.role, tenantId: u.tenantId || '', status: u.status
   })
   visible.value = true
@@ -315,6 +340,10 @@ async function submit(): Promise<boolean> {
       })
       Message.success('用户已更新')
     } else {
+      if (form.password.length < 6) {
+        Message.warning('初始密码至少 6 位')
+        return false
+      }
       users.value = await api.addUser({
         name: form.name.trim(),
         account: form.account.trim(),
@@ -322,8 +351,8 @@ async function submit(): Promise<boolean> {
         role: form.role,
         tenantId: form.tenantId,
         status: form.status
-      })
-      Message.success('用户已创建，初始凭证将通过企业邮箱发送')
+      }, form.password)
+      Message.success('用户已创建')
     }
     return true
   } catch (e) {
@@ -339,7 +368,7 @@ function toggle(u: User) {
     Message.warning('不能停用当前登录账号')
     return
   }
-  const next = u.status === '启用' ? '停用' : '启用'
+  const next = u.status === '启用' ? '禁用' : '启用'
   // 停用后该账号登录会被拦截，因此需二次确认
   Modal.confirm({
     title: `${next}账号`,
@@ -353,18 +382,29 @@ function toggle(u: User) {
   })
 }
 
-/** 重置密码：生产环境由身份系统发送一次性凭证，接口仅记录动作，不回传明文 */
+/** 重置密码：打开弹窗由管理员设置新密码，后端立即更新凭证 */
 function resetPassword(u: User) {
-  Modal.confirm({
-    title: '重置密码',
-    content: `将为「${u.name}」生成一次性临时凭证，并通过企业邮箱发送，确认继续？`,
-    okText: '确认重置',
-    cancelText: '取消',
-    onOk: async () => {
-      await api.resetUserPassword(u.id)
-      Message.success('临时凭证已发送')
-    }
-  })
+  passwordTarget.value = u
+  passwordForm.password = ''
+  passwordVisible.value = true
+}
+
+/** 提交新密码：长度与后端校验保持一致 */
+async function submitPassword(): Promise<boolean> {
+  const target = passwordTarget.value
+  if (!target) return false
+  if (passwordForm.password.length < 6) {
+    Message.warning('新密码至少 6 位')
+    return false
+  }
+  try {
+    await api.resetUserPassword(target.id, passwordForm.password)
+    Message.success('密码已重置')
+    return true
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '重置失败')
+    return false
+  }
 }
 
 /** 进入页面即加载；路由守卫已保证仅超级管理员可见 */

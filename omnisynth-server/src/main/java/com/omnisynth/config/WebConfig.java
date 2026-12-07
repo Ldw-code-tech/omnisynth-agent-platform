@@ -3,37 +3,24 @@ package com.omnisynth.config;
 import com.omnisynth.auth.AuthInterceptor;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
- * Web 层配置：跨域与鉴权拦截。
+ * Web 层配置：鉴权拦截。
  *
- * <p>跨域来源通过配置项注入，避免生产环境写成 {@code *}；
- * 鉴权拦截器对 {@code /api/**} 生效，健康检查与 H2 控制台放行。</p>
+ * <p>跨域统一由 {@link SecurityConfig} 中的 CorsConfigurationSource 处理，
+ * 避免 MVC 与 Security 两处同时写入响应头造成重复。鉴权拦截器对 {@code /api/**}
+ * 生效，登录与健康检查放行。</p>
  */
 @Configuration
 @EnableConfigurationProperties(OmniProperties.class)
 public class WebConfig implements WebMvcConfigurer {
 
-    private final OmniProperties properties;
     private final AuthInterceptor authInterceptor;
 
-    public WebConfig(OmniProperties properties, AuthInterceptor authInterceptor) {
-        this.properties = properties;
+    public WebConfig(AuthInterceptor authInterceptor) {
         this.authInterceptor = authInterceptor;
-    }
-
-    @Override
-    public void addCorsMappings(CorsRegistry registry) {
-        String[] origins = properties.getCors().getAllowedOrigins().split(",");
-        registry.addMapping("/api/**")
-                .allowedOrigins(origins)
-                .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
-                .allowedHeaders("*")
-                .allowCredentials(true)
-                .maxAge(3600);
     }
 
     @Override

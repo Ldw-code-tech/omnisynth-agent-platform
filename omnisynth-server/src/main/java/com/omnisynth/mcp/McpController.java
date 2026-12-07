@@ -5,6 +5,8 @@ import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -45,6 +47,19 @@ public class McpController {
         return ApiResult.ok(gatewayService.detail(id));
     }
 
+    /** 更新服务配置 */
+    @PutMapping("/services/{id}")
+    public ApiResult<McpDtos.ServiceView> update(@PathVariable String id,
+                                                 @RequestBody McpDtos.UpdateRequest request) {
+        return ApiResult.ok(gatewayService.update(id, request));
+    }
+
+    /** 删除服务：已上架服务需先下架，避免工作流引用失效 */
+    @DeleteMapping("/services/{id}")
+    public ApiResult<List<McpDtos.ServiceView>> delete(@PathVariable String id) {
+        return ApiResult.ok(gatewayService.delete(id));
+    }
+
     /** 启停服务：status 取 已上架 / 调试中 / 已下架 */
     @PostMapping("/services/{id}/status")
     public ApiResult<McpDtos.ServiceView> updateStatus(@PathVariable String id,
@@ -56,6 +71,19 @@ public class McpController {
     @GetMapping("/services/{id}/tools")
     public ApiResult<List<McpDtos.ToolView>> tools(@PathVariable String id) {
         return ApiResult.ok(gatewayService.listTools(id));
+    }
+
+    /** 手动登记工具 */
+    @PostMapping("/services/{id}/tools")
+    public ApiResult<McpDtos.ToolView> addTool(@PathVariable String id,
+                                               @Valid @RequestBody McpDtos.ToolRequest request) {
+        return ApiResult.ok(gatewayService.addTool(id, request));
+    }
+
+    /** 从真实 MCP 服务端同步 tools/list */
+    @PostMapping("/services/{id}/tools/sync")
+    public ApiResult<List<McpDtos.ToolView>> syncTools(@PathVariable String id) {
+        return ApiResult.ok(gatewayService.syncTools(id));
     }
 
     /** 调试台调用 */

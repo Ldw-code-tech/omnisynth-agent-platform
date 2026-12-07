@@ -28,6 +28,15 @@ spring:
       request-timeout: 120000
   lifecycle:
     timeout-per-shutdown-phase: 20s
+  flyway:
+    # 开发态由 JPA 自动建表；生产态在 application-prod.yml 中开启
+    enabled: ${OMNI_FLYWAY_ENABLED:false}
+    baseline-on-migrate: true
+    baseline-version: 0
+    locations: classpath:db/migration
+  autoconfigure:
+    # 平台使用 JWT 鉴权，不需要 Spring Security 默认的内存用户与随机密码
+    exclude: org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
 
 # -----------------------------------------------------------------------------
 # 平台自有配置
@@ -39,8 +48,11 @@ omnisynth:
   auth:
     # 开发态关闭强制鉴权，前端可无感联调；生产态必须置为 true
     enabled: ${OMNI_AUTH_ENABLED:false}
-    # Token 有效期（分钟），生产环境建议由 Redis 托管并支持主动失效
+    # Token 有效期（分钟）
     token-ttl-minutes: ${OMNI_TOKEN_TTL:720}
+    # JWT 签名密钥：生产必须通过环境变量注入至少 32 字节随机串
+    jwt-secret: ${OMNI_JWT_SECRET:omnisynth-dev-secret-please-change-in-production}
+    jwt-issuer: ${OMNI_JWT_ISSUER:omnisynth}
   engine:
     # 节点模拟耗时（毫秒）：二期接入真实 Dify/LangGraph 后由真实节点耗时取代
     node-delay-ms: ${OMNI_NODE_DELAY_MS:350}
@@ -102,6 +114,14 @@ omnisynth:
     temperature: ${OMNI_LLM_TEMPERATURE:0.3}
     mock-latency-ms: ${OMNI_LLM_MOCK_LATENCY:180}
     fallback-enabled: ${OMNI_LLM_FALLBACK:true}
+  # 企业微信「应用 API」：消息推送真实通道
+  wecom:
+    corp-id: ${OMNI_WECOM_CORP_ID:}
+    agent-id: ${OMNI_WECOM_AGENT_ID:}
+    secret: ${OMNI_WECOM_SECRET:}
+    base-url: ${OMNI_WECOM_BASE_URL:https://qyapi.weixin.qq.com}
+    timeout-ms: ${OMNI_WECOM_TIMEOUT:8000}
+    token-refresh-ahead-seconds: ${OMNI_WECOM_TOKEN_AHEAD:300}
 
 management:
   endpoints:

@@ -5,84 +5,83 @@
         <h1>运营中心</h1>
       </div>
       <div class="acts">
-        <span class="chip success"><span class="dot"></span>平台运行平稳</span>
-        <span class="chip">统计口径：2026 年 12 月</span>
+        <span class="chip success"><span class="dot"></span>数据来源：运行引擎</span>
+        <span class="chip">实时聚合</span>
       </div>
     </div>
 
     <a-tabs v-model:active-key="activeTab" type="line">
       <!-- 用量报表 -->
       <a-tab-pane key="usage" title="用量报表">
-        <!-- 用量指标：本月调用、成功率、活跃用户与平均时延，环比文案由运营口径维护 -->
+        <!-- 用量指标：累计运行、成功率、启用账号与平均耗时，全部来自后端 -->
         <div class="stats">
           <div class="stat-card">
-            <div class="k">本月调用量<div class="stat-icon"><icon-thunderbolt /></div></div>
-            <div class="v">{{ metrics.callsThisMonth.toLocaleString() }}<small>次</small></div>
-            <div class="d">较上月 +18.6%</div>
+            <div class="k">累计运行次数<div class="stat-icon"><icon-thunderbolt /></div></div>
+            <div class="v">{{ metrics.totalRuns.toLocaleString() }}<small>次</small></div>
+            <div class="d">成功 {{ sla?.successRuns ?? 0 }} · 失败 {{ sla?.failedRuns ?? 0 }}</div>
           </div>
           <div class="stat-card">
-            <div class="k">平均成功率<div class="stat-icon"><icon-check-circle /></div></div>
+            <div class="k">运行成功率<div class="stat-icon"><icon-check-circle /></div></div>
             <div class="v">{{ metrics.successRate }}<small>%</small></div>
-            <div class="d">环比持平 · 达标</div>
+            <div class="d">按执行记录实时计算</div>
           </div>
           <div class="stat-card">
-            <div class="k">活跃用户<div class="stat-icon"><icon-user /></div></div>
+            <div class="k">启用账号<div class="stat-icon"><icon-user /></div></div>
             <div class="v">{{ metrics.activeUsers }}<small>人</small></div>
-            <div class="d">占已开通席位 77%</div>
+            <div class="d">来自系统用户列表</div>
           </div>
           <div class="stat-card">
-            <div class="k">平均响应时延<div class="stat-icon"><icon-schedule /></div></div>
-            <div class="v">{{ metrics.avgLatency }}<small>ms</small></div>
-            <div class="d">P95 时延见 SLA 看板</div>
+            <div class="k">平均耗时<div class="stat-icon"><icon-schedule /></div></div>
+            <div class="v">{{ metrics.avgDurationMs }}<small>ms</small></div>
+            <div class="d">P95 {{ metrics.p95DurationMs }} ms</div>
           </div>
         </div>
 
-        <!-- 图表区：左侧近 7 日调用趋势，右侧业务域调用占比，统一由 BaseChart 渲染 -->
-        <div class="chart-grid">
-          <div class="panel">
-            <div class="panel-h">
-              <b>近 7 日调用趋势</b>
-              <span class="small muted">数据来源：运行引擎 / OpenTelemetry</span>
-            </div>
-            <div class="panel-b">
-              <BaseChart :option="usageTrendOption" height="260px" />
-            </div>
+        <!-- 运行排行：按执行次数排序的工作流，直接反映平台负载 -->
+        <div class="panel">
+          <div class="panel-h">
+            <b>工作流运行排行</b>
+            <span class="small muted">按执行次数降序</span>
           </div>
-          <div class="panel">
-            <div class="panel-h">
-              <b>业务域调用分布</b>
-              <span class="small muted">按调用次数占比</span>
-            </div>
-            <div class="panel-b">
-              <BaseChart :option="domainPieOption" height="260px" />
-            </div>
-          </div>
+          <a-table :data="sla?.topWorkflows || []" :pagination="false" row-key="workflowId">
+            <template #columns>
+              <a-table-column title="工作流" data-index="workflowName">
+                <template #cell="{ record }"><b>{{ record.workflowName }}</b></template>
+              </a-table-column>
+              <a-table-column title="运行次数" :width="140">
+                <template #cell="{ record }"><span class="mono">{{ record.runs }}</span></template>
+              </a-table-column>
+              <a-table-column title="成功率" :width="140">
+                <template #cell="{ record }"><span class="mono">{{ record.successRate }}%</span></template>
+              </a-table-column>
+            </template>
+          </a-table>
         </div>
       </a-tab-pane>
 
       <!-- SLA 看板 -->
       <a-tab-pane key="sla" title="SLA 看板">
-        <!-- SLA 指标：可用性、P95 时延、工作流成功率与高风险人工确认率 -->
+        <!-- SLA 指标：全部来自 /operations/sla 的真实执行统计 -->
         <div class="stats">
           <div class="stat-card">
-            <div class="k">平台可用性<div class="stat-icon"><icon-safe /></div></div>
-            <div class="v">99.95<small>%</small></div>
-            <div class="d">目标 ≥ 99.9%</div>
+            <div class="k">执行总数<div class="stat-icon"><icon-safe /></div></div>
+            <div class="v">{{ sla?.totalRuns ?? 0 }}<small>次</small></div>
+            <div class="d">含成功、失败、运行中</div>
           </div>
           <div class="stat-card">
             <div class="k">P95 响应时延<div class="stat-icon"><icon-schedule /></div></div>
-            <div class="v">1.2<small>s</small></div>
+            <div class="v">{{ p95Seconds }}<small>s</small></div>
             <div class="d">目标 ≤ 1.5s</div>
           </div>
           <div class="stat-card">
             <div class="k">工作流成功率<div class="stat-icon"><icon-check-circle /></div></div>
-            <div class="v">98.6<small>%</small></div>
+            <div class="v">{{ sla?.successRate ?? 0 }}<small>%</small></div>
             <div class="d">目标 ≥ 98%</div>
           </div>
           <div class="stat-card">
-            <div class="k">人工确认率<div class="stat-icon"><icon-user-group /></div></div>
-            <div class="v">100<small>%</small></div>
-            <div class="d">高风险动作全覆盖</div>
+            <div class="k">运行中 / 待确认<div class="stat-icon"><icon-user-group /></div></div>
+            <div class="v">{{ sla?.runningRuns ?? 0 }}<small>/ {{ sla?.waitingRuns ?? 0 }}</small></div>
+            <div class="d">运行中 / 等待人工确认</div>
           </div>
         </div>
 
@@ -113,10 +112,6 @@
           </a-table>
         </div>
 
-        <div class="notice info mt16">
-          <icon-info-circle />
-          一期 SLA 由运营侧按周人工核验；二期接入 Prometheus / Grafana 实时指标后，将自动生成月度履约报告并推送租户管理员。
-        </div>
       </a-tab-pane>
 
       <!-- 公告管理 -->
@@ -147,27 +142,6 @@
         </div>
       </a-tab-pane>
 
-      <!-- 培训管理 -->
-      <a-tab-pane key="training" title="培训管理">
-        <!-- 培训卡片：覆盖工作流编排、HITL 规范与知识库运营，展示时长、形式与适用人群 -->
-        <div class="train-grid">
-          <div v-for="t in TRAININGS" :key="t.title" class="panel train-card">
-            <div class="train-ic" :style="{ background: t.bg, color: t.color }">
-              <component :is="t.icon" />
-            </div>
-            <b>{{ t.title }}</b>
-            <p>{{ t.desc }}</p>
-            <div class="train-meta">
-              <span class="chip">{{ t.duration }}</span>
-              <span class="chip">{{ t.form }}</span>
-              <span class="chip">{{ t.audience }}</span>
-            </div>
-            <a-button size="small" long @click="viewTraining(t.title)">
-              <template #icon><icon-play-arrow /></template>查看
-            </a-button>
-          </div>
-        </div>
-      </a-tab-pane>
     </a-tabs>
 
     <!-- 新建公告：调用 api.addAnnouncement 落库 -->
@@ -205,77 +179,28 @@
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Message } from '@arco-design/web-vue'
-import type { EChartsOption } from 'echarts'
 import {
-  IconBook, IconBranch, IconCheckCircle, IconInfoCircle, IconNotification,
-  IconPlayArrow, IconPlus, IconSafe, IconSchedule, IconThunderbolt, IconUser, IconUserGroup
+  IconCheckCircle, IconNotification, IconPlus, IconSafe, IconSchedule,
+  IconThunderbolt, IconUser, IconUserGroup
 } from '@arco-design/web-vue/es/icon'
-import BaseChart from '@/components/BaseChart.vue'
-import { api } from '@/api'
+import { api, type PlatformMetrics, type SlaMetrics } from '@/api'
 import type { Announcement } from '@/types'
 
-// 默认打开用量报表，运营首屏最关注调用规模与成功率
+// 默认打开用量报表，运营首屏最关注运行规模与成功率
 const activeTab = ref('usage')
-// 平台指标快照：api.metrics() 返回种子数据的深拷贝，一期不需要响应式刷新
-const metrics = api.metrics()
-
-/* ============ 用量报表 ============ */
-/** 近 7 日调用趋势：平滑折线 + 渐变面积，强调调用量的整体走势 */
-const usageTrendOption = computed<EChartsOption>(() => ({
-  grid: { top: 20, left: 8, right: 12, bottom: 4, containLabel: true },
-  tooltip: { trigger: 'axis' },
-  xAxis: {
-    type: 'category',
-    data: metrics.dailyCalls.map(d => d.date),
-    axisLine: { lineStyle: { color: '#e5e6eb' } },
-    axisLabel: { color: '#86909c', fontSize: 11 }
-  },
-  yAxis: {
-    type: 'value',
-    splitLine: { lineStyle: { color: '#f2f3f5' } },
-    axisLabel: { color: '#86909c', fontSize: 11 }
-  },
-  series: [{
-    type: 'line',
-    smooth: true,
-    symbol: 'circle',
-    symbolSize: 6,
-    data: metrics.dailyCalls.map(d => d.value),
-    itemStyle: { color: '#165dff' },
-    lineStyle: { width: 2.5 },
-    // 面积渐变从品牌蓝到透明，避免大面积色块遮挡网格线
-    areaStyle: {
-      color: {
-        type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
-        colorStops: [
-          { offset: 0, color: 'rgba(22,93,255,.22)' },
-          { offset: 1, color: 'rgba(22,93,255,0)' }
-        ]
-      }
-    }
-  }]
-}))
-
-/** 业务域调用占比：环形饼图隐藏扇区标签，靠底部图例识别业务域，更适合窄栏布局 */
-const domainPieOption = computed<EChartsOption>(() => ({
-  color: ['#165dff', '#00b42a', '#ff7d00', '#722ed1', '#13c2c2', '#f53f3f'],
-  tooltip: { trigger: 'item' },
-  legend: {
-    bottom: 0, left: 'center', itemWidth: 10, itemHeight: 10,
-    textStyle: { color: '#86909c', fontSize: 11 }
-  },
-  series: [{
-    type: 'pie',
-    radius: ['44%', '66%'],
-    center: ['50%', '44%'],
-    itemStyle: { borderColor: '#fff', borderWidth: 2 },
-    label: { show: false },
-    data: metrics.domainDistribution
-  }]
-}))
+// 平台指标：来自后端智能体统计、工作流、MCP、SLA 与治理总览
+const metrics = ref<PlatformMetrics>({
+  totalRuns: 0, successRate: 0, avgDurationMs: 0, p95DurationMs: 0, activeUsers: 0,
+  agentsOnline: 0, agentsTotal: 0, workflowsOnline: 0, workflowsTotal: 0,
+  mcpOnline: 0, mcpTotal: 0, pendingHitl: 0, openRisks: 0
+})
+// SLA 明细：真实执行统计与工作流运行排行
+const sla = ref<SlaMetrics | null>(null)
+/** P95 时延换算为秒，便于与 1.5s 目标对照 */
+const p95Seconds = computed(() => ((sla.value?.p95DurationMs ?? 0) / 1000).toFixed(2))
 
 /* ============ SLA 看板 ============ */
-// SLA 指标定义：目标值用于对照，当前值一期为运营人工填报，status 决定表格告警色
+// SLA 指标定义：目标值用于对照，当前值来自后端执行统计
 interface SlaItem {
   name: string
   target: string
@@ -284,14 +209,32 @@ interface SlaItem {
   note: string
 }
 
-// 一期 SLA 半静态数据：工单首响时长未达标，作为唯一的预警项驱动运营跟进
-const slaItems: SlaItem[] = [
-  { name: '平台可用性', target: '≥ 99.9%', current: '99.95%', status: '达标', note: '按自然月统计，排除计划内维护窗口' },
-  { name: 'P95 响应时延', target: '≤ 1.5s', current: '1.2s', status: '达标', note: '运行引擎网关 + 模型推理全链路' },
-  { name: '工作流成功率', target: '≥ 98%', current: '98.6%', status: '达标', note: '失败自动重试 1 次后计入统计' },
-  { name: '高风险人工确认率', target: '100%', current: '100%', status: '达标', note: '含用印 / 派单 / 发布 / 资金 / 合规初筛' },
-  { name: '工单首响时长', target: '≤ 30min', current: '42min', status: '预警', note: '工作日 9:00-18:00 统计，需运营跟进' }
-]
+const slaItems = computed<SlaItem[]>(() => {
+  const s = sla.value
+  if (!s) return []
+  return [
+    {
+      name: '工作流成功率', target: '≥ 98%', current: `${s.successRate}%`,
+      status: s.successRate >= 98 ? '达标' : '预警',
+      note: `成功 ${s.successRuns} 次 · 失败 ${s.failedRuns} 次`
+    },
+    {
+      name: 'P95 响应时延', target: '≤ 1.5s', current: `${(s.p95DurationMs / 1000).toFixed(2)}s`,
+      status: s.p95DurationMs <= 1500 ? '达标' : '预警',
+      note: `平均 ${s.avgDurationMs} ms`
+    },
+    {
+      name: '人工确认待处理', target: '及时处理', current: `${s.waitingRuns} 项`,
+      status: s.waitingRuns > 0 ? '预警' : '达标',
+      note: '等待人工确认的执行记录'
+    },
+    {
+      name: 'MCP 调用成功率', target: '≥ 99%', current: `${s.mcpSuccessRate}%`,
+      status: s.mcpSuccessRate >= 99 ? '达标' : '预警',
+      note: `累计调用 ${s.mcpCalls} 次`
+    }
+  ]
+})
 
 /* ============ 公告管理 ============ */
 // 公告列表：按接口返回顺序展示，新公告由服务端置顶
@@ -333,49 +276,16 @@ async function submitAnnouncement() {
   Message.success('公告已发布，将同步至平台首页')
 }
 
-/* ============ 培训管理 ============ */
-// 一期培训材料清单：仅用于展示课程主题、时长、形式与适用人群，点击不跳转真实课程
-const TRAININGS = [
-  {
-    title: '工作流编排实战',
-    desc: '从触发器到输出节点，掌握画布编排、变量映射、条件分支与 DSL 导入导出。',
-    duration: '90 分钟',
-    form: '直播 + 回放',
-    audience: '业务骨干 / 开发者',
-    icon: IconBranch,
-    bg: '#e8f3ff',
-    color: '#165dff'
-  },
-  {
-    title: 'HITL 规范',
-    desc: '高风险动作识别与人工确认节点设计，确保用印、派单、发布、资金场景可管可溯。',
-    duration: '45 分钟',
-    form: '文档 + 案例',
-    audience: '业务负责人 / 合规',
-    icon: IconSafe,
-    bg: '#ffece8',
-    color: '#f53f3f'
-  },
-  {
-    title: '知识库运营',
-    desc: '文档清洗、切片策略、混合检索调优与引用溯源，提升问答命中率与可信度。',
-    duration: '60 分钟',
-    form: '录播',
-    audience: '知识管理员',
-    icon: IconBook,
-    bg: '#e8ffea',
-    color: '#00b42a'
-  }
-]
-
-/** 查看培训：一期只提示占位，二期接入课程中心后再跳转真实课时与回放 */
-function viewTraining(title: string) {
-  Message.success(`已打开「${title}」培训材料（一期占位，二期接入课程中心）`)
-}
-
-// 首次进入拉取公告列表；用量指标为同步快照，无需额外请求
+// 首次进入并行拉取平台指标、SLA 与公告
 onMounted(async () => {
-  announcements.value = await api.listAnnouncements()
+  const [aggregate, slaResult, notices] = await Promise.all([
+    api.metrics(),
+    api.sla(),
+    api.listAnnouncements()
+  ])
+  metrics.value = aggregate
+  sla.value = slaResult
+  announcements.value = notices
 })
 </script>
 

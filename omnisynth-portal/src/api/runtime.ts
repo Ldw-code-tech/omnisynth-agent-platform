@@ -1,14 +1,13 @@
 /**
  * 二期后端接口封装（P2-A 运行引擎 + P2-G 广场补全）
  * ------------------------------------------------------------------
- * 一期页面继续使用 src/api/index.ts 的 Mock 数据；二期新增能力统一走本文件。
- * 后端未启动时，调用方通过 runtimeAvailable() 判断并回退到本地演示逻辑，
- * 保证「有后端走真实、无后端不白屏」。
+ * 运行引擎、广场、知识库、MCP 与模型等能力在本文件集中封装，统一访问后端 /api/v1。
+ * 调用方通过 runtimeAvailable() 判断后端连通性，不可用时展示空态或操作提示，不伪造数据。
  */
 import type {
   ExecutionView, FlowEdge, FlowNode, HitlView, KnowledgeBase, KnowledgeDocView,
   KnowledgeRetrieveResult, McpHealthResult, McpInvokeResult, McpService, McpStats, McpToolView,
-  ModelChatResult, ModelItem, ModelPingResult, ModelStats,
+  CustomModelPayload, ModelChatResult, ModelConnectionResult, ModelItem, ModelPingResult, ModelStats,
   RankingItem, RuntimeLoginResult, WorkflowCard, WorkflowDetail
 } from '@/types'
 import { request, sseUrl } from './http'
@@ -209,6 +208,45 @@ export const runtime = {
   },
 
   /** 启停服务 */
+  updateMcpService(id: string, payload: {
+    name?: string
+    system?: string
+    transport?: McpService['transport']
+    auth?: McpService['auth']
+    endpoint?: string
+    secretRef?: string
+    description?: string
+  }) {
+    return request<McpService>(`/v1/mcp/services/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: payload,
+    })
+  },
+
+  deleteMcpService(id: string) {
+    return request<McpService[]>(`/v1/mcp/services/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
+  addMcpTool(serviceId: string, payload: {
+    name: string
+    description?: string
+    method?: string
+    sample?: string
+    inputSchema?: string
+    enabled?: boolean
+  }) {
+    return request<McpToolView>(`/v1/mcp/services/${encodeURIComponent(serviceId)}/tools`, {
+      method: 'POST',
+      body: payload,
+    })
+  },
+
+  syncMcpTools(serviceId: string) {
+    return request<McpToolView[]>(`/v1/mcp/services/${encodeURIComponent(serviceId)}/tools/sync`, {
+      method: 'POST',
+    })
+  },
+
   updateMcpServiceStatus(id: string, status: McpService['status']) {
     return request<McpService>(`/v1/mcp/services/${encodeURIComponent(id)}/status`, {
       method: 'POST',
@@ -251,6 +289,25 @@ export const runtime = {
   /** 启用 / 禁用模型 */
   toggleModel(id: string) {
     return request<ModelItem[]>(`/v1/models/${encodeURIComponent(id)}/toggle`, { method: 'POST' })
+  },
+
+  /** 自定义模型接入：地址 + 模型 ID + 密钥 */
+  createModel(payload: CustomModelPayload) {
+    return request<ModelItem>('/v1/models', { method: 'POST', body: payload })
+  },
+
+  /** 删除自定义接入模型 */
+  deleteModel(id: string) {
+    return request<ModelItem[]>(`/v1/models/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
+  batchDeleteModels(ids: string[]) {
+    return request<ModelItem[]>('/v1/models/batch-delete', { method: 'POST', body: { ids } })
+  },
+
+  /** 接入前连通性测试（会消耗少量模型 Token） */
+  testModelConnection(payload: { baseUrl: string; apiKey: string; modelId: string; apiFormat?: string }) {
+    return request<ModelConnectionResult>('/v1/models/connection-test', { method: 'POST', body: payload })
   },
 
   /** 试跑：可携带知识库 ID 验证 RAG */

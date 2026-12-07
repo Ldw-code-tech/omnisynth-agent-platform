@@ -2,26 +2,27 @@ package com.omnisynth.auth;
 
 import com.omnisynth.common.BizException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 
 /**
  * 认证服务。
  *
- * <p>负责账号密码校验、令牌签发与当前用户查询。生产环境将替换为
- * Keycloak OIDC 登录（P2-E），本服务保留为本地开发与应急账号通道。</p>
+ * <p>负责账号密码校验、JWT 签发与当前用户查询。密码使用 BCrypt 校验，
+ * 历史 SHA-256 摘要在登录成功后自动升级，保证存量账号平滑迁移。</p>
  */
 @Service
 public class AuthService {
 
     private final UserRepository userRepository;
     private final PasswordHasher passwordHasher;
-    private final TokenStore tokenStore;
+    private final JwtService jwtService;
 
-    public AuthService(UserRepository userRepository, PasswordHasher passwordHasher, TokenStore tokenStore) {
+    public AuthService(UserRepository userRepository, PasswordHasher passwordHasher, JwtService jwtService) {
         this.userRepository = userRepository;
         this.passwordHasher = passwordHasher;
-        this.tokenStore = tokenStore;
+        this.jwtService = jwtService;
     }
 
     /**
@@ -29,6 +30,7 @@ public class AuthService {
      *
      * <p>错误提示统一为「账号或密码错误」，不区分账号不存在与密码错误，避免账号枚举。</p>
      */
+    @Transactional
     public LoginResult login(String account, String password) {
         UserEntity user = userRepository.findByAccount(account == null ? "" : account.trim())
                 .orElseThrow(() -> new BizException(401, "账号或密码错误"));
@@ -38,12 +40,18 @@ public class AuthService {
         if (!passwordHasher.matches(user.getSalt(), password, user.getPasswordHash())) {
             throw new BizException(401, "账号或密码错误");
         }
+        // 历史摘要登录成功后升级为 BCrypt，逐步淘汰弱哈希
+        if (passwordHasher.isLegacy(user.getPasswordHash())) {
+            user.setPasswordHash(passwordHasher.hash(password));
+            user.setSalt("");
+        }
         user.setLastLogin(LocalDateTime.now());
         userRepository.save(user);
-        String token = tokenStore.issue(user);
-        TokenStore.Session session = tokenStore.resolve(token)
+
+        JwtService.Issued issued = jwtService.issue(user);
+        JwtService.Session session = jwtService.parse(issued.token())
                 .orElseThrow(() -> new IllegalStateException("令牌签发失败"));
-        return new LoginResult(token, session, UserDto.from(user));
+        return new LoginResult(issued.token(), session, UserDto.from(user));
     }
 
     /** 按登录态读取用户，用于 /auth/me 刷新页面后恢复身份 */
@@ -54,6 +62,6 @@ public class AuthService {
     }
 
     /** 签发结果：Token 明文 + 会话信息 + 用户视图 */
-    public record LoginResult(String token, TokenStore.Session session, UserDto user) {
+    public record LoginResult(String token, JwtService.Session session, UserDto user) {
     }
 }

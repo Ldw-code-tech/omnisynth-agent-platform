@@ -27,12 +27,23 @@
           </div>
         </div>
         <div class="acts">
-          <a-button @click="saveDraft"><template #icon><icon-save /></template>保存草稿</a-button>
-          <a-button @click="submitReview"><template #icon><icon-send /></template>提交审核</a-button>
-          <a-button type="primary" @click="grayPublish">
-            <template #icon><icon-thunderbolt /></template>灰度发布
+          <a-button v-if="canEdit" @click="saveDraft"><template #icon><icon-save /></template>保存草稿</a-button>
+          <a-button v-if="canEdit" @click="submitReview"><template #icon><icon-send /></template>提交审核</a-button>
+          <a-button v-if="agent.status === '灰度中'" type="primary" @click="publishAgent">
+            <template #icon><icon-thunderbolt /></template>全量发布
           </a-button>
+          <a-button
+            v-if="agent.status === '灰度中' || agent.status === '已上线'"
+            status="warning"
+            @click="offlineAgent"
+          >下线</a-button>
         </div>
+      </div>
+
+      <!-- 审批状态提示：待审核期间配置锁定，审批通过后由管理员放量 -->
+      <div v-if="agent.status === '待审核'" class="notice info">
+        <icon-info-circle />
+        已提交审核，等待平台管理员在「我的工作 → 我的审批」处理；审核通过后进入灰度，驳回则退回草稿。
       </div>
 
       <!-- 高风险提示：含高风险动作的智能体在运行链路中强制插入 HITL -->
@@ -88,8 +99,8 @@
                   <a-button size="small" @click="insertVariable">
                     <template #icon><icon-code /></template>插入变量
                   </a-button>
-                  <a-button size="small" @click="saveVersion">
-                    <template #icon><icon-save /></template>保存版本
+                  <a-button size="small" :disabled="!canEdit" @click="saveVersion">
+                    <template #icon><icon-save /></template>保存配置
                   </a-button>
                   <a-button size="small" @click="compareVersion">
                     <template #icon><icon-swap /></template>版本对比
@@ -363,7 +374,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import type { Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Message } from '@arco-design/web-vue'
+import { Message, Modal } from '@arco-design/web-vue'
 import {
   IconBook, IconBranch, IconCode, IconInfoCircle, IconLeft, IconPlayArrow,
   IconPlus, IconSafe, IconSave, IconSend, IconSettings, IconSwap,
@@ -422,12 +433,33 @@ function insertVariable() {
   Message.success('已插入变量 {{biz_context}}，运行时可注入业务上下文')
 }
 
-function saveVersion() {
-  Message.success(`已保存版本 ${version.value}，变更进入版本链并记录操作人`)
+async function saveVersion() {
+  const saved = await persistAgent()
+  if (saved) Message.success(`配置已保存（${saved.version}）`)
 }
 
 function compareVersion() {
-  Message.info('v1.4 与 v1.3 差异：系统提示词新增 2 条 Few-shot，模型切换为 DeepSeek-V3，其余配置一致')
+  Message.info('版本链对比接口尚未提供，当前仅保留生效版本')
+}
+
+/** 把工作台配置写回后端智能体 */
+async function persistAgent(): Promise<Agent | null> {
+  if (!agent.value) return null
+  try {
+    const updated = await api.updateAgent(agent.value.id, {
+      prompt: systemPrompt.value,
+      modelId: selectedModelId.value,
+      tools: mcpMounts.value.filter(m => m.mounted).map(m => m.service.id),
+      knowledgeIds: knowledgeIds.value,
+      workflowId: workflowId.value || undefined,
+      hitl: hitlEnabled.value
+    })
+    agent.value = updated
+    return updated
+  } catch (error) {
+    Message.error((error as Error).message || '保存失败')
+    return null
+  }
 }
 
 /* ---------------- 模型配置 ---------------- */
@@ -485,12 +517,11 @@ const timeline = ref<DebugStep[]>([])
 const debugTokens = ref(0)
 const debugCostMs = ref(0)
 
-const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
-
-/** 模拟运行链路：真实环境由运行引擎返回 SSE 事件流，这里用定时器逐段回放 */
+/** 在线调试：创建会话并调用模型路由，结果与用量均来自后端 */
 async function runDebug() {
   if (debugRunning.value) return
   if (!debugInput.value.trim()) { Message.warning('请先输入测试内容'); return }
+  if (!agent.value) { Message.warning('智能体尚未加载'); return }
   debugRunning.value = true
   timeline.value = []
   debugTokens.value = 0
@@ -502,28 +533,38 @@ async function runDebug() {
     detail: `接收输入：${input.slice(0, 32)}${input.length > 32 ? '…' : ''}`,
     state: 'done'
   })
-  await sleep(280)
-  timeline.value.push({
-    label: 'RAG 检索',
-    detail: `命中 ${knowledgeIds.value.length} 个已绑定知识库，按「${retrievalStrategy.value}」召回 Top-5 片段`,
-    state: 'done'
-  })
-  await sleep(320)
-  timeline.value.push({
-    label: 'LLM 生成',
-    detail: `模型 ${currentModel.value?.name || '未选择'} 生成结构化结果（Temperature ${params.temperature}）`,
-    state: 'done'
-  })
-  await sleep(360)
-  timeline.value.push({
-    label: '人工确认等待',
-    detail: hitlEnabled.value ? '命中高风险动作，已创建 HITL 待确认任务，等待确认人处理' : '未命中高风险动作，结果直接返回调用方',
-    state: hitlEnabled.value ? 'wait' : 'done'
-  })
-  debugTokens.value = 680 + input.length * 2
-  debugCostMs.value = 1180 + timeline.value.length * 90
-  debugRunning.value = false
-  Message.success('试运行完成（模拟数据，真实结果以运行引擎返回为准）')
+  try {
+    const session = await api.startSession({
+      agentId: agent.value.id,
+      agentName: agent.value.name,
+      modelId: selectedModelId.value || undefined,
+      knowledgeBaseIds: knowledgeIds.value
+    })
+    const result = await api.chatReply(session.id, input)
+    const replies = result.session.messages.filter(m => m.role === 'assistant')
+    timeline.value.push({
+      label: 'LLM 生成',
+      detail: `模型 ${currentModel.value?.name || '默认路由'} 返回：${(replies[replies.length - 1]?.content || '').slice(0, 80)}`,
+      state: 'done'
+    })
+    timeline.value.push({
+      label: '人工确认',
+      detail: hitlEnabled.value ? '已开启人工确认策略，正式执行需确认后继续' : '未命中高风险动作，结果直接返回调用方',
+      state: hitlEnabled.value ? 'wait' : 'done'
+    })
+    debugTokens.value = result.tokens
+    debugCostMs.value = result.latencyMs
+    Message.success('试运行完成，会话已保存到「我的工作」')
+  } catch (error) {
+    timeline.value.push({
+      label: '调用失败',
+      detail: (error as Error).message || '模型路由调用失败',
+      state: 'wait'
+    })
+    Message.error((error as Error).message || '试运行失败')
+  } finally {
+    debugRunning.value = false
+  }
 }
 
 function clearDebug() {
@@ -533,15 +574,57 @@ function clearDebug() {
   debugCostMs.value = 0
 }
 
-/* ---------------- 发布动作（一期以 Message 模拟审批流） ---------------- */
-function saveDraft() {
-  Message.success(`草稿已保存（${version.value}），可在版本对比中查看变更`)
+/* ---------------- 发布动作：写入后端并按状态机流转 ---------------- */
+/** 仅草稿 / 已下线允许编辑与提交审核 */
+const canEdit = computed(() => !!agent.value && ['草稿', '已下线'].includes(agent.value.status))
+
+async function saveDraft() {
+  const saved = await persistAgent()
+  if (saved) Message.success(`草稿已保存（${saved.version}）`)
 }
-function submitReview() {
-  Message.info('已提交审核，平台管理员审批通过后可进入灰度发布')
+
+async function submitReview() {
+  if (!agent.value) return
+  const saved = await persistAgent()
+  if (!saved) return
+  try {
+    agent.value = await api.changeAgentStatus(agent.value.id, 'submit')
+    Message.success('已提交审核，等待平台管理员审批')
+  } catch (error) {
+    Message.error((error as Error).message || '提交失败')
+  }
 }
-function grayPublish() {
-  Message.warning('灰度发布申请已提交：先按 10% 流量观测 24 小时，指标达标后全量')
+
+/** 全量发布：仅审批通过进入灰度后可操作 */
+async function publishAgent() {
+  if (!agent.value) return
+  try {
+    agent.value = await api.changeAgentStatus(agent.value.id, 'publish')
+    Message.success('已全量发布上线')
+  } catch (error) {
+    Message.error((error as Error).message || '发布失败')
+  }
+}
+
+/** 下线：灰度中 / 已上线可操作，下线后才能继续编辑 */
+function offlineAgent() {
+  if (!agent.value) return
+  Modal.confirm({
+    title: '下线智能体',
+    content: `确认下线「${agent.value.name}」？下线后广场与运行入口将停止使用，配置可以继续修改。`,
+    okText: '下线',
+    okButtonProps: { status: 'warning' },
+    cancelText: '取消',
+    onOk: async () => {
+      if (!agent.value) return
+      try {
+        agent.value = await api.changeAgentStatus(agent.value.id, 'offline')
+        Message.success('已下线')
+      } catch (error) {
+        Message.error((error as Error).message || '下线失败')
+      }
+    }
+  })
 }
 
 function statusClass(s: Agent['status']) {
@@ -574,28 +657,20 @@ onMounted(async () => {
     if (!detail) { agent.value = null; return }
 
     agent.value = detail
-    version.value = detail.version || 'v1.4'
-    systemPrompt.value = buildPrompt(detail.name)
-    fewShots.value = [
-      {
-        input: '明日 9:30 召开季度经营分析会，24 人参会，5 人未回执',
-        output: '生成分级推送通知：已回执人员静默同步；未回执人员按「部门负责人 → 分管领导」两级催办，并附回执截止时间。'
-      },
-      {
-        input: '整理本次会议纪要，提取待办并分派责任人',
-        output: '输出结构化纪要：议题结论、待办事项（责任部门 / 责任人 / 截止时间）、风险提示，并创建督办任务。'
-      }
-    ]
+    version.value = detail.version
+    systemPrompt.value = detail.prompt || buildPrompt(detail.name)
+    fewShots.value = []
 
     models.value = modelList
-    selectedModelId.value = modelList.find(m => m.status === '启用')?.id || ''
+    // 优先使用后端已保存的模型；未配置时不擅自替用户选择
+    selectedModelId.value = detail.modelId || ''
 
     mcpMounts.value = mcpList
       .filter(s => s.status !== '已下架')
-      .map((s, i) => ({ service: s, mounted: i < 2 }))
+      .map(s => ({ service: s, mounted: (detail.tools || []).includes(s.id) }))
 
     knowledge.value = kbList
-    knowledgeIds.value = kbList.slice(0, 2).map(k => k.id)
+    knowledgeIds.value = [...(detail.knowledgeIds || [])]
 
     workflows.value = wfList
     workflowId.value = detail.workflowId && wfList.some(w => w.id === detail.workflowId && w.status === '已上线')

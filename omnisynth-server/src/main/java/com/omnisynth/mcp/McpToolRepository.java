@@ -17,4 +17,7 @@ public interface McpToolRepository extends JpaRepository<McpToolEntity, String> 
     Optional<McpToolEntity> findByServiceIdAndName(String serviceId, String name);
 
     long countByServiceId(String serviceId);
+
+    /** 删除服务时级联清理工具 */
+    void deleteByServiceId(String serviceId);
 }

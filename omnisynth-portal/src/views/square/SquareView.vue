@@ -5,7 +5,7 @@
     用户场景：业务人员按业务域/形态/优先级查找可用智能体；开发者从广场进入创建流程。
     数据来源：src/api 的 api.listAgents、api.favorites（读），api.toggleFavorite、api.createAgent（写）。
     权限与路由：路由 /square，meta.module = 'square'；「创建智能体」按钮受 user.canAccess('create') 控制。
-    一期边界：分类目录以 mock/seed 的 SEED_AGENT_GROUPS 为底；分页为前端切片，非服务端分页。
+    一期边界：分类目录由后端智能体数据聚合；分页为前端切片，非服务端分页。
   -->
   <div class="square">
     <div class="page-head">
@@ -269,7 +269,6 @@ import {
 import type { Agent, AgentForm, RankingItem, WorkflowCard } from '@/types'
 import { api } from '@/api'
 import { runtime, runtimeAvailable } from '@/api/runtime'
-import { SEED_AGENT_GROUPS } from '@/mock/seed'
 import { useUserStore } from '@/stores/user'
 
 const route = useRoute()
@@ -331,19 +330,13 @@ const domains = computed(() => {
       count: workflowCards.value.filter(w => w.domain === name).length
     }))
   }
-  return Object.keys(SEED_AGENT_GROUPS).map(name => {
-    const groups = [
-      ...new Set([
-        ...(SEED_AGENT_GROUPS[name] || []),
-        ...agents.value.filter(a => a.domain === name).map(a => a.group)
-      ])
-    ]
-    return {
-      name,
-      groups,
-      count: agents.value.filter(a => a.domain === name).length
-    }
-  })
+  // 业务域与场景组直接由后端智能体数据聚合，避免维护第二份分类字典
+  const names = [...new Set(agents.value.map(a => a.domain))]
+  return names.map(name => ({
+    name,
+    groups: [...new Set(agents.value.filter(a => a.domain === name).map(a => a.group))],
+    count: agents.value.filter(a => a.domain === name).length
+  }))
 })
 
 /** 组合过滤：先按域/组，再按形态/优先级/订阅范围，最后做关键词模糊匹配 */

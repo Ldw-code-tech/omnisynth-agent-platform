@@ -60,6 +60,12 @@ public class ExecutionController {
         return ApiResult.ok(executionService.detail(id));
     }
 
+    /** 执行回放：冻结的 DSL 快照 + 按序节点轨迹 */
+    @GetMapping("/executions/{id}/replay")
+    public ApiResult<ExecutionDtos.ReplayView> replay(@PathVariable String id) {
+        return ApiResult.ok(executionService.replay(id));
+    }
+
     /** 执行事件流：node / hitl / snapshot / done 四类事件 */
     @GetMapping(value = "/executions/{id}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter events(@PathVariable String id) {

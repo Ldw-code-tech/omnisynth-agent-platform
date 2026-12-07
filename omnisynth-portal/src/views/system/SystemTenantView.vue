@@ -5,7 +5,7 @@
     用户场景：超级管理员为新组织开通租户、调整套餐/席位、对到期租户续期或停用。
     数据来源：src/api 的 api.listTenants / api.listUsers（读），api.addTenant / api.updateTenant / api.toggleTenant（写）。
     权限与路由：路由 /system/tenants，meta.module = 'system'；仅超级管理员（admin）可通过路由守卫进入。
-    一期边界：数据为前端 Mock 内存库，刷新后按 seed 重置；不包含真实计费、发票与席位结算。
+    一期边界：租户数据来自后端租户接口；不包含计费、发票与席位结算。
   -->
   <div>
     <div class="page-head">

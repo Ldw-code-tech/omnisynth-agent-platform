@@ -5,7 +5,7 @@
     用户场景：员工登录后了解「我要办什么、平台运行如何、有什么新能力」。
     数据来源：src/api 的 api.metrics（同步指标）、api.listHitl、api.listApprovals、api.listAnnouncements、api.topAgents。
     权限与路由：路由 /home，meta.module = 'home'；创建类入口按 user.canAccess('create') 裁剪。
-    一期边界：指标与公告为前端 Mock 数据；趋势图来自 metrics.dailyCalls，不接真实埋点。
+    数据口径：指标由智能体、工作流、MCP、SLA 与治理接口实时聚合；公告来自运营接口。
   -->
   <div class="home">
     <!-- 欢迎区：角色化问候 + 高频动作 -->
@@ -27,9 +27,9 @@
       </div>
       <!-- 右侧关键指标：本月调用量、平均成功率、活跃用户 -->
       <div class="w-right">
-        <div class="w-metric"><b>{{ metrics.callsThisMonth.toLocaleString() }}</b><span>本月调用量</span></div>
-        <div class="w-metric"><b>{{ metrics.successRate }}%</b><span>平均成功率</span></div>
-        <div class="w-metric"><b>{{ metrics.activeUsers }}</b><span>活跃用户</span></div>
+        <div class="w-metric"><b>{{ metrics.totalRuns.toLocaleString() }}</b><span>累计运行次数</span></div>
+        <div class="w-metric"><b>{{ metrics.successRate }}%</b><span>运行成功率</span></div>
+        <div class="w-metric"><b>{{ metrics.activeUsers }}</b><span>启用账号</span></div>
       </div>
     </div>
 
@@ -38,7 +38,7 @@
       <div class="stat-card">
         <div class="k">已上线智能体<div class="stat-icon"><icon-robot /></div></div>
         <div class="v">{{ metrics.agentsOnline }}<small>/ {{ metrics.agentsTotal }}</small></div>
-        <div class="d">▲ 一期目标 20 个已达成</div>
+        <div class="d">来自智能体统计接口</div>
       </div>
       <div class="stat-card">
         <div class="k">已发布工作流<div class="stat-icon"><icon-branch /></div></div>
@@ -48,12 +48,12 @@
       <div class="stat-card">
         <div class="k">MCP 服务<div class="stat-icon"><icon-link /></div></div>
         <div class="v">{{ metrics.mcpOnline }}<small>/ {{ metrics.mcpTotal }}</small></div>
-        <div class="d">企业微信 · 会议 · OA · 文档 · CRM</div>
+        <div class="d">已上架服务 / 全部注册服务</div>
       </div>
       <div class="stat-card">
-        <div class="k">高风险人工确认率<div class="stat-icon"><icon-safe /></div></div>
-        <div class="v">{{ metrics.hitlConfirmRate }}<small>%</small></div>
-        <div class="d" style="color: var(--ink-3)">合规达标 · 全程留痕</div>
+        <div class="k">待我确认<div class="stat-icon"><icon-safe /></div></div>
+        <div class="v">{{ metrics.pendingHitl }}<small>项</small></div>
+        <div class="d" style="color: var(--ink-3)">高风险动作人工确认</div>
       </div>
     </div>
 
@@ -93,8 +93,8 @@
             >
               <span class="chip primary"><span class="dot"></span>审批</span>
               <div class="todo-main">
-                <b>{{ item.title }}</b>
-                <span>{{ item.category }} · 申请人 {{ item.applicant }} · {{ item.createdAt }}</span>
+                <b>{{ item.targetName }}</b>
+                <span>{{ approvalTypeText(item.targetType) }} · 申请人 {{ item.applicant }} · {{ item.createdAt }}</span>
               </div>
               <span class="chip">待审批</span>
               <icon-right class="muted" />
@@ -102,16 +102,6 @@
           </div>
         </div>
 
-        <!-- 调用趋势：近 7 日面积折线图，数据来自 metrics.dailyCalls -->
-        <div class="panel mt16">
-          <div class="panel-h">
-            <b>近 7 日调用趋势</b>
-            <span class="small muted">数据来源：运行引擎 / OpenTelemetry</span>
-          </div>
-          <div class="panel-b">
-            <BaseChart :option="trendOption" height="230px" />
-          </div>
-        </div>
       </div>
 
       <div class="col-side">
@@ -170,24 +160,36 @@
  * 首页（信息聚合）
  * 用户场景：登录后第一屏掌握「我要办什么、平台运行如何、有什么新能力」。
  * 数据来源：api.metrics / listHitl / listApprovals / listAnnouncements / topAgents。
- * 说明：指标与公告为一期 Mock 数据，组件只做聚合与展示，不承担统计计算。
+ * 说明：指标与公告来自后端接口，组件只做聚合与展示，不承担统计计算。
  */
 import { computed, onMounted, ref } from 'vue'
-import type { EChartsOption } from 'echarts'
 import { useRouter } from 'vue-router'
 import {
   IconApps, IconBook, IconBranch, IconCheckCircle, IconCloud, IconLink,
   IconRight, IconRobot, IconSafe
 } from '@arco-design/web-vue/es/icon'
-import BaseChart from '@/components/BaseChart.vue'
-import { api } from '@/api'
+import { api, type PlatformMetrics } from '@/api'
 import { useUserStore } from '@/stores/user'
-import type { Announcement, ApprovalTask, HitlTask } from '@/types'
+import type { Announcement, Agent, ApprovalTask, HitlTask } from '@/types'
 
 const router = useRouter()
 const user = useUserStore()
-/** 平台聚合指标：api.metrics() 为同步 Mock 数据，页面直接绑定 */
-const metrics = api.metrics()
+/** 平台聚合指标：来自智能体统计、工作流、MCP、SLA 与治理总览 */
+const metrics = ref<PlatformMetrics>({
+  totalRuns: 0,
+  successRate: 0,
+  avgDurationMs: 0,
+  p95DurationMs: 0,
+  activeUsers: 0,
+  agentsOnline: 0,
+  agentsTotal: 0,
+  workflowsOnline: 0,
+  workflowsTotal: 0,
+  mcpOnline: 0,
+  mcpTotal: 0,
+  pendingHitl: 0,
+  openRisks: 0
+})
 
 /** HITL 待确认任务：仅用于首页待办聚合 */
 const hitl = ref<HitlTask[]>([])
@@ -196,12 +198,17 @@ const approvals = ref<ApprovalTask[]>([])
 /** 平台公告：异步加载后截取前 3 条 */
 const announcements = ref<Announcement[]>([])
 /** 高价值智能体：接口按调用量取前 5 个 */
-const topAgents = ref(api.topAgents(5))
+const topAgents = ref<Agent[]>([])
 
 /** 待确认的 HITL 任务：按状态过滤后驱动待办列表与计数 */
 const pendingHitl = computed(() => hitl.value.filter(h => h.status === '待确认'))
 /** 待审批任务：按状态过滤后驱动待办列表与计数 */
 const pendingApprovals = computed(() => approvals.value.filter(a => a.status === '待审批'))
+
+/** 审批对象类型文案 */
+function approvalTypeText(type: ApprovalTask['targetType']) {
+  return type === 'AGENT' ? '智能体' : '工作流'
+}
 
 /** 按当前小时生成问候语，提升首屏亲和力 */
 const greeting = computed(() => {
@@ -226,43 +233,20 @@ const quickLinks = computed(() => {
   return user.canAccess('create') ? list : list.slice(0, 2)
 })
 
-/** 趋势图配置：面积折线，主色与平台一致；坐标轴与提示样式统一为浅灰 */
-const trendOption = computed<EChartsOption>(() => ({
-  grid: { top: 16, left: 8, right: 12, bottom: 4, containLabel: true },
-  tooltip: { trigger: 'axis' },
-  xAxis: {
-    type: 'category',
-    data: metrics.dailyCalls.map(d => d.date),
-    axisLine: { lineStyle: { color: '#e5e6eb' } },
-    axisLabel: { color: '#86909c', fontSize: 11 }
-  },
-  yAxis: {
-    type: 'value',
-    splitLine: { lineStyle: { color: '#f2f3f5' } },
-    axisLabel: { color: '#86909c', fontSize: 11 }
-  },
-  series: [{
-    type: 'line',
-    smooth: true,
-    symbol: 'circle',
-    symbolSize: 6,
-    data: metrics.dailyCalls.map(d => d.value),
-    itemStyle: { color: '#165dff' },
-    lineStyle: { width: 2.5 },
-    areaStyle: {
-      color: {
-        type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
-        colorStops: [{ offset: 0, color: 'rgba(22,93,255,.22)' }, { offset: 1, color: 'rgba(22,93,255,0)' }]
-      }
-    }
-  }]
-}))
-
-/** 首屏加载：待办与公告异步拉取；公告只保留前 3 条，完整列表在运营中心 */
+/** 首屏加载：指标、待办、公告与高价值智能体并行拉取 */
 onMounted(async () => {
-  hitl.value = await api.listHitl()
-  approvals.value = await api.listApprovals()
-  announcements.value = (await api.listAnnouncements()).slice(0, 3)
+  const [aggregate, pendingHitl, pendingApprovals, notices, top] = await Promise.all([
+    api.metrics(),
+    api.listHitl(),
+    api.listApprovals(),
+    api.listAnnouncements(),
+    api.topAgents(5)
+  ])
+  metrics.value = aggregate
+  hitl.value = pendingHitl
+  approvals.value = pendingApprovals
+  announcements.value = notices.slice(0, 3)
+  topAgents.value = top
 })
 </script>
 

@@ -153,51 +153,109 @@
       />
     </div>
 
-    <!-- 新建智能体：仅采集元数据，提交后直接进入工作台编排 -->
+    <!-- 新建智能体：支持表单填写与对话创建两种方式，对话创建使用平台已接入模型 -->
     <a-modal
       v-model:visible="createVisible"
       title="新建智能体"
-      :width="560"
+      :width="720"
       :ok-loading="submitting"
       :mask-closable="false"
-      @ok="submitCreate"
+      :ok-text="mode === 'dialog' ? '创建草稿' : '创建'"
+      @ok="onModalOk"
     >
-      <a-form :model="form" layout="vertical">
-        <a-form-item label="智能体名称" required>
-          <a-input v-model="form.name" placeholder="例如：会议通知提醒与回执催办" />
-        </a-form-item>
-        <div class="grid2">
-          <a-form-item label="业务域" required>
-            <a-select v-model="form.domain">
-              <a-option v-for="d in domainOptions" :key="d" :value="d">{{ d }}</a-option>
-            </a-select>
-          </a-form-item>
-          <a-form-item label="场景组" required>
-            <a-input v-model="form.group" placeholder="例如：会议管理" />
-          </a-form-item>
-          <a-form-item label="形态" required>
-            <a-select v-model="form.form">
-              <a-option v-for="f in FORMS" :key="f" :value="f">{{ f }}</a-option>
-            </a-select>
-          </a-form-item>
-          <a-form-item label="优先级" required>
-            <a-select v-model="form.priority">
-              <a-option value="P0">P0 最高</a-option>
-              <a-option value="P1">P1 高</a-option>
-              <a-option value="P2">P2 中</a-option>
-            </a-select>
-          </a-form-item>
-        </div>
-        <a-form-item label="简介">
-          <a-textarea v-model="form.description" :rows="3" placeholder="一句话说明智能体解决什么问题" />
-        </a-form-item>
-        <a-form-item label="高风险动作（HITL）">
-          <a-space direction="vertical" size="small">
-            <a-switch v-model="form.hitl" />
-            <span class="small muted">开启后，涉及用印 / 派单 / 发布 / 资金 / 合规初筛的动作必须人工确认</span>
-          </a-space>
-        </a-form-item>
-      </a-form>
+      <a-tabs v-model:active-key="mode" type="rounded" size="small">
+        <a-tab-pane key="form" title="表单填写">
+          <a-form :model="form" layout="vertical">
+            <a-form-item label="智能体名称" required>
+              <a-input v-model="form.name" placeholder="例如：会议通知提醒与回执催办" />
+            </a-form-item>
+            <div class="grid2">
+              <a-form-item label="业务域" required>
+                <a-select v-model="form.domain">
+                  <a-option v-for="d in domainOptions" :key="d" :value="d">{{ d }}</a-option>
+                </a-select>
+              </a-form-item>
+              <a-form-item label="场景组" required>
+                <a-input v-model="form.group" placeholder="例如：会议管理" />
+              </a-form-item>
+              <a-form-item label="形态" required>
+                <a-select v-model="form.form">
+                  <a-option v-for="f in FORMS" :key="f" :value="f">{{ f }}</a-option>
+                </a-select>
+              </a-form-item>
+              <a-form-item label="优先级" required>
+                <a-select v-model="form.priority">
+                  <a-option value="P0">P0 最高</a-option>
+                  <a-option value="P1">P1 高</a-option>
+                  <a-option value="P2">P2 中</a-option>
+                </a-select>
+              </a-form-item>
+            </div>
+            <a-form-item label="简介">
+              <a-textarea v-model="form.description" :rows="3" placeholder="一句话说明智能体解决什么问题" />
+            </a-form-item>
+            <a-form-item label="高风险动作（HITL）">
+              <a-space direction="vertical" size="small">
+                <a-switch v-model="form.hitl" />
+                <span class="small muted">开启后，涉及用印 / 派单 / 发布 / 资金 / 合规初筛的动作必须人工确认</span>
+              </a-space>
+            </a-form-item>
+          </a-form>
+        </a-tab-pane>
+
+        <a-tab-pane key="dialog" title="对话创建">
+          <div class="dialog-create">
+            <a-form-item label="需求理解模型" required>
+              <a-select v-model="dialogueModel" placeholder="选择平台已接入的模型" :loading="modelsLoading">
+                <a-option v-for="m in chatModels" :key="m.id" :value="m.id">
+                  {{ m.name }} · {{ m.provider }}
+                </a-option>
+              </a-select>
+            </a-form-item>
+
+            <div class="chat-box">
+              <div v-for="(msg, i) in chatMessages" :key="i" class="chat-row" :class="msg.role">
+                <div class="bubble">{{ msg.content }}</div>
+              </div>
+              <div v-if="chatting" class="chat-row assistant">
+                <div class="bubble typing">正在理解需求…</div>
+              </div>
+            </div>
+
+            <div class="chat-input">
+              <a-textarea
+                v-model="chatInput"
+                :auto-size="{ minRows: 2, maxRows: 4 }"
+                placeholder="描述要解决的问题，例如：帮我做一个会议通知与回执催办的智能体，逾期自动催办，发布前人工确认"
+                @keydown.enter.exact.prevent="sendChat"
+              />
+              <a-button type="primary" :loading="chatting" :disabled="!dialogueModel" @click="sendChat">
+                <template #icon><icon-send /></template>发送
+              </a-button>
+            </div>
+
+            <div v-if="draft" class="draft-card">
+              <div class="row gap8" style="margin-bottom: 10px">
+                <b>模型生成的草稿</b>
+                <span class="chip success">可创建</span>
+                <span class="chip primary">{{ draft.form }}</span>
+                <span class="chip">{{ draft.priority }}</span>
+              </div>
+              <div class="draft-grid">
+                <div><span class="muted">名称</span><b>{{ draft.name }}</b></div>
+                <div><span class="muted">业务域 / 场景组</span><b>{{ draft.domain }} · {{ draft.group }}</b></div>
+                <div><span class="muted">人工确认</span><b>{{ draft.hitl ? '强制 HITL' : '无需强制' }}</b></div>
+                <div><span class="muted">能力</span><b>{{ draft.capabilities.join('、') || '—' }}</b></div>
+              </div>
+              <p v-if="draft.description" class="draft-desc">{{ draft.description }}</p>
+              <div class="row gap8">
+                <a-button size="small" @click="applyDraft">应用到表单</a-button>
+                <span class="small muted">应用后可调整名称、业务域与优先级，再点「创建」</span>
+              </div>
+            </div>
+          </div>
+        </a-tab-pane>
+      </a-tabs>
     </a-modal>
   </div>
 </template>
@@ -218,12 +276,11 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import {
-  IconCheckCircle, IconEdit, IconExperiment, IconInfoCircle, IconPlus,
-  IconRobot, IconSearch
+  IconCheckCircle, IconEdit, IconExperiment, IconPlus,
+  IconRobot, IconSearch, IconSend
 } from '@arco-design/web-vue/es/icon'
-import type { Agent, AgentForm, LifecycleStatus, Priority } from '@/types'
-import { api } from '@/api'
-import { SEED_AGENT_GROUPS } from '@/mock/seed'
+import type { Agent, AgentForm, LifecycleStatus, ModelItem, Priority } from '@/types'
+import { api, type AgentDialogueDraft } from '@/api'
 import { useUserStore } from '@/stores/user'
 
 const router = useRouter()
@@ -232,11 +289,10 @@ const user = useUserStore()
 // 形态与生命周期枚举与智能体工作台共用同一套口径，避免列表与详情出现状态名称不一致
 const FORMS: AgentForm[] = ['监测预警型', '流程执行型', '内容生成型', '检索问答型', '审核校验型', '交互服务型']
 const STATUSES: LifecycleStatus[] = ['草稿', '待审核', '灰度中', '已上线', '已下线']
-// 业务域直接取自种子数据的分组键，保证筛选选项与后端返回的 domain 字段一致
-const domainOptions = Object.keys(SEED_AGENT_GROUPS)
-
 // 智能体全量列表：筛选、分页与指标卡均以这一份数据为唯一来源
 const agents = ref<Agent[]>([])
+// 业务域选项由后端返回的智能体数据动态聚合，避免维护第二份分类字典
+const domainOptions = computed(() => [...new Set(agents.value.map(a => a.domain))])
 // 首屏加载标记：只驱动表格 loading，卡片视图通过空态兜底
 const loading = ref(false)
 // 默认卡片视图便于业务方浏览简介，表格视图用于密集检索与快速操作
@@ -307,10 +363,111 @@ const createDefault = (): CreateForm => ({
 })
 const form = reactive<CreateForm>(createDefault())
 
-/** 打开新建弹窗：每次重置为默认值，避免上次填写内容残留 */
-function openCreate() {
+/* ---------------- 对话创建 ---------------- */
+// 创建方式：'form' 表单填写 / 'dialog' 对话创建
+const mode = ref('form')
+// 平台已接入模型：仅启用且支持文本生成的模型可用于需求理解
+const models = ref<ModelItem[]>([])
+const modelsLoading = ref(false)
+const dialogueModel = ref('')
+const chatModels = computed(() => models.value.filter(m =>
+  m.status === '启用' && m.capabilities.some(c => ['文本生成', '推理', '代码'].includes(c))
+))
+const chatMessages = ref<{ role: 'user' | 'assistant'; content: string }[]>([
+  { role: 'assistant', content: '描述你想创建的智能体要解决的业务问题，我会先澄清关键信息，再生成可落地的配置。' }
+])
+const chatInput = ref('')
+const chatting = ref(false)
+// 模型最新生成的草稿
+const draft = ref<AgentDialogueDraft | null>(null)
+// 已采用的草稿：创建时把 Prompt、能力与工具一并提交
+const appliedDraft = ref<AgentDialogueDraft | null>(null)
+
+/** 打开新建弹窗：重置两种创建方式的状态，并加载平台已接入模型 */
+async function openCreate() {
   Object.assign(form, createDefault())
+  mode.value = 'form'
+  chatMessages.value = [
+    { role: 'assistant', content: '描述你想创建的智能体要解决的业务问题，我会先澄清关键信息，再生成可落地的配置。' }
+  ]
+  chatInput.value = ''
+  draft.value = null
+  appliedDraft.value = null
   createVisible.value = true
+  if (!models.value.length) {
+    modelsLoading.value = true
+    try {
+      models.value = await api.listModels()
+    } catch (e) {
+      Message.error((e as Error).message || '加载模型清单失败')
+    } finally {
+      modelsLoading.value = false
+    }
+  }
+  if (!dialogueModel.value) {
+    dialogueModel.value = chatModels.value[0]?.id || ''
+  }
+}
+
+/** 发送一轮对话：由选定模型理解意图，达到条件时返回草稿 */
+async function sendChat() {
+  if (chatting.value) return
+  if (!dialogueModel.value) { Message.warning('请选择需求理解模型'); return }
+  const text = chatInput.value.trim()
+  if (!text) { Message.warning('请输入需求描述'); return }
+  chatMessages.value.push({ role: 'user', content: text })
+  chatInput.value = ''
+  chatting.value = true
+  try {
+    const result = await api.agentDialogue({
+      modelId: dialogueModel.value,
+      messages: chatMessages.value
+    })
+    chatMessages.value.push({ role: 'assistant', content: result.reply })
+    if (result.draft) {
+      draft.value = result.draft
+      Message.success('已生成智能体草稿，可直接创建或应用到表单')
+    }
+  } catch (e) {
+    Message.error((e as Error).message || '模型调用失败，请检查模型接入配置')
+  } finally {
+    chatting.value = false
+  }
+}
+
+/** 把模型草稿写入表单；枚举做白名单兜底，避免脏值写进下拉框 */
+function fillFromDraft(value: AgentDialogueDraft) {
+  Object.assign(form, {
+    name: value.name || form.name,
+    domain: value.domain || form.domain,
+    group: value.group || form.group,
+    form: (FORMS.includes(value.form as AgentForm) ? value.form : form.form) as AgentForm,
+    priority: (['P0', 'P1', 'P2'].includes(value.priority) ? value.priority : form.priority) as Priority,
+    description: value.description || form.description,
+    hitl: Boolean(value.hitl)
+  })
+}
+
+/** 采用草稿并回到表单，便于人工确认后创建 */
+function applyDraft() {
+  if (!draft.value) return
+  fillFromDraft(draft.value)
+  appliedDraft.value = draft.value
+  mode.value = 'form'
+  Message.success('已填入表单，请确认后创建')
+}
+
+/** 弹窗确认：对话模式下直接用最新草稿创建 */
+function onModalOk() {
+  if (mode.value === 'dialog') {
+    if (!draft.value) {
+      Message.warning('请先完成对话并等待模型生成草稿')
+      return
+    }
+    fillFromDraft(draft.value)
+    appliedDraft.value = draft.value
+  }
+  submitCreate()
 }
 
 /** 提交新建：仅校验必填项，成功后写入列表并跳转工作台继续编排 */
@@ -320,12 +477,22 @@ async function submitCreate() {
   submitting.value = true
   try {
     // 责任人取当前登录人；后端会补齐 id、版本号、初始状态等字段
-    const created = await api.createAgent({ ...form, owner: user.name || '当前用户' })
+    // 对话草稿额外带入 Prompt、能力、工具与所选模型，表单创建时这些字段为空不传
+    const created = await api.createAgent({
+      ...form,
+      owner: user.name || '当前用户',
+      prompt: appliedDraft.value?.prompt || undefined,
+      capabilities: appliedDraft.value?.capabilities?.length ? appliedDraft.value.capabilities : undefined,
+      tools: appliedDraft.value?.tools?.length ? appliedDraft.value.tools : undefined,
+      modelId: appliedDraft.value ? dialogueModel.value : undefined
+    })
     agents.value.unshift(created)
     createVisible.value = false
     Message.success('草稿已创建，进入工作台继续编排')
     // 新建后不留在列表，直接进入工作台完成 Prompt、模型、工具与知识库配置
     router.push(`/create/workbench/${created.id}`)
+  } catch (e) {
+    Message.error((e as Error).message || '创建失败，请稍后重试')
   } finally {
     submitting.value = false
   }
@@ -381,5 +548,28 @@ onMounted(async () => {
 .card-foot b { color: var(--ink-1); font-size: 11.5px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 14px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+/* 对话创建 */
+.dialog-create { display: flex; flex-direction: column; gap: 10px; }
+.chat-box {
+  height: 260px; overflow-y: auto; padding: 12px;
+  background: #f7f8fa; border-radius: 10px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.chat-row { display: flex; }
+.chat-row.user { justify-content: flex-end; }
+.bubble {
+  max-width: 82%; padding: 9px 12px; border-radius: 10px;
+  background: #fff; border: 1px solid var(--line-2);
+  font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; word-break: break-word;
+}
+.chat-row.user .bubble { background: var(--brand-bg); border-color: #b9d3ff; }
+.bubble.typing { color: var(--ink-3); }
+.chat-input { display: flex; gap: 10px; align-items: flex-end; }
+.chat-input .arco-textarea-wrapper { flex: 1; }
+.draft-card { padding: 12px 14px; border: 1px solid #b9d3ff; background: #f5f9ff; border-radius: 10px; }
+.draft-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
+.draft-grid > div { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.draft-grid .muted { font-size: 11px; }
+.draft-desc { margin: 8px 0 10px; font-size: 12px; color: var(--ink-2); line-height: 1.6; }
 @media (max-width: 1200px) { .cards { grid-template-columns: 1fr; } }
 </style>

@@ -42,11 +42,14 @@ public class LiteLlmClient {
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
     private final SecretResolver secretResolver;
+    private final ApiKeyCipher apiKeyCipher;
 
-    public LiteLlmClient(OmniProperties properties, ObjectMapper objectMapper, SecretResolver secretResolver) {
+    public LiteLlmClient(OmniProperties properties, ObjectMapper objectMapper,
+                         SecretResolver secretResolver, ApiKeyCipher apiKeyCipher) {
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.secretResolver = secretResolver;
+        this.apiKeyCipher = apiKeyCipher;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(Math.max(1000, properties.getLlm().getTimeoutMs())))
                 .build();
@@ -89,10 +92,66 @@ public class LiteLlmClient {
      */
     public LlmCompletion chat(LlmModelEntity model, List<ModelDtos.ChatMessage> messages,
                               Double temperature, Integer maxTokens) {
-        if (isMock()) {
+        // 自定义接入的模型自带地址与密钥：即使平台网关处于 mock，也应真实调用该模型
+        if (!hasCustomEndpoint(model) && isMock()) {
             return mockCompletion(model, messages);
         }
         return liveCompletion(model, messages, temperature, maxTokens);
+    }
+
+    /** 是否配置了独立接入地址与密钥 */
+    private boolean hasCustomEndpoint(LlmModelEntity model) {
+        return model.getBaseUrl() != null && !model.getBaseUrl().isBlank()
+                && model.getApiKeyCipher() != null && !model.getApiKeyCipher().isBlank();
+    }
+
+    /**
+     * 自定义模型接入前的连通性测试。
+     *
+     * <p>使用最小化 chat 请求（max_tokens=1）验证「地址 + 密钥 + 模型 ID」三者是否可用，
+     * 比 /v1/models 更贴近真实调用，也能发现模型名错误。</p>
+     */
+    public ModelDtos.ConnectionResult probe(String baseUrl, String apiKey, String modelId) {
+        long start = System.currentTimeMillis();
+        try {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("model", modelId);
+            body.put("messages", List.of(Map.of("role", "user", "content", "ping")));
+            body.put("temperature", 0);
+            body.put("max_tokens", 1);
+            body.put("stream", false);
+            HttpRequest request = HttpRequest.newBuilder(URI.create(chatUrl(baseUrl)))
+                    .timeout(Duration.ofMillis(Math.max(1000, properties.getLlm().getTimeoutMs())))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + apiKey.trim())
+                    .POST(HttpRequest.BodyPublishers.ofString(
+                            objectMapper.writeValueAsString(body), StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> response = httpClient.send(request,
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            long latency = System.currentTimeMillis() - start;
+            int status = response.statusCode();
+            if (status >= 200 && status < 300) {
+                return new ModelDtos.ConnectionResult(true, status, "连接成功，模型可用", latency);
+            }
+            String message = switch (status) {
+                case 401, 403 -> "密钥无效或无权访问该模型";
+                case 404 -> "请求地址或模型 ID 不存在";
+                case 429 -> "请求被限流，请稍后重试";
+                default -> "服务返回 HTTP " + status;
+            };
+            return new ModelDtos.ConnectionResult(false, status, message, latency);
+        } catch (java.net.http.HttpTimeoutException e) {
+            return new ModelDtos.ConnectionResult(false, 0, "连接超时，请检查服务地址与网络",
+                    System.currentTimeMillis() - start);
+        } catch (Exception e) {
+            String detail = e.getMessage();
+            if (detail == null || detail.isBlank()) {
+                detail = "无法连接到服务，请检查地址、网络或代理设置";
+            }
+            return new ModelDtos.ConnectionResult(false, 0, "连接失败：" + detail,
+                    System.currentTimeMillis() - start);
+        }
     }
 
     /** 连通性检查：演示模式直接通过；真实模式请求 /v1/models */
@@ -125,10 +184,17 @@ public class LiteLlmClient {
 
     private LlmCompletion liveCompletion(LlmModelEntity model, List<ModelDtos.ChatMessage> messages,
                                          Double temperature, Integer maxTokens) {
-        String key = secretResolver.resolve(properties.getLlm().getApiKeyRef());
+        boolean custom = hasCustomEndpoint(model);
+        String key = custom
+                ? apiKeyCipher.decrypt(model.getApiKeyCipher())
+                : secretResolver.resolve(properties.getLlm().getApiKeyRef());
         if (key.isBlank()) {
-            throw new BizException(500, "未配置 LiteLLM 密钥，请设置环境变量或 Vault 路径后重试");
+            throw new BizException(500, custom
+                    ? "自定义模型密钥不可用，请重新配置"
+                    : "未配置 LiteLLM 密钥，请设置环境变量或 Vault 路径后重试");
         }
+        String url = custom ? chatUrl(model.getBaseUrl())
+                : joinUrl(baseUrl(), "/v1/chat/completions");
         try {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("model", modelRef(model));
@@ -140,7 +206,7 @@ public class LiteLlmClient {
             body.put("stream", false);
 
             long start = System.currentTimeMillis();
-            HttpRequest request = HttpRequest.newBuilder(URI.create(joinUrl(baseUrl(), "/v1/chat/completions")))
+            HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                     .timeout(Duration.ofMillis(Math.max(1000, properties.getLlm().getTimeoutMs())))
                     .header("Content-Type", "application/json")
                     .header("Authorization", "Bearer " + key)
@@ -152,12 +218,13 @@ public class LiteLlmClient {
             long latency = System.currentTimeMillis() - start;
 
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new BizException(502, "LiteLLM 返回 HTTP " + response.statusCode());
+                throw new BizException(502, (custom ? "自定义模型" : "LiteLLM")
+                        + " 返回 HTTP " + response.statusCode());
             }
             JsonNode root = objectMapper.readTree(response.body());
             JsonNode choices = root.path("choices");
             if (!choices.isArray() || choices.isEmpty()) {
-                throw new BizException(502, "LiteLLM 返回缺少 choices");
+                throw new BizException(502, (custom ? "自定义模型" : "LiteLLM") + " 返回缺少 choices");
             }
             String content = choices.get(0).path("message").path("content").asText("");
             JsonNode usage = root.path("usage");
@@ -225,6 +292,26 @@ public class LiteLlmClient {
             normalized = normalized.substring(0, normalized.length() - 1);
         }
         return normalized + path;
+    }
+
+    /**
+     * 解析自定义接入地址：
+     * 完整地址（以 /chat/completions 结尾）原样使用；
+     * 以 /v1 结尾补 /chat/completions；
+     * 其余按 OpenAI 兼容约定补 /v1/chat/completions。
+     */
+    private String chatUrl(String baseUrl) {
+        String normalized = baseUrl == null ? "" : baseUrl.trim();
+        while (normalized.endsWith("/")) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        if (normalized.endsWith("/chat/completions")) {
+            return normalized;
+        }
+        if (normalized.endsWith("/v1")) {
+            return normalized + "/chat/completions";
+        }
+        return normalized + "/v1/chat/completions";
     }
 
     /** 粗略 Token 估算：中文与英文统一按 4 字符 ≈ 1 token */

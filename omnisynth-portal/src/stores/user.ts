@@ -1,7 +1,7 @@
 /**
  * 用户与权限状态
- * 一期实现「登录态 + 角色菜单裁剪」；真实环境由 Keycloak 返回 OIDC Token，
- * 权限点由后端 /api/v1/auth/me 下发，前端只做展示层裁剪，最终裁决仍在服务端。
+ * 登录由后端 /api/v1/auth/login 下发 JWT；角色与菜单权限来自 /api/v1/system/roles，
+ * 前端只做展示层裁剪，最终裁决仍在服务端。
  */
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
@@ -26,6 +26,8 @@ export const useUserStore = defineStore('user', () => {
   const role = ref<RoleKey>(persisted?.role || 'user')
   const department = ref(persisted?.department || '')
   const roles = ref<Role[]>([])
+  const rolesLoaded = ref(false)
+  let loading: Promise<void> | null = null
 
   const isLoggedIn = computed(() => !!account.value)
   const currentRole = computed(() => roles.value.find(r => r.key === role.value))
@@ -33,8 +35,27 @@ export const useUserStore = defineStore('user', () => {
   const modules = computed(() => currentRole.value?.modules || [])
   const roleName = computed(() => currentRole.value?.name || '普通用户')
 
-  function loadRoles() {
-    roles.value = api.roles()
+  /** 加载角色字典；并发调用复用同一个请求 */
+  async function loadRoles(force = false): Promise<void> {
+    if (rolesLoaded.value && !force) return
+    if (loading) return loading
+    loading = api.roles()
+      .then(list => {
+        roles.value = list
+        rolesLoaded.value = true
+      })
+      .finally(() => { loading = null })
+    return loading
+  }
+
+  /** 路由守卫在鉴权前调用，确保菜单权限已就绪 */
+  async function ensureRoles(): Promise<void> {
+    if (rolesLoaded.value) return
+    try {
+      await loadRoles()
+    } catch {
+      // 后端不可用时保留已持久化的角色 key，避免整站无法进入
+    }
   }
 
   async function login(acc: string, pwd: string) {
@@ -43,7 +64,7 @@ export const useUserStore = defineStore('user', () => {
     name.value = user.name
     role.value = user.role
     department.value = user.department
-    loadRoles()
+    await loadRoles(true)
     localStorage.setItem(USER_KEY, JSON.stringify({
       account: user.account, name: user.name, role: user.role, department: user.department
     }))
@@ -51,6 +72,7 @@ export const useUserStore = defineStore('user', () => {
   }
 
   function logout() {
+    void api.logout().catch(() => undefined)
     account.value = ''
     name.value = ''
     role.value = 'user'
@@ -62,11 +84,8 @@ export const useUserStore = defineStore('user', () => {
   function canAccess(module: string) {
     if (role.value === 'admin') return true
     if (module === 'system') return false
-    const r = currentRole.value
-    if (!r) return false
-    // 优先使用细粒度权限点，未配置时回退到模块列表，兼容旧数据
-    if (r.permissions?.length) return r.permissions.includes(`menu:${module}`)
-    return r.modules.includes(module)
+    // 菜单可见性以角色模块列表为准，模块由权限管理页的 menu:* 权限点同步生成
+    return !!currentRole.value?.modules.includes(module)
   }
 
   /** 判断管理动作是否具备权限（仅用于按钮级展示控制） */
@@ -75,10 +94,9 @@ export const useUserStore = defineStore('user', () => {
     return !!currentRole.value?.manage.some(m => action.includes(m) || m.includes(action))
   }
 
-  loadRoles()
-
   return {
     account, name, role, department, roles, isLoggedIn, currentRole,
-    modules, roleName, login, logout, canAccess, canManage
+    modules, roleName, login, logout, canAccess, canManage,
+    loadRoles, ensureRoles
   }
 })

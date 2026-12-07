@@ -14,7 +14,7 @@ import './styles/index.scss'
 
 // 应用入口（基于 create-vue 脚手架结构）
 // 注册顺序：Pinia → Router → Arco 组件库/图标 → 挂载。
-// 业务数据由 src/api 统一提供，一期为本地 Mock，二期替换为 HTTP 适配层。
+// 业务数据由 src/api 统一提供，全部经由 HTTP 适配层访问后端 /api/v1。
 const app = createApp(App)
 
 app.use(createPinia())

@@ -50,8 +50,31 @@ public final class McpDtos {
     ) {
     }
 
+    /** 更新服务配置：用于接入过程中修改端点、鉴权与描述 */
+    public record UpdateRequest(
+            String name,
+            String system,
+            String transport,
+            String auth,
+            String endpoint,
+            String secretRef,
+            String description
+    ) {
+    }
+
     /** 启停切换 */
     public record StatusRequest(@NotBlank(message = "状态不能为空") String status) {
+    }
+
+    /** 手动登记工具：sample 用于推断入参 Schema，也可直接提交 inputSchema */
+    public record ToolRequest(
+            @NotBlank(message = "工具名称不能为空") String name,
+            String description,
+            String method,
+            String sample,
+            String inputSchema,
+            Boolean enabled
+    ) {
     }
 
     /** 工具视图 */

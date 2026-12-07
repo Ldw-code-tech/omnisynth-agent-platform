@@ -41,9 +41,33 @@ public class LlmModelEntity {
     @Column(length = 120)
     private String modelId;
 
+    /** API 协议格式：当前支持 OpenAI Chat Completions 兼容格式 */
+    @Column(length = 30)
+    private String apiFormat = "OpenAI";
+
+    /** 自定义接入的完整请求地址，例如 https://api.openai.com/v1；为空表示走平台 LiteLLM 网关 */
+    @Column(length = 300)
+    private String baseUrl;
+
+    /** 自定义模型 API 密钥密文（AES-GCM），不返回前端 */
+    @Column(length = 600)
+    private String apiKeyCipher;
+
+    /** 模型系列，用于分组展示，例如 GPT / DeepSeek / 自定义 */
+    @Column(length = 60)
+    private String modelSeries;
+
     /** 上下文窗口展示值，例如 64K */
     @Column(length = 20)
     private String contextWindow;
+
+    /** 输入上下文窗口，例如 128K */
+    @Column(length = 20)
+    private String contextWindowIn;
+
+    /** 输出上下文窗口，例如 16K */
+    @Column(length = 20)
+    private String contextWindowOut;
 
     /** 能力标签，逗号分隔：文本生成,推理,Function Calling */
     @Column(length = 200)

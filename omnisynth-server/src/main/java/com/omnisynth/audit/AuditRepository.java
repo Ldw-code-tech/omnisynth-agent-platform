@@ -16,4 +16,7 @@ public interface AuditRepository extends JpaRepository<AuditEntity, String> {
     }
 
     List<AuditEntity> findAllByOrderByTimeDesc(PageRequest pageRequest);
+
+    /** 全量按时间倒序，供治理中心在内存中按条件过滤 */
+    List<AuditEntity> findAllByOrderByTimeDesc();
 }

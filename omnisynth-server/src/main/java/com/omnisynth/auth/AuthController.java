@@ -1,6 +1,7 @@
 package com.omnisynth.auth;
 
 import com.omnisynth.common.ApiResult;
+import com.omnisynth.common.BizException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -16,18 +17,20 @@ import java.util.Map;
 /**
  * 认证接口。
  *
- * <p>二期前端保留既有 Mock 登录作为演示兜底，同时在设置「对接后端」后
- * 可直接切换为本接口，实现真实账号体系。</p>
+ * <p>登录成功后返回 JWT，前端在后续请求头携带 {@code Authorization: Bearer <token>}；
+ * SSE 场景 EventSource 无法自定义请求头，允许通过 {@code ?token=} 传入。</p>
  */
 @RestController
 @RequestMapping("/api/v1/auth")
 public class AuthController {
 
     private final AuthService authService;
+    private final JwtService jwtService;
     private final TokenStore tokenStore;
 
-    public AuthController(AuthService authService, TokenStore tokenStore) {
+    public AuthController(AuthService authService, JwtService jwtService, TokenStore tokenStore) {
         this.authService = authService;
+        this.jwtService = jwtService;
         this.tokenStore = tokenStore;
     }
 
@@ -50,24 +53,29 @@ public class AuthController {
     /**
      * 当前登录人信息。
      *
-     * <p>开发态未开启鉴权时返回演示账号，便于前端在无 Token 情况下仍可展示身份。</p>
+     * <p>优先使用鉴权过滤器解析出的用户 ID；开发态关闭过滤器时回退解析 Bearer Token，
+     * 未携带有效令牌一律返回 401，不再返回演示账号。</p>
      */
     @GetMapping("/me")
     public ApiResult<UserDto> me(HttpServletRequest request) {
         String userId = (String) request.getAttribute("omni.userId");
         if (userId == null) {
-            return ApiResult.ok(new UserDto("u-2", "王主任", "wangzhuren", "developer", "办公室", "启用", "t-1"));
+            userId = jwtService.parse(extractToken(request))
+                    .map(JwtService.Session::userId)
+                    .orElse(null);
+        }
+        if (userId == null) {
+            throw new BizException(401, "未登录或登录已过期");
         }
         return ApiResult.ok(authService.currentUser(userId));
     }
 
-    /** 退出登录：主动失效当前 Token（无状态环境下前端清除本地 Token 即可） */
+    /** 退出登录：把当前 JWT 的 jti 加入吊销名单，令牌立即失效 */
     @PostMapping("/logout")
     public ApiResult<Map<String, String>> logout(HttpServletRequest request) {
-        String header = request.getHeader("Authorization");
-        if (header != null && header.startsWith("Bearer ")) {
-            tokenStore.revoke(header.substring(7).trim());
-        }
+        String token = extractToken(request);
+        jwtService.parse(token).ifPresent(session ->
+                tokenStore.revoke(session.jti(), session.expiresAt()));
         return ApiResult.ok(Map.of("message", "已退出登录"));
     }
 
@@ -75,5 +83,13 @@ public class AuthController {
     @GetMapping("/health")
     public ApiResult<Map<String, String>> health() {
         return ApiResult.ok(Map.of("status", "UP", "service", "omnisynth-server"));
+    }
+
+    private String extractToken(HttpServletRequest request) {
+        String header = request.getHeader("Authorization");
+        if (header != null && header.startsWith("Bearer ")) {
+            return header.substring(7).trim();
+        }
+        return request.getParameter("token");
     }
 }

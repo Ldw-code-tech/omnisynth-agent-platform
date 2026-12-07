@@ -43,10 +43,10 @@
         <a-button size="small" @click="versionsVisible = true">
           <template #icon><icon-history /></template>版本
         </a-button>
-        <a-button size="small" :loading="saving" @click="saveNewVersion">
+        <a-button size="small" :disabled="!canEdit" :loading="saving" @click="saveNewVersion">
           <template #icon><icon-save /></template>保存新版本
         </a-button>
-        <a-button size="small" type="primary" :loading="saving" @click="save">保存</a-button>
+        <a-button size="small" type="primary" :disabled="!canEdit" :loading="saving" @click="save">保存</a-button>
         <a-button size="small" :loading="running" @click="runTrial">
           <template #icon><icon-play-arrow /></template>试运行
         </a-button>
@@ -60,9 +60,26 @@
           status="danger"
           @click="cancelRun"
         >取消执行</a-button>
-        <a-popconfirm content="确认发布？发布后流程状态变为「已上线」" @ok="publish">
-          <a-button size="small" type="primary" status="success">发布</a-button>
+        <a-popconfirm
+          v-if="canEdit"
+          content="提交后进入待审核，由平台管理员审批；通过后进入灰度"
+          @ok="submitReview"
+        >
+          <a-button size="small" type="primary" status="success">提交审核</a-button>
         </a-popconfirm>
+        <a-popconfirm
+          v-if="wf.status === '灰度中'"
+          content="确认全量发布？发布后流程状态变为「已上线」"
+          @ok="publishWorkflow"
+        >
+          <a-button size="small" type="primary" status="success">全量发布</a-button>
+        </a-popconfirm>
+        <a-button
+          v-if="wf.status === '灰度中' || wf.status === '已上线'"
+          size="small"
+          status="warning"
+          @click="offlineWorkflow"
+        >下线</a-button>
         <a-button size="small" @click="openExport">
           <template #icon><icon-export /></template>导出 DSL
         </a-button>
@@ -70,6 +87,10 @@
           <template #icon><icon-import /></template>导入 DSL
         </a-button>
       </div>
+    </div>
+
+    <div v-if="wf.status === '待审核'" class="ed-notice">
+      已提交审核，等待平台管理员在「我的工作 → 我的审批」处理；审核通过后进入灰度，驳回则退回草稿。
     </div>
 
     <div class="ed-main">
@@ -575,6 +596,9 @@ function statusClass(status: LifecycleStatus) {
   if (status === '待审核') return 'primary'
   return ''
 }
+
+/** 仅草稿 / 已下线允许编辑保存；待审核、灰度中、已上线为只读 */
+const canEdit = computed(() => !!wf.value && ['草稿', '已下线'].includes(wf.value.status))
 
 function nowTime() {
   return new Date().toLocaleTimeString('zh-CN', { hour12: false })
@@ -1127,11 +1151,42 @@ async function saveNewVersion() {
   }
 }
 
-async function publish() {
+/** 提交审核：先落库，再进入待审核并生成统一审批单 */
+async function submitReview() {
   if (!wf.value) return
-  wf.value = { ...wf.value, status: '已上线' }
   const saved = await persistGraph(true)
-  if (saved) Message.success('已发布上线，状态已同步至智能体广场')
+  if (!saved) return
+  try {
+    const updated = await api.submitWorkflow(saved.id)
+    wf.value = { ...wf.value, ...updated, nodes: saved.nodes, edges: saved.edges }
+    Message.success('已提交审核，等待平台管理员审批')
+  } catch (error) {
+    Message.error((error as Error).message || '提交失败')
+  }
+}
+
+/** 全量发布：仅审批通过进入灰度后可操作 */
+async function publishWorkflow() {
+  if (!wf.value) return
+  try {
+    const published = await api.publishWorkflow(wf.value.id)
+    wf.value = { ...wf.value, ...published }
+    Message.success('已全量发布上线')
+  } catch (error) {
+    Message.error((error as Error).message || '发布失败')
+  }
+}
+
+/** 下线：灰度中 / 已上线可操作，下线后恢复可编辑 */
+async function offlineWorkflow() {
+  if (!wf.value) return
+  try {
+    const updated = await api.offlineWorkflow(wf.value.id)
+    wf.value = { ...wf.value, ...updated }
+    Message.success('已下线，可继续编辑后重新提交审核')
+  } catch (error) {
+    Message.error((error as Error).message || '下线失败')
+  }
 }
 
 /* ============ DSL 导出 / 导入 ============ */
@@ -1278,6 +1333,10 @@ onBeforeUnmount(() => {
 .tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
 .ed-main { flex: 1; min-height: 0; display: flex; gap: 10px; }
+.ed-notice {
+  padding: 8px 14px; border-radius: 6px;
+  background: #e8f3ff; color: #165dff; font-size: 12.5px;
+}
 
 /* 左侧节点库 */
 .lib { width: 204px; flex: 0 0 204px; display: flex; flex-direction: column; overflow: hidden; }

@@ -1,0 +1,309 @@
+package com.omnisynth.chat;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.omnisynth.agent.AgentEntity;
+import com.omnisynth.agent.AgentRepository;
+import com.omnisynth.audit.AuditService;
+import com.omnisynth.common.ActorContext;
+import com.omnisynth.common.BizException;
+import com.omnisynth.common.Ids;
+import com.omnisynth.model.ModelDtos;
+import com.omnisynth.model.ModelRouterService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Executor;
+
+/**
+ * 会话服务。
+ *
+ * <p>负责会话生命周期、消息落库与大模型回复。普通请求返回完整回复；
+ * 流式接口通过 SSE 先回会话信息，再推送回复内容与用量。模型调用复用
+ * {@link ModelRouterService}，自动享受知识增强与备用模型降级能力。</p>
+ */
+@Service
+public class ChatService {
+
+    private static final Logger log = LoggerFactory.getLogger(ChatService.class);
+    private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+    private static final String DEFAULT_SYSTEM_PROMPT = "你是企业智能助手，请用中文简明、准确地回答。";
+
+    private final ChatSessionRepository sessionRepository;
+    private final ChatMessageRepository messageRepository;
+    private final ModelRouterService modelRouterService;
+    private final AgentRepository agentRepository;
+    private final AuditService auditService;
+    private final ObjectMapper objectMapper;
+    private final Executor chatExecutor;
+
+    public ChatService(ChatSessionRepository sessionRepository, ChatMessageRepository messageRepository,
+                       ModelRouterService modelRouterService, AgentRepository agentRepository,
+                       AuditService auditService, ObjectMapper objectMapper,
+                       @Qualifier("chatExecutor") Executor chatExecutor) {
+        this.sessionRepository = sessionRepository;
+        this.messageRepository = messageRepository;
+        this.modelRouterService = modelRouterService;
+        this.agentRepository = agentRepository;
+        this.auditService = auditService;
+        this.objectMapper = objectMapper;
+        this.chatExecutor = chatExecutor;
+    }
+
+    /* ============================================================
+     * 会话管理
+     * ============================================================ */
+
+    @Transactional(readOnly = true)
+    public List<ChatDtos.SessionView> listSessions() {
+        return sessionRepository.findByOwnerOrderByUpdatedAtDesc(ActorContext.get()).stream()
+                .map(this::toView).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public ChatDtos.SessionView detail(String id) {
+        return toView(require(id));
+    }
+
+    @Transactional
+    public ChatDtos.SessionView create(ChatDtos.SessionRequest request) {
+        String actor = ActorContext.get();
+        ChatSessionEntity entity = new ChatSessionEntity();
+        entity.setId(Ids.next("chat"));
+        entity.setOwner(actor);
+        entity.setStatus("进行中");
+        entity.setCreatedAt(LocalDateTime.now());
+        entity.setUpdatedAt(LocalDateTime.now());
+        applyAgent(entity, request.agentId(), request.agentName());
+        entity.setTitle(defaultIfBlank(request.title(),
+                defaultIfBlank(entity.getAgentName(), "新会话")));
+        if (request.modelId() != null && !request.modelId().isBlank()) {
+            entity.setModelId(request.modelId().trim());
+        }
+        entity.setKbIdsJson(write(request.knowledgeBaseIds()));
+        sessionRepository.save(entity);
+        auditService.success("新建会话", entity.getTitle(), "会话", entity.getId());
+        return toView(entity);
+    }
+
+    @Transactional
+    public ChatDtos.SessionView close(String id) {
+        ChatSessionEntity entity = require(id);
+        entity.setStatus("已结束");
+        entity.setUpdatedAt(LocalDateTime.now());
+        sessionRepository.save(entity);
+        return toView(entity);
+    }
+
+    @Transactional
+    public void delete(String id) {
+        ChatSessionEntity entity = require(id);
+        messageRepository.deleteBySessionId(id);
+        sessionRepository.delete(entity);
+        auditService.success("删除会话", entity.getTitle(), "会话", id);
+    }
+
+    /* ============================================================
+     * 非流式回复
+     * ============================================================ */
+
+    /** 非流式回复：先落用户消息，再调用模型，最后落助手消息，避免长事务占住连接 */
+    public ChatDtos.ReplyView send(String sessionId, String content) {
+        ChatSessionEntity session = require(sessionId);
+        String question = content == null ? "" : content.trim();
+        if (question.isEmpty()) {
+            throw BizException.badRequest("消息内容不能为空");
+        }
+        appendMessage(sessionId, "user", question, 0, 0);
+        ChatSessionEntity updated = touch(session, question);
+
+        ModelDtos.ChatResult result = modelRouterService.chat(
+                updated.getModelId(), systemPromptOf(updated), question,
+                readList(updated.getKbIdsJson()), 5, null, null);
+        ChatMessageEntity assistant = appendMessage(sessionId, "assistant", result.content(),
+                result.usage() == null ? 0 : result.usage().totalTokens(), result.latencyMs());
+        return new ChatDtos.ReplyView(sessionId, toMessageView(assistant),
+                assistant.getTokens(), assistant.getLatencyMs());
+    }
+
+    /* ============================================================
+     * 流式回复
+     * ============================================================ */
+
+    /** SSE 流式回复：异步执行模型调用，逐段推送事件 */
+    public SseEmitter stream(ChatDtos.StreamRequest request) {
+        // 异步线程取不到 ThreadLocal 操作人，这里先捕获
+        String actor = ActorContext.get();
+        SseEmitter emitter = new SseEmitter(120_000L);
+        chatExecutor.execute(() -> doStream(actor, request, emitter));
+        return emitter;
+    }
+
+    private void doStream(String actor, ChatDtos.StreamRequest request, SseEmitter emitter) {
+        try {
+            ChatSessionEntity session = resolveStreamSession(actor, request);
+            emitter.send(SseEmitter.event().name("start")
+                    .data(Map.of("sessionId", session.getId(), "title", session.getTitle()),
+                            MediaType.APPLICATION_JSON));
+
+            String question = request.content().trim();
+            appendMessage(session.getId(), "user", question, 0, 0);
+            ChatSessionEntity updated = touch(session, question);
+
+            ModelDtos.ChatResult result = modelRouterService.chat(
+                    updated.getModelId(), systemPromptOf(updated), question,
+                    readList(updated.getKbIdsJson()), 5, null, null);
+            appendMessage(updated.getId(), "assistant", result.content(),
+                    result.usage() == null ? 0 : result.usage().totalTokens(), result.latencyMs());
+
+            Map<String, Object> chunk = new LinkedHashMap<>();
+            chunk.put("content", result.content());
+            emitter.send(SseEmitter.event().name("delta").data(chunk, MediaType.APPLICATION_JSON));
+
+            Map<String, Object> done = new LinkedHashMap<>();
+            done.put("sessionId", updated.getId());
+            done.put("tokens", result.usage() == null ? 0 : result.usage().totalTokens());
+            done.put("latencyMs", result.latencyMs());
+            done.put("model", result.modelName());
+            emitter.send(SseEmitter.event().name("done").data(done, MediaType.APPLICATION_JSON));
+            emitter.complete();
+        } catch (Exception e) {
+            log.warn("会话流式回复失败：{}", e.getMessage());
+            try {
+                emitter.send(SseEmitter.event().name("error")
+                        .data(Map.of("message", e.getMessage() == null ? "回复失败" : e.getMessage()),
+                                MediaType.APPLICATION_JSON));
+            } catch (Exception ignored) {
+                // 连接已断开时无需再次发送
+            }
+            emitter.completeWithError(e);
+        }
+    }
+
+    private ChatSessionEntity resolveStreamSession(String actor, ChatDtos.StreamRequest request) {
+        if (request.sessionId() != null && !request.sessionId().isBlank()) {
+            return require(request.sessionId());
+        }
+        ChatSessionEntity entity = new ChatSessionEntity();
+        entity.setId(Ids.next("chat"));
+        entity.setOwner(actor);
+        entity.setStatus("进行中");
+        entity.setCreatedAt(LocalDateTime.now());
+        entity.setUpdatedAt(LocalDateTime.now());
+        applyAgent(entity, request.agentId(), request.agentName());
+        entity.setTitle(defaultIfBlank(entity.getAgentName(), "新会话"));
+        if (request.modelId() != null && !request.modelId().isBlank()) {
+            entity.setModelId(request.modelId().trim());
+        }
+        entity.setKbIdsJson(write(request.knowledgeBaseIds()));
+        return sessionRepository.save(entity);
+    }
+
+    /* ============================================================
+     * 内部工具
+     * ============================================================ */
+
+    private ChatSessionEntity require(String id) {
+        return sessionRepository.findById(id)
+                .orElseThrow(() -> BizException.notFound("会话不存在：" + id));
+    }
+
+    private ChatSessionEntity touch(ChatSessionEntity session, String firstQuestion) {
+        // 仅当这是会话中的第一条用户消息时，用其摘要作为标题
+        if (messageRepository.findBySessionIdOrderByCreatedAtAsc(session.getId()).size() == 1) {
+            session.setTitle(firstQuestion.length() > 20 ? firstQuestion.substring(0, 20) : firstQuestion);
+        }
+        session.setUpdatedAt(LocalDateTime.now());
+        session.setStatus("进行中");
+        return sessionRepository.save(session);
+    }
+
+    private ChatMessageEntity appendMessage(String sessionId, String role, String content,
+                                            int tokens, long latencyMs) {
+        ChatMessageEntity entity = new ChatMessageEntity();
+        entity.setId(Ids.next("msg"));
+        entity.setSessionId(sessionId);
+        entity.setRole(role);
+        entity.setContent(content);
+        entity.setTokens(tokens);
+        entity.setLatencyMs(latencyMs);
+        entity.setCreatedAt(LocalDateTime.now());
+        return messageRepository.save(entity);
+    }
+
+    private void applyAgent(ChatSessionEntity entity, String agentId, String agentName) {
+        if (agentId == null || agentId.isBlank()) {
+            entity.setAgentName(defaultIfBlank(agentName, "通用助手"));
+            return;
+        }
+        AgentEntity agent = agentRepository.findById(agentId)
+                .orElseThrow(() -> BizException.notFound("智能体不存在：" + agentId));
+        entity.setAgentId(agent.getId());
+        entity.setAgentName(agent.getName());
+        if (entity.getModelId() == null || entity.getModelId().isBlank()) {
+            entity.setModelId(agent.getModelId());
+        }
+        if (entity.getKbIdsJson() == null || entity.getKbIdsJson().isBlank()) {
+            entity.setKbIdsJson(agent.getKnowledgeIdsJson());
+        }
+    }
+
+    private String systemPromptOf(ChatSessionEntity session) {
+        if (session.getAgentId() == null || session.getAgentId().isBlank()) {
+            return DEFAULT_SYSTEM_PROMPT;
+        }
+        return agentRepository.findById(session.getAgentId())
+                .map(AgentEntity::getPrompt)
+                .filter(prompt -> prompt != null && !prompt.isBlank())
+                .orElse(DEFAULT_SYSTEM_PROMPT);
+    }
+
+    private ChatDtos.SessionView toView(ChatSessionEntity entity) {
+        List<ChatDtos.MessageView> messages = messageRepository
+                .findBySessionIdOrderByCreatedAtAsc(entity.getId()).stream()
+                .map(this::toMessageView).toList();
+        return new ChatDtos.SessionView(entity.getId(), entity.getAgentId(), entity.getAgentName(),
+                entity.getTitle(),
+                entity.getUpdatedAt() == null ? "" : entity.getUpdatedAt().format(TIME_FMT),
+                entity.getStatus(), messages);
+    }
+
+    private ChatDtos.MessageView toMessageView(ChatMessageEntity entity) {
+        return new ChatDtos.MessageView(entity.getRole(), entity.getContent(),
+                entity.getCreatedAt() == null ? "" : entity.getCreatedAt().format(TIME_FMT));
+    }
+
+    private List<String> readList(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            return objectMapper.readValue(json, new TypeReference<List<String>>() {
+            });
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
+    private String write(List<String> values) {
+        try {
+            return objectMapper.writeValueAsString(values == null ? List.of() : values);
+        } catch (Exception e) {
+            return "[]";
+        }
+    }
+
+    private String defaultIfBlank(String value, String fallback) {
+        return value == null || value.isBlank() ? fallback : value.trim();
+    }
+}

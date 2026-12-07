@@ -58,10 +58,22 @@ public class WorkflowController {
         return ApiResult.ok(workflowService.save(id, request));
     }
 
-    /** 发布上线 */
+    /** 提交审核：进入待审核并生成审批单 */
+    @PostMapping("/{id}/submit")
+    public ApiResult<WorkflowCardDto> submit(@PathVariable String id) {
+        return ApiResult.ok(workflowService.submitReview(id));
+    }
+
+    /** 发布上线：审批通过进入灰度后全量发布 */
     @PostMapping("/{id}/publish")
     public ApiResult<WorkflowCardDto> publish(@PathVariable String id) {
         return ApiResult.ok(workflowService.publish(id));
+    }
+
+    /** 下线：停止对外提供服务 */
+    @PostMapping("/{id}/offline")
+    public ApiResult<WorkflowCardDto> offline(@PathVariable String id) {
+        return ApiResult.ok(workflowService.offline(id));
     }
 
     /** DSL 预校验：不落库，返回错误、警告、节点数与拓扑顺序 */

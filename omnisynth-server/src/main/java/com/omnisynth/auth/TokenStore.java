@@ -1,79 +1,65 @@
 package com.omnisynth.auth;
 
-import com.omnisynth.config.OmniProperties;
 import jakarta.annotation.PreDestroy;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
 import java.util.Map;
-import java.util.Optional;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 登录令牌存储。
+ * 令牌吊销名单。
  *
- * <p>单实例内存实现，满足二期首批联调与演示；生产多实例部署时替换为 Redis
- * （Key: omni:token:{token}，TTL 与 token-ttl-minutes 对齐），接口保持不变。</p>
+ * <p>JWT 本身无状态，无法在服务端主动失效。为支持「退出登录」「踢下线」
+ * 等安全动作，这里保存已吊销令牌的 jti 与过期时间，鉴权时先查名单再放行。
+ * 单实例内存实现，过期项定时清理；多实例部署时应替换为 Redis 共享存储。</p>
  */
 @Component
 public class TokenStore {
 
-    private final Map<String, Session> sessions = new ConcurrentHashMap<>();
-    private final OmniProperties properties;
-    /** 定时清理过期令牌，避免内存随登录次数持续增长 */
+    /** jti → 令牌过期时间，过期后自然移除 */
+    private final Map<String, LocalDateTime> revoked = new ConcurrentHashMap<>();
+
     private final ScheduledExecutorService cleaner = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "omni-token-cleaner");
         t.setDaemon(true);
         return t;
     });
 
-    public TokenStore(OmniProperties properties) {
-        this.properties = properties;
+    public TokenStore() {
         cleaner.scheduleAtFixedRate(this::evictExpired, 5, 5, TimeUnit.MINUTES);
     }
 
-    /** 令牌对应会话信息 */
-    public record Session(String userId, String name, String role, LocalDateTime expiresAt) {
+    /** 吊销令牌：记录 jti，直到原令牌过期 */
+    public void revoke(String jti, LocalDateTime expiresAt) {
+        if (jti == null || jti.isBlank()) {
+            return;
+        }
+        revoked.put(jti, expiresAt == null ? LocalDateTime.now() : expiresAt);
     }
 
-    /** 签发令牌，返回明文 Token 供前端保存 */
-    public String issue(UserEntity user) {
-        String token = UUID.randomUUID().toString().replace("-", "");
-        LocalDateTime expiresAt = LocalDateTime.now()
-                .plusMinutes(properties.getAuth().getTokenTtlMinutes());
-        Session session = new Session(user.getId(), user.getName(), user.getRole(), expiresAt);
-        sessions.put(token, session);
-        return token;
-    }
-
-    public Optional<Session> resolve(String token) {
-        if (token == null || token.isBlank()) {
-            return Optional.empty();
+    /** 判断令牌是否已被吊销 */
+    public boolean isRevoked(String jti) {
+        if (jti == null || jti.isBlank()) {
+            return false;
         }
-        Session session = sessions.get(token);
-        if (session == null) {
-            return Optional.empty();
+        LocalDateTime expiresAt = revoked.get(jti);
+        if (expiresAt == null) {
+            return false;
         }
-        if (session.expiresAt().isBefore(LocalDateTime.now())) {
-            sessions.remove(token);
-            return Optional.empty();
+        if (expiresAt.isBefore(LocalDateTime.now())) {
+            revoked.remove(jti);
+            return false;
         }
-        return Optional.of(session);
-    }
-
-    public void revoke(String token) {
-        if (token != null) {
-            sessions.remove(token);
-        }
+        return true;
     }
 
     private void evictExpired() {
         LocalDateTime now = LocalDateTime.now();
-        sessions.entrySet().removeIf(entry -> entry.getValue().expiresAt().isBefore(now));
+        revoked.entrySet().removeIf(entry -> entry.getValue().isBefore(now));
     }
 
     @PreDestroy

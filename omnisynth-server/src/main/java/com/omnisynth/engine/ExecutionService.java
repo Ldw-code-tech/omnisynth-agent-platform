@@ -566,6 +566,55 @@ public class ExecutionService {
                 hitl.map(this::toHitl).orElse(null));
     }
 
+    /**
+     * 执行回放。
+     *
+     * <p>返回执行时冻结的 DSL 快照与按序节点轨迹，即使流程后续被修改，
+     * 也能完整复现当时的执行路径与节点输出。</p>
+     */
+    @Transactional(readOnly = true)
+    public ExecutionDtos.ReplayView replay(String executionId) {
+        ExecutionEntity execution = executionRepository.findById(executionId)
+                .orElseThrow(() -> BizException.notFound("执行记录不存在：" + executionId));
+        List<ExecutionDtos.ReplayNode> nodes = nodeRepository.findByExecutionIdOrderBySeqAsc(executionId)
+                .stream()
+                .map(node -> new ExecutionDtos.ReplayNode(
+                        node.getNodeId(),
+                        node.getNodeType(),
+                        node.getNodeLabel(),
+                        node.getSeq(),
+                        node.getStatus(),
+                        format(node.getStartedAt()),
+                        format(node.getFinishedAt()),
+                        node.getDurationMs(),
+                        node.getRetryCount(),
+                        node.getErrorMessage(),
+                        parseJson(node.getOutputJson())))
+                .toList();
+        return new ExecutionDtos.ReplayView(
+                execution.getId(),
+                execution.getWorkflowId(),
+                execution.getWorkflowName(),
+                execution.getStatus(),
+                execution.getInitiator(),
+                format(execution.getStartedAt()),
+                format(execution.getFinishedAt()),
+                execution.getDurationMs(),
+                parseJson(execution.getDslJson()),
+                nodes);
+    }
+
+    private JsonNode parseJson(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readTree(json);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** 执行列表：支持按工作流、状态与「只看我的」筛选 */
     @Transactional(readOnly = true)
     public List<ExecutionDtos.ExecutionDto> list(String workflowId, String status, boolean mine, String actor) {

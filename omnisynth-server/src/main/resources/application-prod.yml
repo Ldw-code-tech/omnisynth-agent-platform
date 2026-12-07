@@ -28,13 +28,28 @@ spring:
       pool-name: omnisynth-hikari
   jpa:
     hibernate:
-      # 首次部署用 update 自动建表；DBA 审核 DDL 后可改为 validate 锁定表结构
-      ddl-auto: ${JPA_DDL_AUTO:update}
+      # 表结构由 Flyway 迁移脚本管理，应用不再自动改表；
+      # DBA 完成实体与表结构核对后，可将 JPA_DDL_AUTO 设为 validate 作为发布门禁
+      ddl-auto: ${JPA_DDL_AUTO:none}
     open-in-view: false
     show-sql: false
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    baseline-version: 0
+    locations: classpath:db/migration
   h2:
     console:
       enabled: false
+
+# 生产态强制开启鉴权；如确需应急放行，显式设置 OMNI_AUTH_ENABLED=false
+omnisynth:
+  auth:
+    enabled: ${OMNI_AUTH_ENABLED:true}
+  mcp:
+    # 生产环境禁止访问私网 / 回环地址，防止 SSRF
+    allow-private-hosts: ${OMNI_MCP_ALLOW_PRIVATE_HOSTS:false}
+    allow-real-calls: ${OMNI_MCP_ALLOW_REAL:true}
 
 logging:
   level:

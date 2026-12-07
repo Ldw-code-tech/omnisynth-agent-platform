@@ -1,5 +1,7 @@
 package com.omnisynth.seed;
 
+import com.omnisynth.agent.AgentEntity;
+import com.omnisynth.agent.AgentRepository;
 import com.omnisynth.auth.PasswordHasher;
 import com.omnisynth.auth.UserEntity;
 import com.omnisynth.auth.UserRepository;
@@ -50,12 +52,14 @@ public class DataInitializer implements CommandLineRunner {
     private final McpGatewayService mcpGatewayService;
     private final LlmModelRepository llmModelRepository;
     private final ModelRouterService modelRouterService;
+    private final AgentRepository agentRepository;
 
     public DataInitializer(UserRepository userRepository, WorkflowRepository workflowRepository,
                            WorkflowDslService dslService, PasswordHasher passwordHasher,
                            KnowledgeBaseRepository knowledgeBaseRepository, KnowledgeService knowledgeService,
                            McpServiceRepository mcpServiceRepository, McpGatewayService mcpGatewayService,
-                           LlmModelRepository llmModelRepository, ModelRouterService modelRouterService) {
+                           LlmModelRepository llmModelRepository, ModelRouterService modelRouterService,
+                           AgentRepository agentRepository) {
         this.userRepository = userRepository;
         this.workflowRepository = workflowRepository;
         this.dslService = dslService;
@@ -66,15 +70,20 @@ public class DataInitializer implements CommandLineRunner {
         this.mcpGatewayService = mcpGatewayService;
         this.llmModelRepository = llmModelRepository;
         this.modelRouterService = modelRouterService;
+        this.agentRepository = agentRepository;
     }
 
     @Override
     @Transactional
     public void run(String... args) {
-        // 账号与工作流仅在空库时初始化，避免覆盖已有演示数据
-        if (userRepository.count() == 0) {
+        // 全新库才初始化账号、工作流与模型台账；管理员移除内置模型后不会被重新种入
+        boolean freshDatabase = userRepository.count() == 0;
+        if (freshDatabase) {
             seedUsers();
             seedWorkflows();
+        }
+        if (agentRepository.count() == 0) {
+            seedAgents();
         }
         // 知识库与 MCP 服务按各自表是否为空独立初始化，保证二期升级可增量补齐种子数据
         if (knowledgeBaseRepository.count() == 0) {
@@ -83,8 +92,8 @@ public class DataInitializer implements CommandLineRunner {
         if (mcpServiceRepository.count() == 0) {
             seedMcp();
         }
-        // P2-D 模型台账：按表是否为空独立初始化
-        if (llmModelRepository.count() == 0) {
+        // P2-D 模型台账：仅随全新库初始化，避免删除内置模型后被重新种入
+        if (freshDatabase) {
             seedModels();
         }
         // P2-B / P2-C 增强：为存量数据补齐切片向量与工具入参 Schema（幂等）
@@ -93,8 +102,8 @@ public class DataInitializer implements CommandLineRunner {
         if (embedded > 0 || schemas > 0) {
             log.info("增强数据补齐完成：{} 个切片向量 / {} 个工具 Schema", embedded, schemas);
         }
-        log.info("种子数据检查完成：{} 个用户 / {} 条工作流 / {} 个知识库 / {} 个 MCP 服务 / {} 个模型",
-                userRepository.count(), workflowRepository.count(),
+        log.info("种子数据检查完成：{} 个用户 / {} 条工作流 / {} 个智能体 / {} 个知识库 / {} 个 MCP 服务 / {} 个模型",
+                userRepository.count(), workflowRepository.count(), agentRepository.count(),
                 knowledgeBaseRepository.count(), mcpServiceRepository.count(), llmModelRepository.count());
     }
 
@@ -580,6 +589,47 @@ public class DataInitializer implements CommandLineRunner {
                 "POST", "{\"ticket_id\":\"TK-7781\",\"result\":\"已恢复\"}");
         mcpGatewayService.seedTool("mcp-6", "list_my_tickets", "查询我的待处理工单",
                 "GET", "{\"status\":\"open\"}");
+    }
+
+    /**
+     * 智能体种子：以已建工作流为骨架生成一一对应的智能体。
+     *
+     * <p>「流程即智能体」口径下，智能体与工作流共享名称、归属、优先级与状态，
+     * 避免两套台账口径漂移；工作台配置先给空值，由使用方在界面上补充。</p>
+     */
+    private void seedAgents() {
+        int index = 1;
+        for (WorkflowEntity wf : workflowRepository.findAll()) {
+            AgentEntity agent = new AgentEntity();
+            agent.setId("agent-" + index);
+            agent.setName(wf.getName());
+            agent.setDomain(wf.getDomain());
+            agent.setGroup(wf.getDomain());
+            agent.setForm("流程执行型");
+            agent.setOwner(wf.getOwner());
+            agent.setPriority(wf.getPriority());
+            agent.setStatus(wf.getStatus());
+            agent.setVersion(wf.getVersion());
+            agent.setDescription(wf.getDescription());
+            agent.setHitl(wf.isHitl());
+            agent.setCalls(wf.getRuns());
+            agent.setSuccessRate(wf.getSuccessRate());
+            agent.setSatisfaction(95.0);
+            agent.setInputsJson("[{\"name\":\"task_input\",\"type\":\"string\",\"required\":true,"
+                    + "\"desc\":\"业务任务描述或待处理内容\"}]");
+            agent.setCapabilitiesJson("[\"自然语言理解\",\"业务规则校验\",\"结构化结果输出\"]");
+            agent.setWorkflowId(wf.getId());
+            agent.setVisibleToJson("[\"全员\"]");
+            agent.setUsageScopesJson("[\"角色/部门/个人\"]");
+            agent.setManageScopesJson("[\"平台管理员/Owner\"]");
+            agent.setToolsJson("[]");
+            agent.setKnowledgeIdsJson("[]");
+            agent.setTenantId(wf.getTenantId());
+            agent.setCreatedAt(LocalDateTime.now());
+            agent.setUpdatedAt(LocalDateTime.now());
+            agentRepository.save(agent);
+            index++;
+        }
     }
 
     /** 构造节点：坐标按 index 横向排布 */

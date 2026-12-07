@@ -62,6 +62,7 @@ public class McpGatewayService {
     private final HttpClient httpClient;
     private final SecretResolver secretResolver;
     private final McpSchemaValidator schemaValidator;
+    private final com.omnisynth.wecom.WeComClient weComClient;
 
     /** 滑动窗口限流数据：服务 ID → 最近 1 秒的调用时间戳 */
     private final ConcurrentHashMap<String, Deque<Long>> rateWindows = new ConcurrentHashMap<>();
@@ -76,7 +77,8 @@ public class McpGatewayService {
                              OmniProperties properties,
                              ObjectMapper objectMapper,
                              SecretResolver secretResolver,
-                             McpSchemaValidator schemaValidator) {
+                             McpSchemaValidator schemaValidator,
+                             com.omnisynth.wecom.WeComClient weComClient) {
         this.serviceRepository = serviceRepository;
         this.toolRepository = toolRepository;
         this.auditService = auditService;
@@ -84,6 +86,7 @@ public class McpGatewayService {
         this.objectMapper = objectMapper;
         this.secretResolver = secretResolver;
         this.schemaValidator = schemaValidator;
+        this.weComClient = weComClient;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(properties.getMcp().getCallTimeoutMs()))
                 .build();
@@ -146,6 +149,65 @@ public class McpGatewayService {
         return toServiceView(entity);
     }
 
+    /** 更新服务配置：接入阶段可反复修改端点与鉴权信息 */
+    @Transactional
+    public McpDtos.ServiceView update(String id, McpDtos.UpdateRequest request) {
+        McpServiceEntity entity = require(id);
+        if (request == null) {
+            throw BizException.badRequest("更新内容不能为空");
+        }
+        if (request.name() != null && !request.name().isBlank()
+                && !request.name().trim().equals(entity.getName())) {
+            String name = request.name().trim();
+            if (serviceRepository.existsByName(name)) {
+                throw BizException.conflict("MCP 服务名称已存在：" + name);
+            }
+            entity.setName(name);
+        }
+        if (request.system() != null && !request.system().isBlank()) {
+            entity.setSystem(request.system().trim());
+        }
+        if (request.transport() != null && !request.transport().isBlank()) {
+            if (!List.of("Streamable HTTP", "SSE", "stdio").contains(request.transport())) {
+                throw BizException.badRequest("不支持的传输协议：" + request.transport());
+            }
+            entity.setTransport(request.transport());
+        }
+        if (request.auth() != null && !request.auth().isBlank()) {
+            if (!List.of("OAuth2", "API Key", "mTLS").contains(request.auth())) {
+                throw BizException.badRequest("不支持的鉴权方式：" + request.auth());
+            }
+            entity.setAuth(request.auth());
+        }
+        if (request.endpoint() != null) {
+            entity.setEndpoint(request.endpoint().trim());
+        }
+        if (request.secretRef() != null) {
+            entity.setSecretRef(request.secretRef().trim());
+        }
+        if (request.description() != null) {
+            entity.setDescription(request.description().trim());
+        }
+        entity.setUpdatedAt(LocalDateTime.now());
+        serviceRepository.save(entity);
+        auditService.success("更新 MCP 服务", entity.getName(), "MCP服务",
+                entity.getSystem() + " · " + entity.getEndpoint());
+        return toServiceView(entity);
+    }
+
+    /** 删除服务：已上架服务必须先下架，防止工作流引用失效 */
+    @Transactional
+    public List<McpDtos.ServiceView> delete(String id) {
+        McpServiceEntity entity = require(id);
+        if ("已上架".equals(entity.getStatus())) {
+            throw BizException.conflict("服务已上架，请先下架后再删除");
+        }
+        toolRepository.deleteByServiceId(id);
+        serviceRepository.delete(entity);
+        auditService.success("删除 MCP 服务", entity.getName(), "MCP服务", entity.getSystem());
+        return listServices();
+    }
+
     /** 启停服务：已上架后工作流才能引用；已下架拒绝调用 */
     @Transactional
     public McpDtos.ServiceView updateStatus(String id, String status) {
@@ -165,6 +227,124 @@ public class McpGatewayService {
     public List<McpDtos.ToolView> listTools(String serviceId) {
         require(serviceId);
         return toolRepository.findByServiceIdOrderByNameAsc(serviceId).stream().map(this::toToolView).toList();
+    }
+
+    /** 手动登记工具：服务端 tools/list 不可用时，开发者按契约填写工具定义 */
+    @Transactional
+    public McpDtos.ToolView addTool(String serviceId, McpDtos.ToolRequest request) {
+        McpServiceEntity service = require(serviceId);
+        if (request == null || request.name() == null || request.name().isBlank()) {
+            throw BizException.badRequest("工具名称不能为空");
+        }
+        String name = request.name().trim();
+        if (toolRepository.findByServiceIdAndName(serviceId, name).isPresent()) {
+            throw BizException.conflict("工具已存在：" + name);
+        }
+        String sample = request.sample() == null || request.sample().isBlank() ? "{}" : request.sample().trim();
+        String schema = request.inputSchema() == null || request.inputSchema().isBlank()
+                ? schemaValidator.inferSchema(sample) : request.inputSchema().trim();
+
+        McpToolEntity tool = new McpToolEntity();
+        tool.setId(Ids.next("tool"));
+        tool.setServiceId(serviceId);
+        tool.setName(name);
+        tool.setDescription(defaultIfBlank(request.description(), "开发者登记工具"));
+        tool.setMethod(defaultIfBlank(request.method(), "POST"));
+        tool.setSampleJson(sample);
+        tool.setInputSchema(schema);
+        tool.setEnabled(request.enabled() == null || request.enabled());
+        toolRepository.save(tool);
+        refreshToolCount(serviceId);
+        auditService.success("登记 MCP 工具", service.getName(), "MCP服务", name);
+        return toToolView(tool);
+    }
+
+    /**
+     * 从真实 MCP 服务端同步 tools/list。
+     *
+     * <p>仅支持真实 HTTP 端点；mock 端点没有工具定义，返回明确的配置错误。
+     * 同步时按工具名幂等 upsert，已存在的工具更新描述与 Schema，不删除本地工具。</p>
+     */
+    public List<McpDtos.ToolView> syncTools(String serviceId) {
+        McpServiceEntity service = require(serviceId);
+        String endpoint = service.getEndpoint();
+        boolean mock = endpoint == null || endpoint.isBlank()
+                || endpoint.startsWith("mock://")
+                || !properties.getMcp().isAllowRealCalls();
+        if (mock) {
+            throw BizException.conflict("当前为 mock 端点或未开启真实调用，无法同步工具清单");
+        }
+        validateEndpoint(endpoint);
+        Map<String, Object> envelope = new LinkedHashMap<>();
+        envelope.put("jsonrpc", "2.0");
+        envelope.put("id", Ids.next("tools"));
+        envelope.put("method", "tools/list");
+        envelope.put("params", Map.of());
+        try {
+            HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(endpoint))
+                    .timeout(Duration.ofMillis(properties.getMcp().getCallTimeoutMs()))
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(
+                            objectMapper.writeValueAsString(envelope), StandardCharsets.UTF_8));
+            applyAuthHeader(builder, service);
+            HttpResponse<String> response = httpClient.send(builder.build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() >= 400) {
+                throw new BizException(502, "服务端返回 HTTP " + response.statusCode());
+            }
+            JsonNode root = objectMapper.readTree(response.body());
+            if (root.hasNonNull("error")) {
+                throw new BizException(502, "服务端返回错误：" + root.get("error"));
+            }
+            JsonNode tools = root.path("result").path("tools");
+            if (!tools.isArray()) {
+                tools = root.path("tools");
+            }
+            if (!tools.isArray() || tools.isEmpty()) {
+                throw new BizException(502, "服务端未返回工具定义（result.tools 为空）");
+            }
+            int synced = 0;
+            for (JsonNode node : tools) {
+                String name = node.path("name").asText("");
+                if (name.isBlank()) {
+                    continue;
+                }
+                McpToolEntity tool = toolRepository.findByServiceIdAndName(serviceId, name)
+                        .orElseGet(() -> {
+                            McpToolEntity created = new McpToolEntity();
+                            created.setId(Ids.next("tool"));
+                            created.setServiceId(serviceId);
+                            created.setName(name);
+                            created.setMethod("POST");
+                            created.setSampleJson("{}");
+                            created.setEnabled(true);
+                            return created;
+                        });
+                tool.setDescription(node.path("description").asText(""));
+                JsonNode schema = node.path("inputSchema");
+                tool.setInputSchema(schema.isMissingNode() || schema.isNull()
+                        ? "{\"type\":\"object\"}" : objectMapper.writeValueAsString(schema));
+                toolRepository.save(tool);
+                synced++;
+            }
+            refreshToolCount(serviceId);
+            auditService.success("同步 MCP 工具", service.getName(), "MCP服务", "同步 " + synced + " 个工具");
+            return listTools(serviceId);
+        } catch (BizException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new BizException(502, "同步工具清单失败：" + e.getMessage());
+        }
+    }
+
+    /** 维护服务工具数量，列表与统计直接读取 */
+    private void refreshToolCount(String serviceId) {
+        serviceRepository.findById(serviceId).ifPresent(service -> {
+            service.setToolCount((int) toolRepository.countByServiceId(serviceId));
+            service.setUpdatedAt(LocalDateTime.now());
+            serviceRepository.save(service);
+        });
     }
 
     /** 网关总览指标 */
@@ -393,6 +573,10 @@ public class McpGatewayService {
         if ("SSE".equalsIgnoreCase(transport)) {
             throw new BizException(501, "SSE 传输需专用长连接管理，当前网关暂未启用");
         }
+        // 企业微信走应用 API 直连，不使用 MCP 端点
+        if ("wecom".equalsIgnoreCase(service.getCode())) {
+            return callWeCom(service, tool, params, traceId);
+        }
         String endpoint = service.getEndpoint();
         boolean mock = endpoint == null || endpoint.isBlank()
                 || endpoint.startsWith("mock://")
@@ -401,6 +585,59 @@ public class McpGatewayService {
             return mockResult(service, tool, params, traceId);
         }
         return realCall(service, tool, params, traceId);
+    }
+
+    /**
+     * 企业微信应用 API 直连。
+     *
+     * <p>支持文本 / Markdown 消息、成员信息与部门列表；未配置凭证时直接报错，
+     * 不再返回「演示成功」，保证调用结果真实可信。</p>
+     */
+    private Object callWeCom(McpServiceEntity service, String tool, Map<String, Object> params, String traceId) {
+        if (!weComClient.isConfigured()) {
+            throw new BizException(503, "企业微信应用未配置，请设置 OMNI_WECOM_CORP_ID / "
+                    + "OMNI_WECOM_AGENT_ID / OMNI_WECOM_SECRET");
+        }
+        Map<String, Object> raw;
+        switch (tool) {
+            case "send_text_message" -> raw = weComClient.sendText(
+                    textParam(params, "to_user", "touser", "user"),
+                    textParam(params, "content", "text"));
+            case "send_markdown_message" -> raw = weComClient.sendMarkdown(
+                    textParam(params, "to_user", "touser", "user"),
+                    textParam(params, "content", "text"));
+            case "get_user_info" -> raw = weComClient.getUser(
+                    textParam(params, "user_id", "userid", "to_user"));
+            case "list_departments" -> raw = weComClient.listDepartments();
+            default -> throw new BizException(501, "企业微信应用 API 暂不支持工具「" + tool
+                    + "」，当前仅开放应用消息与通讯录能力");
+        }
+        Map<String, Object> content = new LinkedHashMap<>();
+        content.put("type", "text");
+        content.put("text", "企业微信「" + tool + "」调用成功");
+        content.put("json", raw);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("content", List.of(content));
+        result.put("isError", false);
+
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("jsonrpc", "2.0");
+        root.put("id", traceId);
+        root.put("mode", "wecom");
+        root.put("result", result);
+        return root;
+    }
+
+    /** 读取字符串参数，支持多个别名 */
+    private String textParam(Map<String, Object> params, String... keys) {
+        for (String key : keys) {
+            Object value = params.get(key);
+            if (value != null && !String.valueOf(value).isBlank()) {
+                return String.valueOf(value);
+            }
+        }
+        throw BizException.badRequest("参数缺失：" + String.join("/", keys));
     }
 
     /** 内置演示响应：生成与真实 MCP 一致的 result.content 结构 */

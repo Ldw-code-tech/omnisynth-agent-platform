@@ -1,0 +1,101 @@
+package com.omnisynth.agent;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 智能体接口的请求与响应模型。
+ */
+public final class AgentDtos {
+
+    private AgentDtos() {
+    }
+
+    /** 智能体视图：字段与前端 Agent 类型保持一致 */
+    public record AgentView(
+            String id,
+            String name,
+            String domain,
+            String group,
+            String form,
+            String owner,
+            String priority,
+            String status,
+            String version,
+            String description,
+            boolean hitl,
+            long calls,
+            double successRate,
+            double satisfaction,
+            String updatedAt,
+            List<Map<String, Object>> inputs,
+            List<String> capabilities,
+            String workflowId,
+            List<String> visibleTo,
+            List<String> usageScopes,
+            List<String> manageScopes,
+            String prompt,
+            String modelId,
+            List<String> tools,
+            List<String> knowledgeIds,
+            boolean favorite
+    ) {
+    }
+
+    /** 新建或更新智能体请求；字段均可省略，服务端按默认值补齐 */
+    public record AgentRequest(
+            @NotBlank @Size(max = 120) String name,
+            @Size(max = 80) String domain,
+            @Size(max = 80) String group,
+            @Size(max = 30) String form,
+            @Size(max = 40) String owner,
+            @Size(max = 4) String priority,
+            @Size(max = 500) String description,
+            Boolean hitl,
+            @Size(max = 64) String workflowId,
+            List<Map<String, Object>> inputs,
+            List<String> capabilities,
+            List<String> visibleTo,
+            List<String> usageScopes,
+            List<String> manageScopes,
+            String prompt,
+            @Size(max = 120) String modelId,
+            List<String> tools,
+            List<String> knowledgeIds
+    ) {
+    }
+
+    /** 对话创建：一条消息 */
+    public record DialogueMessage(String role, String content) {
+    }
+
+    /** 对话创建请求：指定平台已接入的模型与多轮对话 */
+    public record DialogueRequest(String modelId, List<DialogueMessage> messages) {
+    }
+
+    /** 模型理解后生成的智能体草稿 */
+    public record DialogueDraft(
+            String name,
+            String domain,
+            String group,
+            String form,
+            String priority,
+            String description,
+            String prompt,
+            List<String> capabilities,
+            List<String> tools,
+            Boolean hitl
+    ) {
+    }
+
+    /** 对话结果：自然语言回复 + 可选草稿 */
+    public record DialogueResult(String reply, boolean ready, DialogueDraft draft, String modelId) {
+    }
+
+    /** 列表统计 */
+    public record StatsView(long total, long online, long gray, long pending, long draft) {
+    }
+}

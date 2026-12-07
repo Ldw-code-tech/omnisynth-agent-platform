@@ -3,9 +3,9 @@
     智能体详情
     页面职责：展示单个智能体的概览、输入输出、权限与版本历史，并提供订阅/试用/进工作台入口。
     用户场景：业务人员从广场进入，确认能力与风险后订阅或试用；开发者进入工作台继续编排。
-    数据来源：src/api 的 api.getAgent、api.favorites（读），api.toggleFavorite（写）；试用回答为前端模拟。
+    数据来源：api.getAgent、api.favorites（读），api.toggleFavorite（写）；试用回答来自后端会话与模型路由。
     权限与路由：路由 /square/:id，meta.module = 'square'；进工作流额外校验 user.canAccess('create')。
-    一期边界：版本历史与试用回答为静态/模拟数据，未接真实运行引擎与版本接口。
+    一期边界：智能体历史版本链接口尚未提供，仅展示当前生效版本。
   -->
   <div class="agent-detail">
     <!-- 用户场景：从广场点入详情，先看「能不能用、怎么用、谁负责」，再决定订阅 / 试用 / 进工作台 -->
@@ -138,7 +138,7 @@
                 <div class="sec-title mt16">输出示例</div>
                 <pre class="code-block">{{ outputExample }}</pre>
                 <div class="small muted mt8">
-                  开发逻辑：输出遵循平台统一响应包，citations 字段用于前端展示引用溯源，trace_id 用于审计与排障。
+                  输出遵循平台统一响应包；hitl_required 标识该动作是否需要人工确认后执行。
                 </div>
               </div>
             </a-tab-pane>
@@ -170,7 +170,7 @@
 
             <a-tab-pane key="versions" title="版本历史">
               <div class="tab-body">
-                <!-- 静态版本记录：接入真实后端后替换为 api.listVersions(agentId) -->
+                <!-- 版本记录：当前生效版本来自 AgentView -->
                 <a-timeline>
                   <a-timeline-item
                     v-for="v in versionHistory"
@@ -196,11 +196,11 @@
             <div class="panel-h">
               <b>在线试用</b>
               <span class="chip" :class="agent.status === '已上线' ? 'success' : 'warning'">
-                {{ agent.status === '已上线' ? '可直接试用' : '演示环境' }}
+                {{ agent.status === '已上线' ? '可直接试用' : '未上线' }}
               </span>
             </div>
             <div class="panel-b">
-              <div class="small muted mb8">演示环境：回答由前端模拟生成，Token / 耗时为占位数据。</div>
+              <div class="small muted mb8">试用会创建真实会话，回答与 Token / 耗时均由模型路由返回。</div>
               <a-textarea
                 v-model="trialInput"
                 :rows="4"
@@ -213,19 +213,13 @@
               </a-button>
 
               <div v-if="trialAnswer" class="trial-answer">
-                <div class="ta-head"><icon-message /> 模拟回答</div>
+                <div class="ta-head"><icon-message /> 智能体回答</div>
                 <div class="ta-body">{{ trialAnswer }}</div>
-                <div class="chips mt8">
-                  <span v-for="(c, i) in trialCitations" :key="c" class="chip primary">
-                    [{{ i + 1 }}] {{ c }}
-                  </span>
-                </div>
               </div>
 
               <div class="trial-meta">
                 <span>Token <b class="mono">{{ trialTokens }}</b></span>
                 <span>耗时 <b class="mono">{{ trialElapsed }} ms</b></span>
-                <span class="muted">演示值</span>
               </div>
             </div>
 
@@ -253,10 +247,10 @@
  * 智能体详情
  * 用户场景：业务人员从广场进入，确认智能体的能力、权限与风险后订阅或直接试用；
  * 开发者可从「进入工作台」继续编排，审批人重点关注 HITL 与版本记录。
- * 数据来源：api.getAgent / api.favorites / api.toggleFavorite（一期 Mock，二期替换 HTTP）。
- * 边界：试用回答与版本记录为前端模拟数据，不落库、不计入真实调用指标。
+ * 数据来源：api.getAgent / api.favorites / api.toggleFavorite，试用走 api.startSession + api.chatReply。
+ * 边界：历史版本链接口尚未提供，仅展示当前生效版本。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import {
@@ -287,18 +281,16 @@ const favorite = computed(() => !!agent.value && favorites.value.includes(agent.
 const trialPanel = ref<HTMLElement | null>(null)
 /** 试用输入内容 */
 const trialInput = ref('')
-/** 模拟调用进行中：控制按钮 loading */
+/** 试用进行中：控制按钮 loading */
 const trialLoading = ref(false)
-/** 模拟回答文本 */
+/** 智能体回答文本 */
 const trialAnswer = ref('')
-/** 模拟 Token 消耗，仅供演示 */
+/** 后端返回的真实 Token 用量 */
 const trialTokens = ref(0)
-/** 模拟耗时（毫秒） */
+/** 后端返回的真实耗时（毫秒） */
 const trialElapsed = ref(0)
-/** 模拟调用定时器：组件卸载时清理，避免回调在销毁后仍执行 */
-let trialTimer: number | undefined
 
-/** 版本记录结构：一期为静态演示数据；真实环境由后端版本链接口下发 */
+/** 版本记录结构：当前版本由 AgentView 提供 */
 interface VersionRecord {
   version: string
   time: string
@@ -307,39 +299,14 @@ interface VersionRecord {
   current?: boolean
 }
 
-/** 版本历史：从当前版本向前回溯小版本，拼出最多 3 条记录 */
+/** 版本历史：仅展示后端当前生效版本，历史版本链接口尚未提供 */
 const versionHistory = computed<VersionRecord[]>(() => {
   const a = agent.value
   if (!a) return []
-  const parts = a.version.replace('v', '').split('.').map(Number)
-  let major = parts[0] ?? 1
-  let minor = parts[1] ?? 0
-  const versions: string[] = [a.version]
-  // 逐个小版本回溯，minor 归零后向 major 借位，避免出现重复/负数版本号
-  while (versions.length < 3) {
-    if (minor > 0) minor -= 1
-    else if (major > 0) {
-      major -= 1
-      minor = 9
-    } else break
-    versions.push(`v${major}.${minor}`)
-  }
-  const times = [a.updatedAt, '2026-11-18', '2026-10-12']
-  const notes = [
-    '当前生效版本：优化业务规则校验与结果结构',
-    '补充 HITL 人工确认与异常兜底策略',
-    '首次上线，完成场景验收与灰度观察'
-  ]
-  return versions.map((version, i) => ({
-    version,
-    time: times[i] ?? '2026-10-12',
-    operator: a.owner,
-    note: notes[i] ?? '历史版本',
-    current: i === 0
-  }))
+  return [{ version: a.version, time: a.updatedAt, operator: a.owner, note: '当前生效版本', current: true }]
 })
 
-/** 输出示例：按平台统一响应包拼装，citations 供引用溯源、trace_id 供审计排障 */
+/** 响应结构示意：只描述统一响应包与人工确认标记，不伪造运行数据 */
 const outputExample = computed(() => {
   const a = agent.value
   if (!a) return ''
@@ -350,18 +317,9 @@ const outputExample = computed(() => {
       agent_id: a.id,
       agent_name: a.name,
       result: '结构化执行结果（按智能体形态返回）',
-      citations: [`《${a.domain} · 制度与流程库》`, '业务系统 MCP 返回结果'],
-      hitl_required: a.hitl,
-      trace_id: 'trace-20261204-demo'
+      hitl_required: a.hitl
     }
   }, null, 2)
-})
-
-/** 模拟引用：按业务域与智能体名称生成两条引用来源 */
-const trialCitations = computed(() => {
-  const a = agent.value
-  if (!a) return []
-  return [`《${a.domain} · 制度与流程库》`, `${a.name} · 运行与审计记录`]
 })
 
 /** 状态到标签样式映射：已上线/灰度中/待审核/已下线 */
@@ -399,31 +357,37 @@ function focusTrial() {
   if (el instanceof HTMLTextAreaElement) el.focus()
 }
 
-/** 模拟一次调用：800ms 后返回占位回答与 Token/耗时；真实环境应调用运行引擎并流式返回 */
-function runTrial() {
+/** 在线试用：创建会话并调用模型路由，回复、Token 与耗时均来自后端 */
+async function runTrial() {
   if (!agent.value || trialLoading.value) return
   const q = trialInput.value.trim()
   if (!q) {
     Message.warning('请先输入试用问题')
     return
   }
+  const current = agent.value
   trialLoading.value = true
   trialAnswer.value = ''
   trialTokens.value = 0
   trialElapsed.value = 0
-  const current = agent.value
-  const started = Date.now()
-  // 用定时器模拟网络与推理延迟，卸载时会被清理
-  trialTimer = window.setTimeout(() => {
-    trialAnswer.value =
-      `（演示回答）针对「${q}」，${current.name} 将先按「${current.capabilities[0] || '业务规则'}」处理，` +
-      `再结合${current.domain}的权限范围检索依据，输出结构化结果并附引用。` +
-      (current.hitl ? '\n\n注意：该动作命中高风险，结果需人工确认后才会正式执行。' : '')
-    trialTokens.value = Math.round(q.length * 1.7) + 386
-    trialElapsed.value = Date.now() - started
+  try {
+    const session = await api.startSession({
+      agentId: current.id,
+      agentName: current.name,
+      title: `试用 · ${current.name}`
+    })
+    const result = await api.chatReply(session.id, q)
+    const replies = result.session.messages.filter(m => m.role === 'assistant')
+    const last = replies[replies.length - 1]
+    trialAnswer.value = last ? last.content : ''
+    trialTokens.value = result.tokens
+    trialElapsed.value = result.latencyMs
+    Message.success('试用完成，会话已保存到「我的工作」')
+  } catch (error) {
+    Message.error((error as Error).message || '试用调用失败')
+  } finally {
     trialLoading.value = false
-    Message.success('试用回答已生成（演示数据）')
-  }, 800)
+  }
 }
 
 /** 工作流详情属于创建中心，无权限角色仅提示，避免被路由守卫弹回首页 */
@@ -448,10 +412,6 @@ async function load() {
 
 /** 进入页面即加载详情 */
 onMounted(load)
-/** 卸载时清理模拟调用定时器，防止组件销毁后回调仍执行 */
-onBeforeUnmount(() => {
-  if (trialTimer) window.clearTimeout(trialTimer)
-})
 </script>
 
 <style scoped>

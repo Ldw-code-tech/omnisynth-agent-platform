@@ -169,10 +169,10 @@ async function save() {
   }
 }
 
-/** 首屏加载：角色与权限目录均为本地字典，默认选中开发者角色 */
-onMounted(() => {
-  roles.value = api.roles()
-  permissions.value = api.listPermissions()
+/** 首屏加载：角色与权限目录来自后端，默认选中开发者角色 */
+onMounted(async () => {
+  roles.value = await api.roles()
+  permissions.value = await api.listPermissions()
   const role = roles.value.find(r => r.key === selectedKey.value) || roles.value[0]
   if (role) selectRole(role)
 })

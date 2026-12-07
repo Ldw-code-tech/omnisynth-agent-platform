@@ -2,6 +2,7 @@ package com.omnisynth.workflow;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.omnisynth.approval.ApprovalService;
 import com.omnisynth.audit.AuditService;
 import com.omnisynth.common.ActorContext;
 import com.omnisynth.common.BizException;
@@ -17,6 +18,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 工作流管理服务。
@@ -33,13 +35,16 @@ public class WorkflowService {
     private final WorkflowDslService dslService;
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
+    private final ApprovalService approvalService;
 
     public WorkflowService(WorkflowRepository workflowRepository, WorkflowDslService dslService,
-                           AuditService auditService, ObjectMapper objectMapper) {
+                           AuditService auditService, ObjectMapper objectMapper,
+                           ApprovalService approvalService) {
         this.workflowRepository = workflowRepository;
         this.dslService = dslService;
         this.auditService = auditService;
         this.objectMapper = objectMapper;
+        this.approvalService = approvalService;
     }
 
     /** 按条件检索工作流（广场、列表共用） */
@@ -117,6 +122,7 @@ public class WorkflowService {
             throw BizException.badRequest("缺少工作流 DSL");
         }
         WorkflowEntity entity = require(id);
+        requireStatus(entity, Set.of("草稿", "已下线"), "保存画布");
         WorkflowDsl.ValidationResult validation = dslService.validate(request.dsl());
         if (!validation.valid()) {
             throw BizException.badRequest("DSL 校验失败：" + String.join("；", validation.errors()));
@@ -146,10 +152,29 @@ public class WorkflowService {
         return detail(entity.getId());
     }
 
-    /** 发布上线：状态置为已上线，进入广场可被检索与发起 */
+    /** 提交审核：草稿 / 已下线可提交，并生成统一审批单 */
+    @Transactional
+    public WorkflowCardDto submitReview(String id) {
+        WorkflowEntity entity = require(id);
+        requireStatus(entity, Set.of("草稿", "已下线"), "提交审核");
+        WorkflowDsl.ValidationResult validation = dslService.validate(dslService.read(entity));
+        if (!validation.valid()) {
+            throw BizException.badRequest("提交审核前校验未通过：" + String.join("；", validation.errors()));
+        }
+        entity.setStatus("待审核");
+        entity.setUpdatedAt(LocalDateTime.now());
+        workflowRepository.save(entity);
+        approvalService.createRequest("WORKFLOW", entity.getId(), entity.getName(),
+                entity.getVersion(), snapshot(entity));
+        auditService.success("提交审核", entity.getName(), "工作流", "版本 " + entity.getVersion() + " 进入待审核");
+        return toCard(entity);
+    }
+
+    /** 全量发布：审批通过进入灰度后，才允许正式上线 */
     @Transactional
     public WorkflowCardDto publish(String id) {
         WorkflowEntity entity = require(id);
+        requireStatus(entity, Set.of("灰度中"), "发布上线");
         WorkflowDsl.ValidationResult validation = dslService.validate(dslService.read(entity));
         if (!validation.valid()) {
             throw BizException.badRequest("发布前校验未通过：" + String.join("；", validation.errors()));
@@ -157,8 +182,36 @@ public class WorkflowService {
         entity.setStatus("已上线");
         entity.setUpdatedAt(LocalDateTime.now());
         workflowRepository.save(entity);
-        auditService.success("发布工作流", entity.getName(), "工作流", "状态更新为已上线");
+        auditService.success("发布工作流", entity.getName(), "工作流", "状态变更为 已上线");
         return toCard(entity);
+    }
+
+    /** 下线：灰度中 / 已上线可下线 */
+    @Transactional
+    public WorkflowCardDto offline(String id) {
+        WorkflowEntity entity = require(id);
+        requireStatus(entity, Set.of("灰度中", "已上线"), "下线");
+        entity.setStatus("已下线");
+        entity.setUpdatedAt(LocalDateTime.now());
+        workflowRepository.save(entity);
+        auditService.success("下线工作流", entity.getName(), "工作流", "状态变更为 已下线");
+        return toCard(entity);
+    }
+
+    /** 状态守卫：工作流与智能体共用同一套生命周期约束 */
+    private void requireStatus(WorkflowEntity entity, Set<String> allowed, String action) {
+        if (!allowed.contains(entity.getStatus())) {
+            throw BizException.conflict("当前状态为「" + entity.getStatus() + "」，不能" + action);
+        }
+    }
+
+    /** 审批快照：完整 DSL 与版本信息，供审批人核对 */
+    private String snapshot(WorkflowEntity entity) {
+        try {
+            return objectMapper.writeValueAsString(detail(entity.getId()));
+        } catch (Exception e) {
+            return "{}";
+        }
     }
 
     /** 校验接口：编辑器保存前预检，不落库 */
@@ -179,6 +232,9 @@ public class WorkflowService {
         WorkflowEntity entity = require(workflowId);
         if (!ActorContext.get().equals(entity.getOwner())) {
             throw new BizException(403, "只能删除自己创建的草稿");
+        }
+        if (!"草稿".equals(entity.getStatus())) {
+            throw BizException.conflict("仅草稿状态可删除，请先下线");
         }
         workflowRepository.delete(entity);
     }

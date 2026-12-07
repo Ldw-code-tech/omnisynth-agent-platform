@@ -13,13 +13,18 @@ public final class ModelDtos {
     private ModelDtos() {
     }
 
-    /** 模型视图 */
+    /** 模型视图：密钥仅返回是否配置与掩码，明文永不出服务端 */
     public record ModelView(
             String id,
             String provider,
             String name,
             String modelId,
+            String apiFormat,
+            String baseUrl,
+            String modelSeries,
             String contextWindow,
+            String contextWindowIn,
+            String contextWindowOut,
             List<String> capabilities,
             double priceIn,
             double priceOut,
@@ -29,7 +34,48 @@ public final class ModelDtos {
             long callsToday,
             long avgLatency,
             int priority,
+            String fallbackModelId,
+            boolean hasApiKey,
+            String apiKeyMasked
+    ) {
+    }
+
+    /** 自定义模型接入请求 */
+    public record ModelCreateRequest(
+            String provider,
+            String name,
+            String modelId,
+            String apiFormat,
+            String baseUrl,
+            String apiKey,
+            String modelSeries,
+            String contextWindowIn,
+            String contextWindowOut,
+            List<String> capabilities,
+            Double priceIn,
+            Double priceOut,
+            Boolean privateDeploy,
+            String compliance,
+            Integer priority,
             String fallbackModelId
+    ) {
+    }
+
+    /** 接入前连通性测试请求 */
+    public record ModelConnectionRequest(
+            String baseUrl,
+            String apiKey,
+            String modelId,
+            String apiFormat
+    ) {
+    }
+
+    /** 连通性测试结果 */
+    public record ConnectionResult(
+            boolean ok,
+            int status,
+            String message,
+            long latencyMs
     ) {
     }
 
@@ -85,6 +131,10 @@ public final class ModelDtos {
             int modelCount,
             String message
     ) {
+    }
+
+    /** 批量删除请求 */
+    public record BatchDeleteRequest(List<String> ids) {
     }
 
     /** 模型路由总览指标 */

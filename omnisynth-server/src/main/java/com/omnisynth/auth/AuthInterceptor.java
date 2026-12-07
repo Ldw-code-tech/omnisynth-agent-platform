@@ -11,6 +11,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Optional;
 
 /**
  * 鉴权拦截器。
@@ -19,7 +20,7 @@ import java.nio.charset.StandardCharsets;
  * <ul>
  *   <li>开发态（auth.enabled=false）：允许直接联调，操作人取请求头 X-Actor，
  *       缺省为「王主任」，便于前端在未接入登录时也能写审计留痕；</li>
- *   <li>生产态（auth.enabled=true）：必须携带 {@code Authorization: Bearer <token>}，
+ *   <li>生产态（auth.enabled=true）：必须携带有效 JWT，且未被吊销；
  *       校验失败返回 401，并把操作人写入上下文供业务层使用。</li>
  * </ul>
  */
@@ -30,11 +31,14 @@ public class AuthInterceptor implements HandlerInterceptor {
     private static final String DEFAULT_DEV_ACTOR = "王主任";
 
     private final OmniProperties properties;
+    private final JwtService jwtService;
     private final TokenStore tokenStore;
     private final ObjectMapper objectMapper;
 
-    public AuthInterceptor(OmniProperties properties, TokenStore tokenStore, ObjectMapper objectMapper) {
+    public AuthInterceptor(OmniProperties properties, JwtService jwtService,
+                           TokenStore tokenStore, ObjectMapper objectMapper) {
         this.properties = properties;
+        this.jwtService = jwtService;
         this.tokenStore = tokenStore;
         this.objectMapper = objectMapper;
     }
@@ -57,15 +61,17 @@ public class AuthInterceptor implements HandlerInterceptor {
         }
 
         String token = extractToken(request);
-        var session = tokenStore.resolve(token);
-        if (session.isEmpty()) {
+        Optional<JwtService.Session> session = jwtService.parse(token);
+        if (session.isEmpty() || tokenStore.isRevoked(session.get().jti())) {
             writeUnauthorized(response, "登录状态已失效，请重新登录");
             return false;
         }
-        ActorContext.set(session.get().name());
+        JwtService.Session current = session.get();
+        ActorContext.set(current.name());
         // 把用户信息挂到请求属性，Controller 需要时可直接读取
-        request.setAttribute("omni.userId", session.get().userId());
-        request.setAttribute("omni.role", session.get().role());
+        request.setAttribute("omni.userId", current.userId());
+        request.setAttribute("omni.role", current.role());
+        request.setAttribute("omni.tenantId", current.tenantId());
         return true;
     }
 

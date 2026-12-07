@@ -128,7 +128,6 @@
               <a-doption disabled>{{ user.account }}（{{ user.roleName }}）</a-doption>
               <a-doption @click="router.push('/portal')">返回门户</a-doption>
               <a-doption @click="router.push('/work')">我的工作</a-doption>
-              <a-doption @click="resetDemo">重置演示数据</a-doption>
               <a-doption divided @click="onLogout">退出登录</a-doption>
             </template>
           </a-dropdown>
@@ -149,14 +148,13 @@
 /**
  * 一期主框架（AppLayout）
  * 页面职责：提供全局导航骨架——左侧模块菜单、顶部面包屑/搜索/通知/用户入口、中间路由出口。
- * 数据来源：菜单与角色裁剪来自 @/router/menus 的 MENUS/filterMenus，用户信息来自 Pinia 用户仓库，
- *           重置演示数据调用 api.reset() 重写本地 Mock 库。
- * 关键交互：菜单折叠、一级/二级导航切换、全局搜索跳转智能体广场、用户菜单退出或重置数据。
+ * 数据来源：菜单与角色裁剪来自 @/router/menus 的 MENUS/filterMenus，用户与角色来自 Pinia 用户仓库，
+ *           通知与公告来自后端 /api/v1。
+ * 关键交互：菜单折叠、一级/二级导航切换、全局搜索跳转智能体广场、用户菜单退出登录。
  * 一期边界：通知红点与页脚数据为静态展示；全局搜索仅按关键词跳转 /square，不聚合其他资源。
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Message, Modal } from '@arco-design/web-vue'
 import {
   IconApps, IconBarChart, IconBook, IconBranch, IconCloud, IconCode, IconCommand,
   IconDown, IconFile, IconHome, IconLink, IconMenuFold, IconMenuUnfold, IconNotification,
@@ -244,8 +242,8 @@ const notifications = computed<NoticeItem[]>(() => {
     .forEach(a => list.push({
       id: `approval:${a.id}`,
       category: '待审批',
-      title: `待审批：${a.title}`,
-      content: `${a.category} · 申请人 ${a.applicant}`,
+      title: `待审批：${a.targetName}`,
+      content: `${a.targetType === 'AGENT' ? '智能体' : '工作流'} · ${a.targetVersion || '—'} · 申请人 ${a.applicant}`,
       time: a.createdAt,
       link: '/work',
       read: readIds.value.has(`approval:${a.id}`)
@@ -398,23 +396,6 @@ function onLogout() {
   router.push('/login')
 }
 
-/** 重置演示数据：二次确认后重写本地 Mock 库并刷新页面，使所有页面回到种子状态 */
-function resetDemo() {
-  Modal.confirm({
-    title: '重置演示数据',
-    content: '将清空本机所有操作记录并恢复种子数据，是否继续？',
-    okText: '重置',
-    onOk: () => {
-      // 重置会覆盖 localStorage 中的业务数据，延迟刷新让成功提示可见
-      api.reset()
-      // 通知已读状态同属演示数据，一并清空
-      localStorage.removeItem(NOTICE_READ_KEY)
-      readIds.value = new Set()
-      Message.success('演示数据已重置，正在刷新页面…')
-      setTimeout(() => window.location.reload(), 600)
-    }
-  })
-}
 </script>
 
 <style scoped>
