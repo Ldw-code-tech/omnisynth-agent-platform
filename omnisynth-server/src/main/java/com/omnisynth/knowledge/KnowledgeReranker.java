@@ -1,12 +1,25 @@
 package com.omnisynth.knowledge;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.omnisynth.config.OmniProperties;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * 启发式重排器（P2-B 增强）。
@@ -25,10 +38,20 @@ import java.util.Locale;
 @Component
 public class KnowledgeReranker {
 
-    private final OmniProperties properties;
+    private static final Logger log = LoggerFactory.getLogger(KnowledgeReranker.class);
 
-    public KnowledgeReranker(OmniProperties properties) {
+    private final OmniProperties properties;
+    private final ObjectMapper objectMapper;
+
+    /** 远程 Rerank 接口，例如 LiteLLM /v1/rerank；为空时使用内置启发式重排 */
+    @Value("${omnisynth.knowledge.rerank-url:}")
+    private String rerankUrl;
+    @Value("${omnisynth.knowledge.rerank-model:bge-reranker-v2-m3}")
+    private String rerankModel;
+
+    public KnowledgeReranker(OmniProperties properties, ObjectMapper objectMapper) {
         this.properties = properties;
+        this.objectMapper = objectMapper;
     }
 
     /**
@@ -45,6 +68,13 @@ public class KnowledgeReranker {
         // 开关关闭时保持原有相似度排序，仅做截断
         if (!properties.getKnowledge().isRerankEnabled()) {
             return hits.size() <= topK ? hits : hits.subList(0, topK);
+        }
+        // 配置了远程 Rerank 服务时优先使用真实模型，失败自动回退启发式
+        if (rerankUrl != null && !rerankUrl.isBlank()) {
+            List<KnowledgeDtos.HitView> remote = remoteRerank(query, hits, topK);
+            if (!remote.isEmpty()) {
+                return remote;
+            }
         }
         List<String> terms = KeywordRetriever.tokenize(query);
         if (terms.isEmpty()) {
@@ -77,6 +107,42 @@ public class KnowledgeReranker {
             reranked.add(item.hit);
         }
         return reranked;
+    }
+
+    /** 远程 Rerank：POST {model, query, documents, top_n}，按返回顺序重排 */
+    private List<KnowledgeDtos.HitView> remoteRerank(String query, List<KnowledgeDtos.HitView> hits, int topK) {
+        try {
+            List<String> documents = hits.stream().map(KnowledgeDtos.HitView::text).toList();
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("model", rerankModel);
+            body.put("query", query);
+            body.put("documents", documents);
+            body.put("top_n", Math.min(topK, hits.size()));
+            HttpRequest request = HttpRequest.newBuilder(URI.create(rerankUrl))
+                    .timeout(Duration.ofSeconds(5))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(
+                            objectMapper.writeValueAsString(body), StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> response = HttpClient.newHttpClient()
+                    .send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                log.warn("远程 Rerank 失败：HTTP {}", response.statusCode());
+                return List.of();
+            }
+            JsonNode results = objectMapper.readTree(response.body()).path("results");
+            List<KnowledgeDtos.HitView> ordered = new ArrayList<>();
+            for (JsonNode item : results) {
+                int index = item.path("index").asInt(-1);
+                if (index >= 0 && index < hits.size()) {
+                    ordered.add(hits.get(index));
+                }
+            }
+            return ordered;
+        } catch (Exception e) {
+            log.warn("远程 Rerank 异常，回退启发式：{}", e.getMessage());
+            return List.of();
+        }
     }
 
     /** 内部评分载体：保留原始片段与重排分 */

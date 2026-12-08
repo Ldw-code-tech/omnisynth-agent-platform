@@ -13,6 +13,10 @@
         <h1>用户管理</h1>
       </div>
       <div class="acts">
+        <a-button @click="openDepartmentDrawer">
+          <template #icon><icon-mind-mapping /></template>
+          部门树
+        </a-button>
         <a-button type="primary" @click="openCreate">
           <template #icon><icon-plus /></template>
           新建用户
@@ -97,7 +101,7 @@
               </template>
             </a-table-column>
             <!-- 操作列：编辑、重置密码、启停；当前登录账号的启停按钮置灰，防止自锁 -->
-            <a-table-column title="操作" :width="210" fixed="right">
+            <a-table-column title="操作" :width="270" fixed="right">
               <template #cell="{ record }">
                 <a-link @click="openEdit(record)">编辑</a-link>
                 <a-divider direction="vertical" />
@@ -110,12 +114,42 @@
                 >
                   {{ record.status === '启用' ? '停用' : '启用' }}
                 </a-link>
+                <a-divider direction="vertical" />
+                <a-link
+                  status="danger"
+                  :disabled="record.account === user.account"
+                  @click="remove(record)"
+                >删除</a-link>
               </template>
             </a-table-column>
           </template>
         </a-table>
       </div>
     </div>
+
+    <!-- 部门树：查看组织层级、快速新增与删除叶子部门 -->
+    <a-drawer v-model:visible="deptVisible" title="部门树" :width="420" unmount-on-close>
+      <div class="row gap8 mb12">
+        <a-tree-select
+          v-model="newDeptParent"
+          :data="departmentOptions"
+          placeholder="上级部门（可不选）"
+          allow-clear
+          style="flex: 1"
+        />
+        <a-input v-model="newDeptName" placeholder="新部门名称" style="width: 130px" />
+        <a-button type="primary" :loading="deptSaving" @click="addDepartment">新增</a-button>
+      </div>
+      <a-tree :data="deptTreeData" default-expand-all>
+        <template #title="node">
+          <div class="row between dept-node">
+            <span>{{ node.name }}</span>
+            <a-link status="danger" @click.stop="removeDepartment(node)">删除</a-link>
+          </div>
+        </template>
+      </a-tree>
+      <a-empty v-if="!deptTree.length" description="暂无部门，请先新增" />
+    </a-drawer>
 
     <!-- 新建/编辑弹窗：账号创建后不可修改；编辑自己时角色与状态被锁定 -->
     <a-modal
@@ -125,6 +159,7 @@
       :on-before-ok="submit"
       ok-text="保存"
       cancel-text="取消"
+      unmount-on-close
     >
       <a-form :model="form" layout="vertical">
         <div class="form-grid">
@@ -136,7 +171,13 @@
           </a-form-item>
         </div>
         <a-form-item label="部门" required>
-          <a-input v-model="form.department" placeholder="请输入所属部门" :max-length="30" />
+          <a-tree-select
+            v-model="form.department"
+            :data="departmentOptions"
+            placeholder="选择所属部门"
+            allow-search
+            :fallback-option="false"
+          />
         </a-form-item>
         <a-form-item v-if="!editing" label="初始密码" required>
           <a-input-password v-model="form.password" placeholder="至少 6 位，创建后由用户自行修改" />
@@ -174,6 +215,7 @@
       :on-before-ok="submitPassword"
       ok-text="确认重置"
       cancel-text="取消"
+      unmount-on-close
     >
       <a-form :model="passwordForm" layout="vertical">
         <a-form-item :label="`为「${passwordTarget?.name || ''}」设置新密码`" required>
@@ -195,9 +237,9 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Message, Modal } from '@arco-design/web-vue'
 import {
-  IconInfoCircle, IconPlus, IconSearch
+  IconInfoCircle, IconMindMapping, IconPlus, IconSearch
 } from '@arco-design/web-vue/es/icon'
-import { api } from '@/api'
+import { api, type DepartmentNode } from '@/api'
 import { useUserStore } from '@/stores/user'
 import type { Role, RoleKey, Tenant, User } from '@/types'
 
@@ -212,6 +254,86 @@ const roles = ref<Role[]>([])
 const tenants = ref<Tenant[]>([])
 /** 表格加载态：首次加载与刷新时切换 */
 const loading = ref(false)
+/* ================= 部门树 ================= */
+const deptVisible = ref(false)
+const deptTree = ref<DepartmentNode[]>([])
+const newDeptName = ref('')
+const newDeptParent = ref('')
+const deptSaving = ref(false)
+
+/** 部门树 → TreeSelect 数据：以部门名称作为值，与用户 department 字段对齐 */
+const departmentOptions = computed(() => {
+  const map = (nodes: DepartmentNode[]): Array<Record<string, any>> =>
+    nodes.map(node => ({
+      key: node.name,
+      title: node.name,
+      children: node.children.length ? map(node.children) : undefined
+    }))
+  return map(deptTree.value)
+})
+
+/** 部门树 → Tree 数据 */
+const deptTreeData = computed(() => {
+  const map = (nodes: DepartmentNode[]): Array<Record<string, any>> =>
+    nodes.map(node => ({
+      key: node.id,
+      name: node.name,
+      children: node.children.length ? map(node.children) : undefined
+    }))
+  return map(deptTree.value)
+})
+
+async function loadDepartments() {
+  try {
+    deptTree.value = await api.departmentTree()
+  } catch {
+    deptTree.value = []
+  }
+}
+
+function openDepartmentDrawer() {
+  deptVisible.value = true
+  loadDepartments()
+}
+
+async function addDepartment() {
+  const name = newDeptName.value.trim()
+  if (!name) {
+    Message.warning('请输入部门名称')
+    return
+  }
+  deptSaving.value = true
+  try {
+    await api.createDepartment({ name, parentId: newDeptParent.value || undefined })
+    newDeptName.value = ''
+    await loadDepartments()
+    Message.success('部门已新增')
+  } catch (e) {
+    Message.error((e as Error).message || '新增部门失败')
+  } finally {
+    deptSaving.value = false
+  }
+}
+
+function removeDepartment(node: { key: string; name: string }) {
+  Modal.confirm({
+    title: '删除部门',
+    content: `确认删除「${node.name}」？存在下级部门或成员时会被拦截。`,
+    okText: '删除',
+    okButtonProps: { status: 'danger' },
+    cancelText: '取消',
+    onOk: async () => {
+      try {
+        await api.deleteDepartment(node.key)
+        await loadDepartments()
+        Message.success('部门已删除')
+      } catch (e) {
+        Message.error((e as Error).message || '删除失败')
+      }
+    }
+  })
+}
+
 /** 筛选条件：关键词匹配姓名/账号/部门，其余为精确匹配 */
 const keyword = ref('')
 const roleFilter = ref('')
@@ -286,9 +408,16 @@ async function load() {
   loading.value = true
   try {
     // 角色字典为本地常量，租户用于下拉与名称展示
-    users.value = await api.listUsers()
-    roles.value = await api.roles()
-    tenants.value = await api.listTenants()
+    const [userList, roleList, tenantList, departments] = await Promise.all([
+      api.listUsers(),
+      api.roles(),
+      api.listTenants(),
+      api.departmentTree().catch(() => [] as DepartmentNode[])
+    ])
+    users.value = userList
+    roles.value = roleList
+    tenants.value = tenantList
+    deptTree.value = departments
   } finally {
     loading.value = false
   }
@@ -378,6 +507,25 @@ function toggle(u: User) {
     onOk: async () => {
       users.value = await api.toggleUser(u.id)
       Message.success(`已${next}`)
+    }
+  })
+}
+
+/** 删除账号：禁止删除自己，二次确认后由后端级联清理 */
+function remove(u: User) {
+  if (u.account === user.account) {
+    Message.warning('不能删除当前登录账号')
+    return
+  }
+  Modal.confirm({
+    title: '删除用户',
+    content: `确认删除「${u.name}（${u.account}）」？删除后不可恢复。`,
+    okText: '删除',
+    okButtonProps: { status: 'danger' },
+    cancelText: '取消',
+    onOk: async () => {
+      users.value = await api.deleteUser(u.id)
+      Message.success('用户已删除')
     }
   })
 }

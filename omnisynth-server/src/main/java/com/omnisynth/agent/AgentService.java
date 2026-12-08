@@ -38,15 +38,18 @@ public class AgentService {
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
     private final ApprovalService approvalService;
+    private final com.omnisynth.common.TenantScope tenantScope;
 
     public AgentService(AgentRepository agentRepository, AgentFavoriteRepository favoriteRepository,
                         AuditService auditService, ObjectMapper objectMapper,
-                        ApprovalService approvalService) {
+                        ApprovalService approvalService,
+                        com.omnisynth.common.TenantScope tenantScope) {
         this.agentRepository = agentRepository;
         this.favoriteRepository = favoriteRepository;
         this.auditService = auditService;
         this.objectMapper = objectMapper;
         this.approvalService = approvalService;
+        this.tenantScope = tenantScope;
     }
 
     /* ============================================================
@@ -59,6 +62,7 @@ public class AgentService {
         Set<String> favorites = favoriteIds(actor);
         String kw = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
         return agentRepository.findAllByOrderByUpdatedAtDesc().stream()
+                .filter(a -> tenantScope.canAccess(a.getTenantId()))
                 .filter(a -> status == null || status.isBlank() || status.equals(a.getStatus()))
                 .filter(a -> domain == null || domain.isBlank() || domain.equals(a.getDomain()))
                 .filter(a -> owner == null || owner.isBlank() || owner.equals(a.getOwner()))
@@ -104,6 +108,7 @@ public class AgentService {
         entity.setVersion("v0.1");
         entity.setCreatedAt(LocalDateTime.now());
         apply(entity, request);
+        initVersions(entity);
         agentRepository.save(entity);
         auditService.success("新建智能体", entity.getName(), "智能体", "创建草稿");
         return toView(entity, false);
@@ -123,6 +128,7 @@ public class AgentService {
         entity.setName(name);
         apply(entity, request);
         agentRepository.save(entity);
+        recordVersion(entity, "保存工作台配置");
         auditService.success("更新智能体", entity.getName(), "智能体", "保存工作台配置");
         return toView(entity, favoriteRepository.existsByOwnerAndAgentId(ActorContext.get(), id));
     }
@@ -205,6 +211,187 @@ public class AgentService {
             log.warn("智能体审批快照序列化失败：{}", entity.getId(), e);
             return "{}";
         }
+    }
+
+    /* ============================================================
+     * 版本历史：查看 / 对比 / 回滚
+     * ============================================================ */
+
+    @Transactional(readOnly = true)
+    public List<AgentDtos.VersionItem> versions(String id) {
+        return readVersions(require(id));
+    }
+
+    @Transactional(readOnly = true)
+    public AgentDtos.VersionSnapshot version(String id, String version) {
+        Snapshot snapshot = readSnapshots(require(id)).get(version);
+        if (snapshot == null) {
+            throw BizException.notFound("版本快照不存在：" + version);
+        }
+        return new AgentDtos.VersionSnapshot(snapshot.version(), snapshot.savedAt(),
+                snapshot.operator(), snapshot.note(), snapshot.config());
+    }
+
+    @Transactional(readOnly = true)
+    public AgentDtos.VersionDiff compare(String id, String left, String right) {
+        Map<String, Snapshot> snapshots = readSnapshots(require(id));
+        Snapshot l = snapshots.get(left);
+        Snapshot r = snapshots.get(right);
+        if (l == null || r == null) {
+            throw BizException.notFound("版本快照不存在：" + (l == null ? left : right));
+        }
+        List<String> changed = new java.util.ArrayList<>();
+        java.util.Set<String> keys = new java.util.LinkedHashSet<>(l.config().keySet());
+        keys.addAll(r.config().keySet());
+        for (String key : keys) {
+            if (!java.util.Objects.equals(l.config().get(key), r.config().get(key))) {
+                changed.add(key);
+            }
+        }
+        return new AgentDtos.VersionDiff(left, right, changed, l.config(), r.config(),
+                "变更字段 " + changed.size() + " 个");
+    }
+
+    /** 回滚：恢复历史配置并生成新版本，保留追溯链 */
+    @Transactional
+    public AgentDtos.AgentView rollback(String id, String version) {
+        AgentEntity entity = require(id);
+        requireStatus(entity, Set.of("草稿", "已下线"), "回滚版本");
+        Snapshot snapshot = readSnapshots(entity).get(version);
+        if (snapshot == null) {
+            throw BizException.notFound("版本快照不存在：" + version);
+        }
+        applyConfig(entity, snapshot.config());
+        agentRepository.save(entity);
+        recordVersion(entity, "回滚自 " + version);
+        auditService.success("回滚智能体版本", entity.getName(), "智能体", "回滚自 " + version);
+        return toView(entity, favoriteRepository.existsByOwnerAndAgentId(ActorContext.get(), id));
+    }
+
+    private void initVersions(AgentEntity entity) {
+        String savedAt = LocalDateTime.now().format(TIME_FMT);
+        entity.setVersionsJson(write(List.of(new AgentDtos.VersionItem("v0.1", savedAt,
+                entity.getOwner(), "初始版本"))));
+        Map<String, Snapshot> snapshots = new java.util.LinkedHashMap<>();
+        snapshots.put("v0.1", new Snapshot("v0.1", savedAt, entity.getOwner(), "初始版本", captureConfig(entity)));
+        entity.setVersionsSnapshotJson(writeSnapshots(snapshots));
+    }
+
+    private void recordVersion(AgentEntity entity, String note) {
+        String next = nextVersion(entity.getVersion());
+        String savedAt = LocalDateTime.now().format(TIME_FMT);
+        entity.setVersion(next);
+        List<AgentDtos.VersionItem> versions = new ArrayList<>(readVersions(entity));
+        versions.add(0, new AgentDtos.VersionItem(next, savedAt, ActorContext.get(), note));
+        entity.setVersionsJson(write(versions));
+        Map<String, Snapshot> snapshots = readSnapshots(entity);
+        snapshots.put(next, new Snapshot(next, savedAt, ActorContext.get(), note, captureConfig(entity)));
+        entity.setVersionsSnapshotJson(writeSnapshots(snapshots));
+        agentRepository.save(entity);
+    }
+
+    private List<AgentDtos.VersionItem> readVersions(AgentEntity entity) {
+        if (entity.getVersionsJson() == null || entity.getVersionsJson().isBlank()) {
+            return List.of();
+        }
+        try {
+            return objectMapper.readValue(entity.getVersionsJson(),
+                    new TypeReference<List<AgentDtos.VersionItem>>() {
+                    });
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
+    private Map<String, Snapshot> readSnapshots(AgentEntity entity) {
+        if (entity.getVersionsSnapshotJson() == null || entity.getVersionsSnapshotJson().isBlank()) {
+            return new java.util.LinkedHashMap<>();
+        }
+        try {
+            return objectMapper.readValue(entity.getVersionsSnapshotJson(),
+                    new TypeReference<java.util.LinkedHashMap<String, Snapshot>>() {
+                    });
+        } catch (Exception e) {
+            return new java.util.LinkedHashMap<>();
+        }
+    }
+
+    private String writeSnapshots(Map<String, Snapshot> snapshots) {
+        try {
+            return objectMapper.writeValueAsString(snapshots);
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    /** 捕获工作台配置，作为版本快照与对比依据 */
+    private Map<String, Object> captureConfig(AgentEntity entity) {
+        Map<String, Object> config = new java.util.LinkedHashMap<>();
+        config.put("name", entity.getName());
+        config.put("domain", entity.getDomain());
+        config.put("group", entity.getGroup());
+        config.put("form", entity.getForm());
+        config.put("owner", entity.getOwner());
+        config.put("priority", entity.getPriority());
+        config.put("description", entity.getDescription());
+        config.put("hitl", entity.isHitl());
+        config.put("workflowId", entity.getWorkflowId());
+        config.put("prompt", entity.getPrompt());
+        config.put("modelId", entity.getModelId());
+        config.put("inputs", readMapList(entity.getInputsJson()));
+        config.put("capabilities", readStringList(entity.getCapabilitiesJson()));
+        config.put("visibleTo", readStringList(entity.getVisibleToJson()));
+        config.put("usageScopes", readStringList(entity.getUsageScopesJson()));
+        config.put("manageScopes", readStringList(entity.getManageScopesJson()));
+        config.put("tools", readStringList(entity.getToolsJson()));
+        config.put("knowledgeIds", readStringList(entity.getKnowledgeIdsJson()));
+        return config;
+    }
+
+    /** 把历史配置写回实体，用于版本回滚 */
+    private void applyConfig(AgentEntity entity, Map<String, Object> config) {
+        entity.setName(str(config.get("name"), entity.getName()));
+        entity.setDomain(str(config.get("domain"), entity.getDomain()));
+        entity.setGroup(str(config.get("group"), entity.getGroup()));
+        entity.setForm(str(config.get("form"), entity.getForm()));
+        entity.setOwner(str(config.get("owner"), entity.getOwner()));
+        entity.setPriority(str(config.get("priority"), entity.getPriority()));
+        entity.setDescription(str(config.get("description"), entity.getDescription()));
+        entity.setHitl(Boolean.TRUE.equals(config.get("hitl")));
+        entity.setWorkflowId(str(config.get("workflowId"), null));
+        entity.setPrompt(str(config.get("prompt"), null));
+        entity.setModelId(str(config.get("modelId"), null));
+        entity.setInputsJson(write(config.getOrDefault("inputs", List.of())));
+        entity.setCapabilitiesJson(write(config.getOrDefault("capabilities", List.of())));
+        entity.setVisibleToJson(write(config.getOrDefault("visibleTo", List.of("全员"))));
+        entity.setUsageScopesJson(write(config.getOrDefault("usageScopes", List.of("角色/部门/个人"))));
+        entity.setManageScopesJson(write(config.getOrDefault("manageScopes", List.of("平台管理员/Owner"))));
+        entity.setToolsJson(write(config.getOrDefault("tools", List.of())));
+        entity.setKnowledgeIdsJson(write(config.getOrDefault("knowledgeIds", List.of())));
+        entity.setUpdatedAt(LocalDateTime.now());
+    }
+
+    private String str(Object value, String fallback) {
+        return value == null || String.valueOf(value).isBlank() ? fallback : String.valueOf(value);
+    }
+
+    private String nextVersion(String version) {
+        if (version == null || !version.startsWith("v")) {
+            return "v0.2";
+        }
+        String[] parts = version.substring(1).split("\\.");
+        try {
+            int major = Integer.parseInt(parts[0]);
+            int minor = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
+            return "v" + major + "." + (minor + 1);
+        } catch (NumberFormatException e) {
+            return "v0.2";
+        }
+    }
+
+    /** 版本快照载体 */
+    private record Snapshot(String version, String savedAt, String operator, String note,
+                            Map<String, Object> config) {
     }
 
     /* ============================================================

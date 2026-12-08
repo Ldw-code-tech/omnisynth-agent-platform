@@ -107,4 +107,18 @@ public class GovernanceController {
     public ApiResult<List<GovernanceDtos.SecretView>> listSecrets() {
         return ApiResult.ok(governanceService.listSecrets());
     }
+
+    /** 策略裁决：内置引擎或远程 OPA */
+    @PostMapping("/policies/evaluate")
+    public ApiResult<GovernanceDtos.PolicyDecision> evaluate(
+            @RequestBody GovernanceDtos.PolicyEvaluateRequest request) {
+        return ApiResult.ok(governanceService.evaluate(request));
+    }
+
+    /** 轮换本地托管密钥：只写入受限文件并更新引用，不回显明文 */
+    @PostMapping("/secrets/rotate")
+    public ApiResult<GovernanceDtos.SecretView> rotateSecret(
+            @Valid @RequestBody GovernanceDtos.RotateSecretRequest request) {
+        return ApiResult.ok(governanceService.rotateSecret(request));
+    }
 }

@@ -694,17 +694,17 @@ onMounted(async () => {
   display: flex; align-items: center; gap: 9px; padding: 9px 8px;
   border-radius: 7px; cursor: pointer; margin-bottom: 2px;
 }
-.nav-row:hover { background: #f7f8fa; }
+.nav-row:hover { background: var(--fill-1); }
 .nav-row.active { background: var(--brand-bg); }
 .nav-ic {
   width: 26px; height: 26px; border-radius: 7px; flex: 0 0 26px;
   display: flex; align-items: center; justify-content: center;
-  background: #f2f3f5; color: var(--ink-2); font-size: 14px;
+  background: var(--fill-2); color: var(--ink-2); font-size: 14px;
 }
 .nav-row.active .nav-ic { background: var(--brand); color: #fff; }
 .nav-t { font-size: 12.5px; font-weight: 600; display: flex; align-items: center; gap: 5px; }
 .nav-s { font-size: 10.5px; color: var(--ink-3); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.req { font-size: 10px; color: var(--danger); background: #ffece8; border-radius: 4px; padding: 0 4px; font-weight: 400; }
+.req { font-size: 10px; color: var(--danger); background: var(--danger-bg); border-radius: 4px; padding: 0 4px; font-weight: 400; }
 
 /* 中间表单 */
 .main { min-height: 560px; }
@@ -714,7 +714,7 @@ onMounted(async () => {
 .field-h b { font-size: 13px; }
 .acts-row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 .shot-list { display: grid; gap: 10px; }
-.shot-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: #fafbfc; }
+.shot-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--fill-1); }
 .shot-text { font-size: 12px; color: var(--ink-2); line-height: 1.65; margin-top: 3px; }
 
 /* 模型卡片 */
@@ -723,7 +723,7 @@ onMounted(async () => {
   border: 1.5px solid var(--line); border-radius: 9px; padding: 11px 12px;
   cursor: pointer; transition: 0.16s; display: grid; gap: 6px;
 }
-.model-card:hover { border-color: #b9d3ff; }
+.model-card:hover { border-color: var(--primary-3, #94bfff); }
 .model-card.active { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(22, 93, 255, 0.1); }
 .model-card.disabled { opacity: 0.55; cursor: not-allowed; }
 .model-name { font-size: 13.5px; }
@@ -735,16 +735,16 @@ onMounted(async () => {
 /* 工具 / 知识库 */
 .mcp-list { display: grid; gap: 8px; }
 .mcp-card { display: flex; align-items: center; gap: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 11px 12px; }
-.mcp-card.mounted { border-color: #b9d3ff; background: #f7faff; }
+.mcp-card.mounted { border-color: var(--primary-3, #94bfff); background: var(--brand-bg); }
 .kb-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .kb-item {
   width: 100%; margin: 0; padding: 10px 12px; border: 1px solid var(--line);
-  border-radius: 8px; align-items: flex-start; background: #fff;
+  border-radius: 8px; align-items: flex-start; background: var(--panel-bg);
 }
 .kb-item :deep(.arco-checkbox-text) { margin-left: 8px; width: 100%; }
 .kb-main b { font-size: 12.5px; display: block; }
 .confirm-points { display: flex; flex-direction: column; gap: 8px; }
-.ref-card { border: 1px solid #b9d3ff; background: #f7faff; border-radius: 9px; padding: 13px 14px; }
+.ref-card { border: 1px solid var(--primary-3, #94bfff); background: var(--brand-bg); border-radius: 9px; padding: 13px 14px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
 
 /* 右侧调试 */
@@ -761,7 +761,7 @@ onMounted(async () => {
 .tl-detail { font-size: 11.5px; color: var(--ink-3); line-height: 1.6; margin-top: 2px; }
 .debug-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
 .metric {
-  border: 1px solid var(--line-2); background: #fafbfc; border-radius: 8px;
+  border: 1px solid var(--line-2); background: var(--fill-1); border-radius: 8px;
   padding: 9px 10px; display: flex; flex-direction: column; gap: 3px;
 }
 .metric span { font-size: 11px; color: var(--ink-3); }

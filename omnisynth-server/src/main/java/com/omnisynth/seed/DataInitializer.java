@@ -2,6 +2,8 @@ package com.omnisynth.seed;
 
 import com.omnisynth.agent.AgentEntity;
 import com.omnisynth.agent.AgentRepository;
+import com.omnisynth.approval.ApprovalRepository;
+import com.omnisynth.approval.ApprovalService;
 import com.omnisynth.auth.PasswordHasher;
 import com.omnisynth.auth.UserEntity;
 import com.omnisynth.auth.UserRepository;
@@ -53,13 +55,16 @@ public class DataInitializer implements CommandLineRunner {
     private final LlmModelRepository llmModelRepository;
     private final ModelRouterService modelRouterService;
     private final AgentRepository agentRepository;
+    private final ApprovalRepository approvalRepository;
+    private final ApprovalService approvalService;
 
     public DataInitializer(UserRepository userRepository, WorkflowRepository workflowRepository,
                            WorkflowDslService dslService, PasswordHasher passwordHasher,
                            KnowledgeBaseRepository knowledgeBaseRepository, KnowledgeService knowledgeService,
                            McpServiceRepository mcpServiceRepository, McpGatewayService mcpGatewayService,
                            LlmModelRepository llmModelRepository, ModelRouterService modelRouterService,
-                           AgentRepository agentRepository) {
+                           AgentRepository agentRepository, ApprovalRepository approvalRepository,
+                           ApprovalService approvalService) {
         this.userRepository = userRepository;
         this.workflowRepository = workflowRepository;
         this.dslService = dslService;
@@ -71,6 +76,8 @@ public class DataInitializer implements CommandLineRunner {
         this.llmModelRepository = llmModelRepository;
         this.modelRouterService = modelRouterService;
         this.agentRepository = agentRepository;
+        this.approvalRepository = approvalRepository;
+        this.approvalService = approvalService;
     }
 
     @Override
@@ -101,6 +108,11 @@ public class DataInitializer implements CommandLineRunner {
         int schemas = mcpGatewayService.backfillToolSchemas();
         if (embedded > 0 || schemas > 0) {
             log.info("增强数据补齐完成：{} 个切片向量 / {} 个工具 Schema", embedded, schemas);
+        }
+        // 一致性补齐：待审核对象必须有对应的待审批单，否则「我的审批」与站内通知为空
+        int repaired = repairPendingApprovals();
+        if (repaired > 0) {
+            log.info("审批单补齐完成：{} 个待审核对象已生成待审批单并发送通知", repaired);
         }
         log.info("种子数据检查完成：{} 个用户 / {} 条工作流 / {} 个智能体 / {} 个知识库 / {} 个 MCP 服务 / {} 个模型",
                 userRepository.count(), workflowRepository.count(), agentRepository.count(),
@@ -670,5 +682,39 @@ public class DataInitializer implements CommandLineRunner {
         String prefix = nodes.isEmpty() ? id : nodes.get(0).id().split("-")[0];
         createWorkflow(id, name, description, domain, priority, status, hitl, trigger, runs,
                 successRate, avgCostMs, nodes, simpleEdges(prefix, nodes.size()));
+    }
+
+    /**
+     * 一致性补齐：状态为「待审核」的工作流/智能体必须存在对应的待审批单。
+     *
+     * <p>种子数据会预置「待审核」对象，历史库中也可能存在直接改状态而漏建审批单的数据；
+     * 若缺少审批单，「我的工作 → 我的审批」与站内通知都不会出现提醒。此处按对象幂等补齐，
+     * 申请人口径与业务一致：取对象归属人，避免管理员被判定为自审。</p>
+     */
+    private int repairPendingApprovals() {
+        int repaired = 0;
+        for (WorkflowEntity wf : workflowRepository.findAll()) {
+            if ("待审核".equals(wf.getStatus()) && !hasPendingApproval("WORKFLOW", wf.getId())) {
+                approvalService.createRequest("WORKFLOW", wf.getId(), wf.getName(), wf.getVersion(), null,
+                        applicantOf(wf.getOwner()));
+                repaired++;
+            }
+        }
+        for (AgentEntity agent : agentRepository.findAll()) {
+            if ("待审核".equals(agent.getStatus()) && !hasPendingApproval("AGENT", agent.getId())) {
+                approvalService.createRequest("AGENT", agent.getId(), agent.getName(), agent.getVersion(), null,
+                        applicantOf(agent.getOwner()));
+                repaired++;
+            }
+        }
+        return repaired;
+    }
+
+    private boolean hasPendingApproval(String targetType, String targetId) {
+        return approvalRepository.existsByTargetTypeAndTargetIdAndStatus(targetType, targetId, "待审批");
+    }
+
+    private String applicantOf(String owner) {
+        return owner == null || owner.isBlank() ? "系统" : owner;
     }
 }

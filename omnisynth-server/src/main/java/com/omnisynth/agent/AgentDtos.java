@@ -98,4 +98,19 @@ public final class AgentDtos {
     /** 列表统计 */
     public record StatsView(long total, long online, long gray, long pending, long draft) {
     }
+
+    /** 版本链条目 */
+    public record VersionItem(String version, String savedAt, String operator, String note) {
+    }
+
+    /** 版本快照：工作台配置全文 */
+    public record VersionSnapshot(String version, String savedAt, String operator, String note,
+                                  Map<String, Object> config) {
+    }
+
+    /** 版本对比：配置字段级差异 */
+    public record VersionDiff(String left, String right, List<String> changedFields,
+                              Map<String, Object> leftConfig, Map<String, Object> rightConfig,
+                              String summary) {
+    }
 }

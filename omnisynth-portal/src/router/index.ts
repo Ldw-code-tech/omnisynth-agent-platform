@@ -7,6 +7,7 @@
  */
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useUserStore } from '@/stores/user'
+import { useSettingsStore } from '@/stores/settings'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -39,21 +40,31 @@ const routes: RouteRecordRaw[] = [
       { path: 'create/workflows', name: 'workflows', component: () => import('@/views/create/WorkflowListView.vue'), meta: { title: '工作流编排', module: 'create' } },
       { path: 'create/workflows/:id', name: 'workflow-editor', component: () => import('@/views/create/WorkflowEditorView.vue'), meta: { title: '流程编辑器', module: 'create' } },
       { path: 'create/knowledge', name: 'knowledge', component: () => import('@/views/create/KnowledgeView.vue'), meta: { title: '知识库管理', module: 'create' } },
-      { path: 'create/components', name: 'components', component: () => import('@/views/create/ComponentView.vue'), meta: { title: '组件管理', module: 'create' } },
-      { path: 'create/atoms', name: 'atoms', component: () => import('@/views/create/AtomView.vue'), meta: { title: '原子组件库', module: 'create' } },
-      { path: 'create/mcp', name: 'mcp', component: () => import('@/views/create/McpView.vue'), meta: { title: 'MCP 服务网关', module: 'create' } },
       { path: 'create/models', name: 'models', component: () => import('@/views/create/ModelView.vue'), meta: { title: '模型管理', module: 'create' } },
 
       { path: 'govern', name: 'govern', component: () => import('@/views/govern/GovernView.vue'), meta: { title: '治理中心', module: 'govern' } },
       { path: 'operate', name: 'operate', component: () => import('@/views/operate/OperationView.vue'), meta: { title: '运营中心', module: 'operate' } },
+      // 文档中心：统一归集接入文档、服务协议与合规材料，面向所有已登录用户
+      { path: 'docs', redirect: '/docs/api' },
+      { path: 'docs/:doc', name: 'docs', component: () => import('@/views/docs/DocsView.vue'), meta: { title: '文档中心', module: 'docs' } },
       { path: 'developer', name: 'developer', component: () => import('@/views/developer/DeveloperView.vue'), meta: { title: '开发者中心', module: 'developer' } },
+      // 组件管理 / MCP 服务 / MCP Server 构建器：已从创建中心迁入开发者中心，旧路径重定向兼容历史链接
+      { path: 'create/components', redirect: '/developer/components' },
+      { path: 'create/mcp', redirect: '/developer/mcp' },
+      { path: 'create/mcp-builder', redirect: '/developer/mcp-builder' },
+      { path: 'developer/components', name: 'components', component: () => import('@/views/developer/ComponentView.vue'), meta: { title: '组件管理', module: 'developer' } },
+      { path: 'developer/mcp', name: 'mcp', component: () => import('@/views/developer/McpView.vue'), meta: { title: 'MCP 服务网关', module: 'developer' } },
+      { path: 'developer/mcp-import', name: 'mcp-import', component: () => import('@/views/developer/ToolImportView.vue'), meta: { title: '工具导入', module: 'developer' } },
+      { path: 'developer/mcp-builder', name: 'mcp-builder', component: () => import('@/views/developer/McpServerBuilderView.vue'), meta: { title: 'MCP Server 构建器', module: 'developer' } },
 
       // 系统管理：仅超级管理员（admin）可见，路由守卫按 meta.module 拦截
       { path: 'system', redirect: '/system/tenants' },
       { path: 'system/tenants', name: 'system-tenants', component: () => import('@/views/system/SystemTenantView.vue'), meta: { title: '租户管理', module: 'system' } },
       { path: 'system/users', name: 'system-users', component: () => import('@/views/system/SystemUserView.vue'), meta: { title: '用户管理', module: 'system' } },
       { path: 'system/roles', name: 'system-roles', component: () => import('@/views/system/SystemRoleView.vue'), meta: { title: '角色管理', module: 'system' } },
-      { path: 'system/permissions', name: 'system-permissions', component: () => import('@/views/system/SystemPermissionView.vue'), meta: { title: '权限管理', module: 'system' } }
+      { path: 'system/permissions', name: 'system-permissions', component: () => import('@/views/system/SystemPermissionView.vue'), meta: { title: '权限管理', module: 'system' } },
+      { path: 'system/menus', name: 'system-menus', component: () => import('@/views/system/SystemMenuView.vue'), meta: { title: '菜单管理', module: 'system' } },
+      { path: 'system/settings', name: 'system-settings', component: () => import('@/views/system/SystemSettingView.vue'), meta: { title: '系统设置', module: 'system' } }
     ]
   },
   { path: '/:pathMatch(.*)*', redirect: '/portal' }
@@ -66,7 +77,14 @@ const router = createRouter({
 
 router.beforeEach(async (to) => {
   const user = useUserStore()
-  document.title = `${to.meta.title || '智能体应用门户'} · 万象智合 OmniSynth`
+  // 浏览器标题跟随系统设置中的平台名称与副标题（未加载完成时为内置默认值）
+  const settings = useSettingsStore()
+  const brand = settings.data.platformSubtitle
+    ? `${settings.data.platformName} ${settings.data.platformSubtitle}`
+    : settings.data.platformName
+  document.title = `${to.meta.title || '智能体应用门户'} · ${brand}`
+  // 全局兜底拉取品牌设置，保证各页面标题与品牌区都能取到自定义配置
+  settings.load()
 
   if (to.meta.public) {
     if (to.name === 'login' && user.isLoggedIn) return { path: '/home' }

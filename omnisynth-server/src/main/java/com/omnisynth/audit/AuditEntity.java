@@ -31,6 +31,10 @@ public class AuditEntity {
     @Column(nullable = false, length = 40)
     private String actor;
 
+    /** 所属租户 ID：可空，存量数据留空按全局可见兼容 */
+    @Column(nullable = true, length = 40)
+    private String tenantId;
+
     @Column(nullable = false, length = 80)
     private String action;
 

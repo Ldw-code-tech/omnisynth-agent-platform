@@ -338,8 +338,35 @@
         <span class="small muted">{{ v.savedAt }}</span>
       </div>
       <div class="small muted mt8">{{ v.operator }} · {{ v.note }}</div>
+      <div class="row gap8 mt8">
+        <a-button
+          v-if="previousVersion(i)"
+          size="mini"
+          @click="compareVersion(v.version, previousVersion(i))"
+        >与上一版对比</a-button>
+        <a-button
+          v-if="i > 0"
+          size="mini" status="warning"
+          :loading="rollingBack"
+          @click="rollbackVersion(v.version)"
+        >回滚到此版本</a-button>
+      </div>
     </div>
   </a-drawer>
+
+  <!-- 版本对比：展示节点与连线差异 -->
+  <a-modal v-model:visible="diffVisible" title="版本对比" :width="640" :footer="false">
+    <template v-if="diffResult">
+      <div class="notice info">{{ diffResult.summary }}</div>
+      <div v-for="group in diffGroups" :key="group.label" class="mt8">
+        <b class="small">{{ group.label }}</b>
+        <div class="row gap6 wrap mt4">
+          <span v-for="item in group.items" :key="item" class="chip">{{ item }}</span>
+          <span v-if="!group.items.length" class="small muted">无</span>
+        </div>
+      </div>
+    </template>
+  </a-modal>
 
   <!-- DSL 导出：YAML 契约，可直接复制给后端或版本库 -->
   <a-modal v-model:visible="dslVisible" title="导出 DSL（YAML）" :width="720" :footer="false">
@@ -409,7 +436,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Message } from '@arco-design/web-vue'
+import { Message, Modal } from '@arco-design/web-vue'
 import { Handle, MarkerType, Position, VueFlow, useVueFlow } from '@vue-flow/core'
 import type { Connection, NodeMouseEvent } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
@@ -422,7 +449,7 @@ import {
   IconImport, IconLeft, IconMinus, IconPlayArrow, IconPlus, IconRefresh, IconRight,
   IconRobot, IconSave, IconSend, IconSettings, IconSync, IconThunderbolt, IconUser
 } from '@arco-design/web-vue/es/icon'
-import { api } from '@/api'
+import { api, type VersionDiffView } from '@/api'
 import { openExecutionStream, runtime, runtimeAvailable } from '@/api/runtime'
 import type {
   ExecutionStatus, ExecutionView, FlowEdge, FlowNode, FlowNodeConfig, FlowNodeKind, HitlView,
@@ -528,6 +555,9 @@ const selectedId = ref<string | null>(null)
 const logs = ref<LogItem[]>([])
 const logVisible = ref(true)
 const versionsVisible = ref(false)
+const diffVisible = ref(false)
+const diffResult = ref<VersionDiffView | null>(null)
+const rollingBack = ref(false)
 const dslVisible = ref(false)
 const dslText = ref('')
 const importVisible = ref(false)
@@ -1119,6 +1149,17 @@ async function cancelRun() {
 async function persistGraph(silent: boolean): Promise<Workflow | null> {
   const payload = buildWorkflow()
   if (!payload) return null
+  // 保存前强制 DSL 校验：前端先拦截，避免把非法画布提交到后端再回滚
+  try {
+    const validation = await api.validateWorkflow(payload)
+    if (!validation.valid) {
+      Message.error(`画布校验未通过：${validation.errors.join('；')}`)
+      return null
+    }
+  } catch (error) {
+    Message.error((error as Error).message || 'DSL 校验失败')
+    return null
+  }
   saving.value = true
   try {
     const saved = await api.saveWorkflow(payload)
@@ -1149,6 +1190,57 @@ async function saveNewVersion() {
   } finally {
     saving.value = false
   }
+}
+
+/** 上一版本号：版本链按时间倒序，i+1 即上一版 */
+function previousVersion(index: number): string {
+  const list = wf.value?.versions || []
+  return index + 1 < list.length ? (list[index + 1]?.version || '') : ''
+}
+
+const diffGroups = computed(() => {
+  const diff = diffResult.value
+  if (!diff) return []
+  return [
+    { label: '新增节点', items: diff.addedNodes },
+    { label: '删除节点', items: diff.removedNodes },
+    { label: '变更节点', items: diff.changedNodes },
+    { label: '新增连线', items: diff.addedEdges },
+    { label: '删除连线', items: diff.removedEdges }
+  ]
+})
+
+async function compareVersion(left: string, right: string) {
+  if (!wf.value) return
+  try {
+    diffResult.value = await api.compareWorkflowVersions(wf.value.id, left, right)
+    diffVisible.value = true
+  } catch (error) {
+    Message.error((error as Error).message || '版本对比失败')
+  }
+}
+
+/** 回滚：后端生成新版本，前端重新加载画布与版本链 */
+function rollbackVersion(version: string) {
+  if (!wf.value) return
+  Modal.confirm({
+    title: '回滚版本',
+    content: `确认把画布回滚到 ${version}？系统会生成一个新版本，历史版本保持可追溯。`,
+    okText: '回滚',
+    cancelText: '取消',
+    onOk: async () => {
+      rollingBack.value = true
+      try {
+        await api.rollbackWorkflowVersion(wf.value!.id, version)
+        await loadWorkflow()
+        Message.success(`已回滚到 ${version}，并生成新版本`)
+      } catch (error) {
+        Message.error((error as Error).message || '回滚失败')
+      } finally {
+        rollingBack.value = false
+      }
+    }
+  })
 }
 
 /** 提交审核：先落库，再进入待审核并生成统一审批单 */
@@ -1335,7 +1427,7 @@ onBeforeUnmount(() => {
 .ed-main { flex: 1; min-height: 0; display: flex; gap: 10px; }
 .ed-notice {
   padding: 8px 14px; border-radius: 6px;
-  background: #e8f3ff; color: #165dff; font-size: 12.5px;
+  background: var(--brand-bg); color: var(--brand); font-size: 12.5px;
 }
 
 /* 左侧节点库 */
@@ -1346,7 +1438,7 @@ onBeforeUnmount(() => {
   padding: 8px; border-radius: 8px; border: 1px dashed transparent;
   cursor: grab; user-select: none;
 }
-.lib-item:hover { background: #f7f8fa; border-color: var(--line); }
+.lib-item:hover { background: var(--fill-1); border-color: var(--line); }
 .lib-item b { font-size: 12.5px; }
 .lib-ic {
   width: 28px; height: 28px; flex: 0 0 28px; border-radius: 7px;
@@ -1354,14 +1446,14 @@ onBeforeUnmount(() => {
 }
 .lib-tip {
   padding: 9px 12px; border-top: 1px solid var(--line-2);
-  font-size: 11px; line-height: 1.6; color: var(--ink-3); background: #fafbfc;
+  font-size: 11px; line-height: 1.6; color: var(--ink-3); background: var(--fill-1);
 }
 
 /* 中间画布 */
 .canvas-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .canvas-wrap {
   flex: 1; min-height: 300px; position: relative; overflow: hidden;
-  background: #fff; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--panel-bg); border: 1px solid var(--line); border-radius: 10px;
 }
 .flow { width: 100%; height: 100%; }
 .node-card { width: 190px; }
@@ -1369,7 +1461,7 @@ onBeforeUnmount(() => {
 .nt-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-dot {
   width: 7px; height: 7px; border-radius: 50%; flex: 0 0 7px;
-  background: #c9cdd4; display: inline-block;
+  background: var(--ink-3); display: inline-block;
 }
 .st-dot.running { background: #165dff; box-shadow: 0 0 0 3px rgba(22, 93, 255, 0.15); animation: pulse 1s ease-in-out infinite; }
 .st-dot.success { background: #00b42a; }
@@ -1410,7 +1502,7 @@ onBeforeUnmount(() => {
 /* 人工确认弹窗内容 */
 .hitl-title { font-size: 15px; font-weight: 600; }
 .hitl-payload {
-  background: #f8f9fb; border: 1px solid var(--line-2); border-radius: 8px;
+  background: var(--fill-1); border: 1px solid var(--line-2); border-radius: 8px;
   padding: 8px 10px; margin: 10px 0 12px; max-height: 150px; overflow: auto;
   white-space: pre-wrap; word-break: break-all;
 }

@@ -55,6 +55,8 @@ public class KnowledgeService {
     private final EmbeddingClient embeddingClient;
     private final KnowledgeReranker reranker;
     private final KnowledgeIngestWorker ingestWorker;
+    private final DocumentTextExtractor textExtractor;
+    private final com.omnisynth.common.TenantScope tenantScope;
 
     public KnowledgeService(KnowledgeBaseRepository baseRepository,
                             KnowledgeDocRepository docRepository,
@@ -66,7 +68,9 @@ public class KnowledgeService {
                             KnowledgeTextProcessor textProcessor,
                             EmbeddingClient embeddingClient,
                             KnowledgeReranker reranker,
-                            KnowledgeIngestWorker ingestWorker) {
+                            KnowledgeIngestWorker ingestWorker,
+                            DocumentTextExtractor textExtractor,
+                            com.omnisynth.common.TenantScope tenantScope) {
         this.baseRepository = baseRepository;
         this.docRepository = docRepository;
         this.chunkRepository = chunkRepository;
@@ -78,17 +82,20 @@ public class KnowledgeService {
         this.embeddingClient = embeddingClient;
         this.reranker = reranker;
         this.ingestWorker = ingestWorker;
+        this.textExtractor = textExtractor;
+        this.tenantScope = tenantScope;
     }
 
     /* ============================================================
      * 知识库管理
      * ============================================================ */
 
-    /** 知识库列表：按可见性过滤，机密库仅对授权角色展示 */
+    /** 知识库列表：按租户隔离，再按可见性过滤，机密库仅对授权角色展示 */
     @Transactional(readOnly = true)
     public List<KnowledgeDtos.KbView> list() {
         String actor = ActorContext.get();
         return baseRepository.findAllByOrderByUpdatedAtDesc().stream()
+                .filter(kb -> tenantScope.canAccess(kb.getTenantId()))
                 .filter(kb -> canRead(kb, actor))
                 .map(this::toView)
                 .toList();
@@ -127,7 +134,7 @@ public class KnowledgeService {
         kb.setBoundAgents(0);
         kb.setHitRate(0);
         kb.setStatus("启用");
-        kb.setTenantId("t-1");
+        kb.setTenantId(tenantScope.currentTenantId());
         kb.setCreatedAt(LocalDateTime.now());
         kb.setUpdatedAt(LocalDateTime.now());
         baseRepository.save(kb);
@@ -187,14 +194,18 @@ public class KnowledgeService {
         if (!canWrite(kb, actor)) {
             throw new BizException(403, "无权向该知识库上传文档");
         }
-        String content = textProcessor.normalize(request.content());
+        String fileName = defaultIfBlank(request.fileName(), "未命名文档.txt").trim();
+        String fileType = defaultIfBlank(request.fileType(), extensionOf(fileName));
+        // content 支持「base64:」前缀传入 PDF / DOCX 二进制，由抽取器转成文本
+        String raw = request.content();
+        byte[] binary = raw.startsWith("base64:")
+                ? java.util.Base64.getMimeDecoder().decode(raw.substring(7))
+                : raw.getBytes(StandardCharsets.UTF_8);
+        String content = textProcessor.normalize(textExtractor.extract(fileName, fileType, binary));
         if (content.isBlank()) {
             throw BizException.badRequest("文档内容不能为空");
         }
-
-        String fileName = defaultIfBlank(request.fileName(), "未命名文档.txt").trim();
-        String fileType = defaultIfBlank(request.fileType(), extensionOf(fileName));
-        long size = content.getBytes(StandardCharsets.UTF_8).length;
+        long size = binary.length;
 
         KnowledgeDocEntity doc = new KnowledgeDocEntity();
         doc.setId(Ids.next("doc"));
@@ -411,7 +422,7 @@ public class KnowledgeService {
         kb.setEmbeddingModel(embeddingModel);
         kb.setBoundAgents(boundAgents);
         kb.setStatus("启用");
-        kb.setTenantId("t-1");
+        kb.setTenantId(tenantScope.currentTenantId());
         kb.setCreatedAt(LocalDateTime.now());
         kb.setUpdatedAt(LocalDateTime.now());
         baseRepository.save(kb);

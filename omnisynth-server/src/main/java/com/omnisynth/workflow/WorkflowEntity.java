@@ -62,6 +62,10 @@ public class WorkflowEntity {
     @Column(columnDefinition = "TEXT")
     private String versionsJson;
 
+    /** 版本快照 JSON：{版本号: {name,nodes,edges,...}}，用于对比与回滚 */
+    @Column(columnDefinition = "TEXT")
+    private String versionsSnapshotJson;
+
     /** 累计运行次数，执行成功后自增，用于广场用量排行 */
     private long runs;
 

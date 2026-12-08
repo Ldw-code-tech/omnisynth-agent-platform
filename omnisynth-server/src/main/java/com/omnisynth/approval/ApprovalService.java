@@ -8,6 +8,7 @@ import com.omnisynth.auth.UserRepository;
 import com.omnisynth.common.ActorContext;
 import com.omnisynth.common.BizException;
 import com.omnisynth.common.Ids;
+import com.omnisynth.notification.NotificationService;
 import com.omnisynth.workflow.WorkflowEntity;
 import com.omnisynth.workflow.WorkflowRepository;
 import org.springframework.stereotype.Service;
@@ -36,23 +37,33 @@ public class ApprovalService {
     private final WorkflowRepository workflowRepository;
     private final UserRepository userRepository;
     private final AuditService auditService;
+    private final NotificationService notificationService;
 
     public ApprovalService(ApprovalRepository repository,
                            AgentRepository agentRepository,
                            WorkflowRepository workflowRepository,
                            UserRepository userRepository,
-                           AuditService auditService) {
+                           AuditService auditService,
+                           NotificationService notificationService) {
         this.repository = repository;
         this.agentRepository = agentRepository;
         this.workflowRepository = workflowRepository;
         this.userRepository = userRepository;
         this.auditService = auditService;
+        this.notificationService = notificationService;
     }
 
     /** 提交审核时创建审批单；同一对象不允许存在多张待审批单 */
     @Transactional
     public void createRequest(String targetType, String targetId, String targetName,
                               String targetVersion, String snapshotJson) {
+        createRequest(targetType, targetId, targetName, targetVersion, snapshotJson, ActorContext.get());
+    }
+
+    /** 以指定申请人创建审批单：供种子数据补齐等无请求上下文的场景使用 */
+    @Transactional
+    public void createRequest(String targetType, String targetId, String targetName,
+                              String targetVersion, String snapshotJson, String applicant) {
         if (repository.existsByTargetTypeAndTargetIdAndStatus(targetType, targetId, "待审批")) {
             throw BizException.conflict("该对象已有待审批申请，请勿重复提交");
         }
@@ -62,12 +73,41 @@ public class ApprovalService {
         entity.setTargetId(targetId);
         entity.setTargetName(targetName);
         entity.setTargetVersion(targetVersion);
-        entity.setApplicant(ActorContext.get());
+        entity.setApplicant(applicant);
         entity.setStatus("待审批");
         entity.setSnapshotJson(snapshotJson);
         entity.setCreatedAt(LocalDateTime.now());
         entity.setTenantId("t-1");
         repository.save(entity);
+        // 站内通知：提醒所有具备审批权限的角色及时处理
+        userRepository.findAll().stream()
+                .filter(user -> REVIEWER_ROLES.contains(user.getRole()))
+                .filter(user -> !applicant.equals(user.getName()))
+                .forEach(user -> notificationService.notify(user.getName(),
+                        "新的发布审批待处理",
+                        "「" + targetName + "」版本 " + targetVersion + " 由 " + applicant + " 提交，请及时审批",
+                        "审批", "APPROVAL", entity.getId()));
+    }
+
+    /** 服务端分页 + 关键词检索：关键词匹配对象名称、申请人与审批人 */
+    @Transactional(readOnly = true)
+    public ApprovalDtos.PageView page(String scope, int page, int size, String keyword) {
+        int pageNo = Math.max(1, page);
+        int pageSize = size <= 0 ? 10 : Math.min(size, 100);
+        String kw = keyword == null ? "" : keyword.trim().toLowerCase(java.util.Locale.ROOT);
+        List<ApprovalDtos.View> rows = list(scope).stream()
+                .filter(row -> kw.isEmpty()
+                        || contains(row.targetName(), kw)
+                        || contains(row.applicant(), kw)
+                        || contains(row.reviewer(), kw))
+                .toList();
+        int from = Math.min((pageNo - 1) * pageSize, rows.size());
+        int to = Math.min(from + pageSize, rows.size());
+        return new ApprovalDtos.PageView(rows.subList(from, to), rows.size(), pageNo, pageSize);
+    }
+
+    private boolean contains(String value, String keyword) {
+        return value != null && value.toLowerCase(java.util.Locale.ROOT).contains(keyword);
     }
 
     /**
@@ -108,6 +148,9 @@ public class ApprovalService {
         updateTargetStatus(entity, "灰度中");
         auditService.success("审批通过", entity.getTargetName(), "发布审批",
                 "版本 " + entity.getTargetVersion() + detailOf(opinion));
+        notificationService.notify(entity.getApplicant(), "发布审批已通过",
+                "「" + entity.getTargetName() + "」版本 " + entity.getTargetVersion() + " 已通过审批，进入灰度",
+                "审批", "APPROVAL", entity.getId());
         return toView(entity);
     }
 
@@ -124,6 +167,10 @@ public class ApprovalService {
         updateTargetStatus(entity, "草稿");
         auditService.success("审批驳回", entity.getTargetName(), "发布审批",
                 "版本 " + entity.getTargetVersion() + detailOf(opinion));
+        notificationService.notify(entity.getApplicant(), "发布审批被驳回",
+                "「" + entity.getTargetName() + "」版本 " + entity.getTargetVersion()
+                        + " 被驳回，原因：" + opinion,
+                "审批", "APPROVAL", entity.getId());
         return toView(entity);
     }
 

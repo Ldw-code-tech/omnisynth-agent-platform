@@ -14,10 +14,12 @@
     <nav class="pnav">
       <div class="pnav-inner">
         <a class="logo" @click="scrollTo('top')">
-          <span class="mk">万</span>
+          <!-- 有自定义 LOGO 显示图片，否则回退平台名称首字 -->
+          <img v-if="settings.data.logo" class="mk mk-img" :src="settings.data.logo" alt="平台 LOGO" />
+          <span v-else class="mk">{{ settings.logoChar }}</span>
           <span class="logo-txt">
-            <b>万象智合</b>
-            <small>OMNISYNTH · 智能体应用门户</small>
+            <b>{{ settings.data.platformName }}</b>
+            <small>{{ settings.data.platformSubtitle ? `${settings.data.platformSubtitle.toUpperCase()} · ` : '' }}智能体应用门户</small>
           </span>
         </a>
 
@@ -356,40 +358,45 @@
       <div class="wrap">
         <div class="fcols">
           <div class="fbrand">
-            <div class="brand"><span class="mk">万</span><b>万象智合 OmniSynth</b></div>
+            <div class="brand">
+              <img v-if="settings.data.logo" class="mk mk-img" :src="settings.data.logo" alt="平台 LOGO" />
+              <span v-else class="mk">{{ settings.logoChar }}</span>
+              <b>{{ settings.data.platformName }} {{ settings.data.platformSubtitle }}</b>
+            </div>
             <p>面向企业与开发者的智能体研发应用管理平台，让智能能力像水电一样即取即用。</p>
-            <p class="hotline">服务热线 400-880-7733 · 工作日 9:00–18:00</p>
           </div>
           <div>
             <h4>产品服务</h4>
             <ul>
               <li><a @click="scrollTo('mall')">智能体超市</a></li>
-              <li><a @click="enterConsole">工作流编排</a></li>
-              <li><a @click="enterConsole">组件中心</a></li>
-              <li><a @click="enterConsole">知识库中心</a></li>
+              <li><a @click="goModule('/create/workflows')">工作流编排</a></li>
+              <li><a @click="goModule('/developer/components')">组件中心</a></li>
+              <li><a @click="goModule('/create/knowledge')">知识库中心</a></li>
             </ul>
           </div>
           <div>
             <h4>开发者</h4>
             <ul>
-              <li><a @click="enterConsole">API 接入文档</a></li>
-              <li><a @click="enterConsole">镜像与工具链</a></li>
-              <li><a @click="enterConsole">MCP 服务网关</a></li>
-              <li><a @click="enterConsole">服务等级协议</a></li>
+              <li><a @click="goModule('/docs/api')">API 接入文档</a></li>
+              <li><a @click="goModule('/docs/toolchain')">镜像与工具链</a></li>
+              <li><a @click="goModule('/developer/mcp')">MCP 服务网关</a></li>
+              <li><a @click="goModule('/docs/sla')">服务等级协议</a></li>
             </ul>
           </div>
           <div>
             <h4>支持与合规</h4>
             <ul>
-              <li><a @click="enterConsole">等保三级测评</a></li>
-              <li><a @click="enterConsole">数据安全承诺</a></li>
-              <li><a @click="enterConsole">服务条款</a></li>
-              <li><a @click="enterConsole">发票与合同流程</a></li>
+              <!-- 等保三级测评暂未开放线上入口，先保留文字占位 -->
+              <li><span class="nolink">等保三级测评</span></li>
+              <li><a @click="goModule('/docs/security')">数据安全承诺</a></li>
+              <li><a @click="goModule('/docs/terms')">服务条款</a></li>
+              <li><a @click="goModule('/docs/invoice')">发票与合同流程</a></li>
             </ul>
           </div>
         </div>
         <div class="fcopy">
-          <span>© 2026 万象智合 OmniSynth · 智能体研发应用管理平台</span>
+          <span>{{ settings.copyright }}</span>
+          <span v-if="settings.data.beianNo">{{ settings.data.beianNo }}</span>
           <span>运行数据实时同步 · 全流程留痕</span>
         </div>
       </div>
@@ -445,10 +452,12 @@ import {
 } from '@arco-design/web-vue/es/icon'
 import { api } from '@/api'
 import { useUserStore } from '@/stores/user'
+import { useSettingsStore } from '@/stores/settings'
 import type { Agent } from '@/types'
 
 const router = useRouter()
 const user = useUserStore()
+const settings = useSettingsStore()
 
 /* ============ 静态内容 ============ */
 const NAV_LINKS = [
@@ -592,6 +601,12 @@ function enterConsole() {
   else router.push({ path: '/login', query: { redirect: '/home' } })
 }
 
+/** 页脚模块链接：已登录直达控制台对应页面，未登录先登录并回跳目标页 */
+function goModule(path: string) {
+  if (user.isLoggedIn) router.push(path)
+  else router.push({ path: '/login', query: { redirect: path } })
+}
+
 function useAgent() {
   detail.value = null
   enterConsole()
@@ -630,6 +645,8 @@ function onScroll() {
 }
 
 onMounted(async () => {
+  // 登录前即可拉取平台品牌设置（名称 / LOGO / 页脚 / 备案号），失败时回退默认值
+  settings.load()
   // 滚动渐入：一次性观察所有 .reveal 元素
   revealObserver = new IntersectionObserver(
     entries => {
@@ -678,6 +695,11 @@ onBeforeUnmount(() => {
   --p-dim: #86909c;
   --p-blue: #165dff;
   --p-purple: #7b61ff;
+  --p-blue-soft: #e8f0ff;
+  --p-purple-soft: #f3e8ff;
+  --p-orange-soft: #fff3e8;
+  --p-blue-line: #d6e2ff;
+  --p-nav-bg: rgba(255, 255, 255, 0.86);
   --p-grad: linear-gradient(135deg, #165dff, #7b61ff);
   --p-shadow: 0 2px 10px rgba(29, 33, 41, 0.06);
   --p-shadow-lg: 0 14px 40px rgba(29, 33, 41, 0.14);
@@ -704,10 +726,41 @@ onBeforeUnmount(() => {
   left: 0;
   right: 0;
   z-index: 100;
-  background: rgba(255, 255, 255, 0.86);
+  background: var(--p-nav-bg);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--p-line);
+}
+
+/* 深色主题：门户复用控制台主题，避免从控制台返回门户时出现亮色跳变 */
+html[data-theme='dark'] .portal {
+  --p-bg: var(--color-bg-1);
+  --p-card: var(--color-bg-2);
+  --p-line: var(--color-border-2);
+  --p-line-soft: var(--color-fill-2);
+  --p-ink: var(--color-text-1);
+  --p-sub: var(--color-text-2);
+  --p-dim: var(--color-text-3);
+  --p-blue-soft: rgba(22, 93, 255, 0.18);
+  --p-purple-soft: rgba(123, 97, 255, 0.18);
+  --p-orange-soft: rgba(255, 125, 0, 0.16);
+  --p-blue-line: rgba(22, 93, 255, 0.45);
+  --p-nav-bg: rgba(23, 23, 26, 0.86);
+  --p-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  --p-shadow-lg: 0 14px 40px rgba(0, 0, 0, 0.5);
+}
+html[data-theme='dark'] .portal .hero {
+  background:
+    radial-gradient(900px 420px at 6% -10%, rgba(22, 93, 255, 0.16) 0%, transparent 60%),
+    radial-gradient(760px 420px at 96% 0%, rgba(123, 97, 255, 0.14) 0%, transparent 55%),
+    linear-gradient(180deg, #191b22 0%, var(--color-bg-1) 100%);
+}
+html[data-theme='dark'] .portal .pic {
+  background:
+    radial-gradient(360px 200px at 20% 15%, rgba(22, 93, 255, 0.16), transparent 70%),
+    radial-gradient(360px 220px at 82% 82%, rgba(123, 97, 255, 0.14), transparent 70%),
+    var(--color-bg-2);
+  border-color: var(--color-border-2);
 }
 .pnav-inner {
   max-width: 1220px;
@@ -737,6 +790,10 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   box-shadow: 0 6px 16px rgba(22, 93, 255, 0.28);
+}
+/* 自定义 LOGO 图片：占满品牌位并保持比例 */
+.mk-img {
+  object-fit: contain;
 }
 .logo-txt {
   display: flex;
@@ -768,12 +825,12 @@ onBeforeUnmount(() => {
 }
 .pnav-links a:hover {
   color: var(--p-blue);
-  background: #e8f0ff;
+  background: var(--p-blue-soft);
 }
 .pnav-links a.on {
   color: var(--p-blue);
   font-weight: 600;
-  background: #e8f0ff;
+  background: var(--p-blue-soft);
 }
 .pnav-right {
   margin-left: auto;
@@ -795,7 +852,7 @@ onBeforeUnmount(() => {
   transition: 0.18s;
 }
 .pnav-search:focus-within {
-  background: #fff;
+  background: var(--panel-bg);
   border-color: var(--p-blue);
   box-shadow: 0 0 0 3px #e8f0ff;
 }
@@ -848,12 +905,12 @@ onBeforeUnmount(() => {
   background: var(--p-line-soft);
 }
 .pbtn.outline {
-  background: #fff;
+  background: var(--panel-bg);
   color: var(--p-ink);
   border: 1px solid var(--p-line);
 }
 .pbtn.outline:hover {
-  border-color: #c7d6ff;
+  border-color: var(--p-blue-line);
   color: var(--p-blue);
 }
 .pbtn.sm {
@@ -927,7 +984,7 @@ onBeforeUnmount(() => {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #f53f3f;
+  background: var(--danger);
   box-shadow: 0 0 0 0 rgba(245, 63, 63, 0.45);
   animation: ping 1.8s ease-out infinite;
 }
@@ -984,8 +1041,8 @@ onBeforeUnmount(() => {
   position: relative;
   border-radius: 20px;
   padding: 24px;
-  background: #fff;
-  border: 1px solid #eef1f8;
+  background: var(--panel-bg);
+  border: 1px solid var(--p-line);
   box-shadow: var(--p-shadow-lg);
   animation: floaty 7s ease-in-out infinite;
 }
@@ -1003,13 +1060,13 @@ onBeforeUnmount(() => {
   font-weight: 700;
   letter-spacing: 0.6px;
   color: #00a05a;
-  background: #e8ffea;
-  border: 1px solid #b7f1c4;
+  background: var(--success-bg);
+  border: 1px solid rgba(0, 180, 42, 0.35);
   padding: 5px 11px;
   border-radius: 999px;
 }
 .live-flag .live-dot {
-  background: #00b42a;
+  background: var(--success);
   box-shadow: 0 0 0 0 rgba(0, 180, 42, 0.45);
 }
 .live-caption {
@@ -1025,18 +1082,24 @@ onBeforeUnmount(() => {
 .live-ic {
   width: 46px;
   height: 46px;
+  flex: 0 0 46px;
   border-radius: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
   color: var(--p-blue);
-  background: linear-gradient(135deg, #e8f0ff, #eee9ff);
+  background: linear-gradient(135deg, var(--p-blue-soft), var(--p-purple-soft));
+}
+/* 机器人图标轻微浮动，避免首屏图标过于静态 */
+.live-ic :deep(svg) {
+  animation: botFloat 3.2s ease-in-out infinite;
 }
 .live-title b {
   display: block;
   font-size: 16px;
 }
-.live-title span {
+/* 只作用于标题文案区，避免命中同级的 .live-ic 图标容器 */
+.live-title > div > span {
   display: block;
   font-size: 11.5px;
   color: var(--p-dim);
@@ -1049,8 +1112,8 @@ onBeforeUnmount(() => {
   height: 64px;
   padding: 10px 12px;
   border-radius: 11px;
-  background: #f5f8ff;
-  border: 1px solid #e8eefc;
+  background: var(--p-blue-soft);
+  border: 1px solid var(--p-blue-line);
   margin-bottom: 16px;
 }
 .live-bars i {
@@ -1094,7 +1157,7 @@ onBeforeUnmount(() => {
 .marquee {
   border-top: 1px solid var(--p-line);
   border-bottom: 1px solid var(--p-line);
-  background: #fff;
+  background: var(--panel-bg);
   overflow: hidden;
   padding: 15px 0;
   mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
@@ -1120,7 +1183,7 @@ onBeforeUnmount(() => {
   scroll-margin-top: 76px;
 }
 .sec.alt {
-  background: #fff;
+  background: var(--panel-bg);
   border-top: 1px solid var(--p-line);
   border-bottom: 1px solid var(--p-line);
 }
@@ -1137,7 +1200,7 @@ onBeforeUnmount(() => {
   font-weight: 700;
   letter-spacing: 1.6px;
   color: var(--p-blue);
-  background: #e8f0ff;
+  background: var(--p-blue-soft);
   margin-bottom: 14px;
 }
 .sec-head h2,
@@ -1163,7 +1226,7 @@ onBeforeUnmount(() => {
   position: relative;
   padding: 24px 22px;
   border-radius: var(--p-radius);
-  background: #fff;
+  background: var(--panel-bg);
   border: 1px solid var(--p-line);
   box-shadow: var(--p-shadow);
   cursor: pointer;
@@ -1183,7 +1246,7 @@ onBeforeUnmount(() => {
 }
 .cap:hover {
   transform: translateY(-5px);
-  border-color: #d6e2ff;
+  border-color: var(--p-blue-line);
   box-shadow: var(--p-shadow-lg);
 }
 .cap:hover::before {
@@ -1273,7 +1336,7 @@ onBeforeUnmount(() => {
   width: 280px;
   padding: 0 14px;
   border-radius: 10px;
-  background: #fff;
+  background: var(--panel-bg);
   border: 1px solid var(--p-line);
   color: var(--p-dim);
   transition: 0.18s;
@@ -1329,7 +1392,7 @@ onBeforeUnmount(() => {
   padding: 0 18px;
   border-radius: 999px;
   border: 1px solid var(--p-line);
-  background: #fff;
+  background: var(--panel-bg);
   color: var(--p-sub);
   font-size: 13.5px;
   cursor: pointer;
@@ -1346,7 +1409,7 @@ onBeforeUnmount(() => {
 }
 .tabs button:hover {
   color: var(--p-ink);
-  border-color: #d6e2ff;
+  border-color: var(--p-blue-line);
 }
 .tabs button.on {
   color: #fff;
@@ -1370,7 +1433,7 @@ onBeforeUnmount(() => {
   top: 84px;
   padding: 17px;
   border-radius: var(--p-radius);
-  background: #fff;
+  background: var(--panel-bg);
   border: 1px solid var(--p-line);
   box-shadow: var(--p-shadow);
 }
@@ -1401,11 +1464,11 @@ onBeforeUnmount(() => {
   height: 13px;
   flex: 0 0 13px;
   border-radius: 50%;
-  border: 1.5px solid #c9cdd4;
+  border: 1.5px solid var(--p-dim);
 }
 .filter .opt.on {
   color: var(--p-blue);
-  background: #e8f0ff;
+  background: var(--p-blue-soft);
   font-weight: 600;
 }
 .filter .opt.on .rd {
@@ -1423,7 +1486,7 @@ onBeforeUnmount(() => {
   padding: 0 10px;
   border-radius: 8px;
   border: 1px solid var(--p-line);
-  background: #fff;
+  background: var(--panel-bg);
   color: var(--p-ink);
   font-size: 12.5px;
   outline: none;
@@ -1435,8 +1498,8 @@ onBeforeUnmount(() => {
   margin-top: 16px;
   padding: 14px;
   border-radius: 11px;
-  background: linear-gradient(135deg, #fff7e8, #ffece8);
-  border: 1px solid #ffe1b0;
+  background: linear-gradient(135deg, var(--warning-bg), var(--danger-bg));
+  border: 1px solid rgba(255, 125, 0, 0.35);
 }
 .tip-card b {
   display: block;
@@ -1464,7 +1527,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   padding: 18px;
   border-radius: 14px;
-  background: #fff;
+  background: var(--panel-bg);
   border: 1px solid var(--p-line);
   box-shadow: var(--p-shadow);
   cursor: pointer;
@@ -1473,7 +1536,7 @@ onBeforeUnmount(() => {
 }
 .acard:hover {
   transform: translateY(-4px);
-  border-color: #d6e2ff;
+  border-color: var(--p-blue-line);
   box-shadow: var(--p-shadow-lg);
 }
 .ah {
@@ -1530,11 +1593,11 @@ onBeforeUnmount(() => {
 }
 .ah-badge.pro {
   color: #7b61ff;
-  background: #f3e8ff;
+  background: var(--p-purple-soft);
 }
 .ah-badge.gen {
   color: #00a05a;
-  background: #e8ffea;
+  background: var(--success-bg);
 }
 .ad {
   font-size: 12.5px;
@@ -1562,11 +1625,11 @@ onBeforeUnmount(() => {
 }
 .tags span.g {
   color: #00a05a;
-  background: #e8ffea;
+  background: var(--success-bg);
 }
 .tags span.w {
   color: #ff7d00;
-  background: #fff3e8;
+  background: var(--p-orange-soft);
 }
 .afoot {
   display: flex;
@@ -1593,7 +1656,7 @@ onBeforeUnmount(() => {
   font-size: 13.5px;
   border: 1px dashed var(--p-line);
   border-radius: 14px;
-  background: #fff;
+  background: var(--panel-bg);
 }
 .empty a {
   color: var(--p-blue);
@@ -1633,12 +1696,12 @@ onBeforeUnmount(() => {
 .cmp {
   padding: 20px;
   border-radius: 14px;
-  background: #fff;
+  background: var(--panel-bg);
   border: 1px solid var(--p-line);
 }
 .cmp.pro {
-  background: linear-gradient(135deg, #f2f7ff, #f6f2ff);
-  border-color: #d6e2ff;
+  background: linear-gradient(135deg, var(--p-blue-soft), var(--p-purple-soft));
+  border-color: var(--p-blue-line);
 }
 .ct {
   display: flex;
@@ -1656,11 +1719,11 @@ onBeforeUnmount(() => {
 }
 .cmp-ic.pro {
   color: #7b61ff;
-  background: #f3e8ff;
+  background: var(--p-purple-soft);
 }
 .cmp-ic.gen {
   color: #00a05a;
-  background: #e8ffea;
+  background: var(--success-bg);
 }
 .ct b {
   font-size: 14px;
@@ -1705,7 +1768,7 @@ onBeforeUnmount(() => {
     radial-gradient(360px 200px at 20% 15%, #dce7ff, transparent 70%),
     radial-gradient(360px 220px at 82% 82%, #e7defb, transparent 70%),
     linear-gradient(135deg, #eef3ff, #f5f0ff);
-  border: 1px solid #e3eafb;
+  border: 1px solid var(--p-line);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1772,7 +1835,7 @@ onBeforeUnmount(() => {
 .n2 {
   bottom: 26px;
   left: 12px;
-  background: #00b42a;
+  background: var(--success);
   box-shadow: 0 0 14px rgba(0, 180, 42, 0.5);
 }
 .n3 {
@@ -1829,7 +1892,7 @@ onBeforeUnmount(() => {
   display: block;
   padding: 24px;
   border-radius: var(--p-radius);
-  background: #fff;
+  background: var(--panel-bg);
   border: 1px solid var(--p-line);
   box-shadow: var(--p-shadow);
   cursor: pointer;
@@ -1838,7 +1901,7 @@ onBeforeUnmount(() => {
 .interest:hover {
   transform: translateY(-4px);
   box-shadow: var(--p-shadow-lg);
-  border-color: #d6e2ff;
+  border-color: var(--p-blue-line);
 }
 .in-ic {
   width: 48px;
@@ -1851,15 +1914,15 @@ onBeforeUnmount(() => {
 }
 .in-ic.blue {
   color: #165dff;
-  background: #e8f0ff;
+  background: var(--p-blue-soft);
 }
 .in-ic.green {
   color: #00b42a;
-  background: #e8ffea;
+  background: var(--success-bg);
 }
 .in-ic.orange {
   color: #ff7d00;
-  background: #fff3e8;
+  background: var(--p-orange-soft);
 }
 .interest b {
   font-size: 16px;
@@ -1883,7 +1946,7 @@ onBeforeUnmount(() => {
 .pfooter {
   padding: 48px 0 24px;
   background: #0b1020;
-  color: #86909c;
+  color: var(--ink-3);
 }
 .fcols {
   display: grid;
@@ -1912,8 +1975,11 @@ onBeforeUnmount(() => {
   margin: 0 0 8px;
   max-width: 320px;
 }
-.hotline {
-  margin-top: 10px !important;
+/* 暂无线上入口的页脚项：保留文字但不表现可点击态 */
+.fcols li .nolink {
+  font-size: 12.5px;
+  color: #5c6b82;
+  cursor: default;
 }
 .fcols h4 {
   font-size: 13.5px;
@@ -1930,7 +1996,7 @@ onBeforeUnmount(() => {
 }
 .fcols li a {
   font-size: 12.5px;
-  color: #86909c;
+  color: var(--ink-3);
   cursor: pointer;
   transition: 0.18s;
 }
@@ -1968,7 +2034,7 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   padding: 26px;
   border-radius: 16px;
-  background: #fff;
+  background: var(--panel-bg);
   box-shadow: var(--p-shadow-lg);
   animation: pop 0.22s ease;
 }
@@ -2054,6 +2120,15 @@ onBeforeUnmount(() => {
   transform: none;
 }
 
+@keyframes botFloat {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
 @keyframes floaty {
   0%,
   100% {

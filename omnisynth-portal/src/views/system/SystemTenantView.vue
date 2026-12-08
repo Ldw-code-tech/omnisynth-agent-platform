@@ -101,8 +101,10 @@
               </template>
             </a-table-column>
             <!-- 操作列：编辑复用弹窗；启停需二次确认，停用后该租户成员无法登录 -->
-            <a-table-column title="操作" :width="150" fixed="right">
+            <a-table-column title="操作" :width="220" fixed="right">
               <template #cell="{ record }">
+                <a-link @click="openQuota(record)">配额</a-link>
+                <a-divider direction="vertical" />
                 <a-link @click="openEdit(record)">编辑</a-link>
                 <a-divider direction="vertical" />
                 <a-link :status="record.status === '已停用' ? 'success' : 'danger'" @click="toggle(record)">
@@ -114,6 +116,22 @@
         </a-table>
       </div>
     </div>
+
+    <!-- 配额与到期：展示席位/调用使用率，并允许调整调用配额 -->
+    <a-modal v-model:visible="quotaVisible" title="租户配额" :width="520" :footer="false">
+      <template v-if="quotaUsage">
+        <div class="quota-grid">
+          <div class="quota-item"><span>席位</span><b>{{ quotaUsage.usedSeats }} / {{ quotaUsage.seats }}</b><em>{{ quotaUsage.seatRate }}%</em></div>
+          <div class="quota-item"><span>调用量</span><b>{{ quotaUsage.calls }} / {{ quotaUsage.callQuota }}</b><em>{{ quotaUsage.callRate }}%</em></div>
+          <div class="quota-item"><span>到期时间</span><b>{{ quotaUsage.expireAt || '未设置' }}</b><em>{{ quotaUsage.daysLeft >= 0 ? `剩余 ${quotaUsage.daysLeft} 天` : '已到期' }}</em></div>
+        </div>
+        <div class="row gap8 mt12">
+          <a-input-number v-model="quotaInput" :min="0" :step="10000" style="flex: 1" />
+          <a-button type="primary" :loading="quotaSaving" @click="saveQuota">保存配额</a-button>
+        </div>
+        <div class="small muted mt8">填 0 表示按席位自动估算（席位 × 10000）。</div>
+      </template>
+    </a-modal>
 
     <!-- 新建/编辑弹窗：同一表单复用，editing 为空即新建，保存前由 submit 做必填与日期校验 -->
     <a-modal
@@ -165,7 +183,7 @@ import { Message, Modal } from '@arco-design/web-vue'
 import {
   IconPlus, IconSearch
 } from '@arco-design/web-vue/es/icon'
-import { api } from '@/api'
+import { api, type TenantUsageView } from '@/api'
 import type { Tenant, User } from '@/types'
 
 /** 套餐可选值：与 Tenant 类型保持一致，筛选区与表单共用同一份常量 */
@@ -196,6 +214,37 @@ const form = reactive({
   expireAt: '',
   status: '正常' as Tenant['status']
 })
+
+/* ================= 配额与到期 ================= */
+const quotaVisible = ref(false)
+const quotaUsage = ref<TenantUsageView | null>(null)
+const quotaInput = ref(0)
+const quotaSaving = ref(false)
+const quotaTenantId = ref('')
+
+async function openQuota(tenant: Tenant) {
+  quotaTenantId.value = tenant.id
+  try {
+    const usage = await api.tenantUsage(tenant.id)
+    quotaUsage.value = usage
+    quotaInput.value = usage.callQuota
+    quotaVisible.value = true
+  } catch (e) {
+    Message.error((e as Error).message || '配额加载失败')
+  }
+}
+
+async function saveQuota() {
+  quotaSaving.value = true
+  try {
+    quotaUsage.value = await api.updateTenantQuota(quotaTenantId.value, quotaInput.value)
+    Message.success('配额已更新')
+  } catch (e) {
+    Message.error((e as Error).message || '配额更新失败')
+  } finally {
+    quotaSaving.value = false
+  }
+}
 
 /** 组合筛选结果：关键词对名称做包含匹配，套餐与状态做精确匹配 */
 const filtered = computed(() => {
@@ -326,6 +375,11 @@ onMounted(load)
   grid-template-columns: repeat(4, 1fr);
   gap: 14px;
 }
+.quota-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.quota-item { background: var(--fill-1); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; }
+.quota-item span { font-size: 11px; color: var(--ink-3); }
+.quota-item b { font-size: 16px; }
+.quota-item em { font-style: normal; font-size: 11px; color: var(--ink-3); }
 .seat-line {
   display: flex;
   justify-content: space-between;

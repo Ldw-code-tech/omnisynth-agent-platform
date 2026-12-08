@@ -53,6 +53,17 @@ public final class SystemDtos {
     ) {
     }
 
+    public record RoleCreateRequest(
+            @NotBlank @Size(max = 30) String key,
+            @NotBlank @Size(max = 40) String name,
+            @Size(max = 200) String description,
+            List<String> usage,
+            List<String> manage,
+            List<String> modules,
+            List<String> permissions
+    ) {
+    }
+
     public record RoleUpdateRequest(
             @Size(max = 40) String name,
             @Size(max = 200) String description,
@@ -85,5 +96,102 @@ public final class SystemDtos {
             @Size(max = 12) String status,
             String expireAt
     ) {
+    }
+
+    /** 租户配额与到期情况 */
+    public record TenantUsageView(String id, String name, int seats, int usedSeats, double seatRate,
+                                  long calls, long callQuota, double callRate,
+                                  String expireAt, long daysLeft, String status) {
+    }
+
+    /** 调整租户调用配额 */
+    public record QuotaRequest(Long callQuota) {
+    }
+
+    /** 部门树节点 */
+    public record DepartmentNode(String id, String name, String parentId, int sort,
+                                 List<DepartmentNode> children) {
+    }
+
+    public record DepartmentRequest(
+            @NotBlank @Size(max = 80) String name,
+            String parentId,
+            Integer sort
+    ) {
+    }
+
+    /* ============================ 系统设置 ============================ */
+
+    /** 平台级系统设置视图 */
+    public record SettingView(
+            String platformName,
+            String platformSubtitle,
+            String logo,
+            String loginSlogan,
+            String footerText,
+            String beianNo,
+            String contactEmail,
+            String updatedAt
+    ) {
+    }
+
+    /** 系统设置更新请求：logo 为 data URI（前端已压缩），置空表示清除 */
+    public record SettingRequest(
+            @NotBlank @Size(max = 40) String platformName,
+            @Size(max = 60) String platformSubtitle,
+            String logo,
+            @Size(max = 200) String loginSlogan,
+            @Size(max = 120) String footerText,
+            @Size(max = 60) String beianNo,
+            @Size(max = 80) String contactEmail
+    ) {
+    }
+
+    /* ============================ 租户菜单配置 ============================ */
+
+    /** 菜单配置视图：供管理页与侧栏读取 */
+    public record MenuConfigView(
+            String key,
+            String parentKey,
+            String title,
+            String path,
+            String icon,
+            String module,
+            boolean hidden,
+            boolean deleted,
+            boolean custom,
+            int sortOrder
+    ) {
+    }
+
+    /** 新增菜单：从现有页面选择，必填 key/title/path/module */
+    public record MenuCreateRequest(
+            @NotBlank @Size(max = 60) String key,
+            @Size(max = 60) String parentKey,
+            @NotBlank @Size(max = 60) String title,
+            @NotBlank @Size(max = 160) String path,
+            @Size(max = 40) String icon,
+            @NotBlank @Size(max = 30) String module,
+            int sortOrder
+    ) {
+    }
+
+    /** 修改菜单显示名与图标；隐藏与排序走独立接口 */
+    public record MenuUpdateRequest(
+            @NotBlank @Size(max = 60) String title,
+            @Size(max = 40) String icon
+    ) {
+    }
+
+    /** 切换隐藏状态 */
+    public record MenuHiddenRequest(boolean hidden) {
+    }
+
+    /** 批量排序条目 */
+    public record MenuOrderItem(String key, int sortOrder) {
+    }
+
+    /** 批量重排：前端拖拽后一次性提交同级顺序 */
+    public record MenuReorderRequest(List<MenuOrderItem> items) {
     }
 }

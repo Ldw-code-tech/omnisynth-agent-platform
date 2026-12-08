@@ -81,4 +81,23 @@ public class ModelController {
     public ApiResult<ModelDtos.StatsView> stats() {
         return ApiResult.ok(routerService.stats());
     }
+
+    /** Token 用量：按模型统计配额、已用与费用 */
+    @GetMapping("/usage")
+    public ApiResult<List<ModelDtos.ModelUsageView>> usage() {
+        return ApiResult.ok(routerService.usage());
+    }
+
+    /** 成本报表：按模型汇总 Token 与费用 */
+    @GetMapping("/cost-report")
+    public ApiResult<ModelDtos.CostReportView> costReport() {
+        return ApiResult.ok(routerService.costReport());
+    }
+
+    /** 调整 Token 配额，0 表示不限制 */
+    @PostMapping("/{id}/quota")
+    public ApiResult<ModelDtos.ModelUsageView> quota(@PathVariable String id,
+                                                     @RequestBody ModelDtos.QuotaRequest request) {
+        return ApiResult.ok(routerService.updateQuota(id, request.tokenQuota() == null ? 0 : request.tokenQuota()));
+    }
 }

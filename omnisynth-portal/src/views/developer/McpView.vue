@@ -781,7 +781,7 @@ onMounted(async () => {
 }
 .tool-item {
   border: 1px solid var(--line-2);
-  background: #fafbfc;
+  background: var(--fill-1);
   border-radius: 8px;
   padding: 10px 12px;
 }
@@ -798,7 +798,7 @@ onMounted(async () => {
   margin: 0;
   padding: 12px 14px;
   border-radius: 8px;
-  background: #f7f8fa;
+  background: var(--fill-1);
   border: 1px solid var(--line-2);
   font-family: 'JetBrains Mono', Consolas, Monaco, monospace;
   font-size: 11.5px;

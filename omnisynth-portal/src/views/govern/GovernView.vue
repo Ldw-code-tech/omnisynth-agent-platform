@@ -72,6 +72,40 @@
           </a-table>
           <div v-if="!policies.length" class="empty-box">暂无分级策略，点击「新增策略」建立数据分级规则</div>
         </div>
+
+        <!-- 策略裁决模拟：验证某场景是否被策略拦截，配置 OPA 时走远程裁决 -->
+        <div class="panel mt16">
+          <div class="panel-h">
+            <b>策略裁决模拟</b>
+            <span class="small muted">输入数据级别、范围与角色，验证策略是否放行</span>
+          </div>
+          <div class="panel-b sim-row">
+            <a-select v-model="simLevel" style="width: 120px">
+              <a-option v-for="l in LEVELS" :key="l" :value="l">{{ l }}</a-option>
+            </a-select>
+            <a-select v-model="simScope" style="width: 140px">
+              <a-option v-for="s in SCOPES" :key="s" :value="s">{{ s }}</a-option>
+            </a-select>
+            <a-select v-model="simRole" style="width: 150px">
+              <a-option value="user">普通用户</a-option>
+              <a-option value="developer">开发者</a-option>
+              <a-option value="operator">运营</a-option>
+              <a-option value="auditor">审计</a-option>
+              <a-option value="admin">管理员</a-option>
+            </a-select>
+            <a-input v-model="simAction" placeholder="动作，如 调用模型 / 导出数据" style="width: 200px" />
+            <a-button type="primary" :loading="simLoading" @click="runDecision">执行裁决</a-button>
+          </div>
+          <div v-if="decision" class="panel-b">
+            <a-alert :type="decision.allowed ? 'success' : 'error'">
+              <template #title>
+                {{ decision.allowed ? '放行' : '拒绝' }} · {{ decision.reason }}
+                <span v-if="decision.policyName" class="small">（命中策略：{{ decision.policyName }}）</span>
+                <span class="small muted"> · {{ decision.remote ? '远程 OPA' : '内置引擎' }}</span>
+              </template>
+            </a-alert>
+          </div>
+        </div>
       </a-tab-pane>
 
       <!-- ================= 敏感词库 ================= -->
@@ -235,34 +269,34 @@
         </div>
 
         <div class="panel">
-          <a-table :data="filteredAudits" :pagination="{ pageSize: 15, showTotal: true }" row-key="id">
-            <template #columns>
-              <a-table-column title="时间" data-index="time" :width="160" />
-              <a-table-column title="操作人" data-index="actor" :width="100" />
-              <a-table-column title="动作" data-index="action" :width="150" />
-              <a-table-column title="资源" :width="230">
-                <template #cell="{ record }">
-                  <b>{{ record.resource }}</b>
-                  <div class="small muted">{{ record.resourceType }}</div>
-                </template>
-              </a-table-column>
-              <a-table-column title="结果" :width="90">
-                <template #cell="{ record }">
-                  <span class="chip" :class="record.result === '成功' ? 'success' : 'danger'">
-                    <span class="dot"></span>{{ record.result }}
-                  </span>
-                </template>
-              </a-table-column>
-              <a-table-column title="IP" :width="130">
-                <template #cell="{ record }"><span class="mono small">{{ record.ip }}</span></template>
-              </a-table-column>
-              <a-table-column title="操作" :width="90">
-                <template #cell="{ record }">
-                  <a-link @click="openAuditDetail(record)">详情</a-link>
-                </template>
-              </a-table-column>
+          <!-- 长列表使用虚拟滚动：仅渲染可视区，避免审计数据增长后卡顿 -->
+          <div class="audit-head">
+            <span style="width: 160px">时间</span>
+            <span style="width: 100px">操作人</span>
+            <span style="width: 150px">动作</span>
+            <span style="flex: 1">资源</span>
+            <span style="width: 90px">结果</span>
+            <span style="width: 130px">IP</span>
+            <span style="width: 70px">操作</span>
+          </div>
+          <VirtualList :items="filteredAudits" :item-height="46" :height="560" row-key="id">
+            <template #default="{ item }">
+              <span class="small mono" style="width: 160px">{{ item.time }}</span>
+              <span style="width: 100px">{{ item.actor }}</span>
+              <span style="width: 150px">{{ item.action }}</span>
+              <span style="flex: 1; min-width: 0">
+                <b>{{ item.resource }}</b>
+                <span class="small muted"> · {{ item.resourceType }}</span>
+              </span>
+              <span style="width: 90px">
+                <span class="chip" :class="item.result === '成功' ? 'success' : 'danger'">
+                  <span class="dot"></span>{{ item.result }}
+                </span>
+              </span>
+              <span class="mono small" style="width: 130px">{{ item.ip }}</span>
+              <span style="width: 70px"><a-link @click="openAuditDetail(item)">详情</a-link></span>
             </template>
-          </a-table>
+          </VirtualList>
         </div>
       </a-tab-pane>
 
@@ -292,9 +326,33 @@
                   </span>
                 </template>
               </a-table-column>
+              <a-table-column title="操作" :width="110">
+                <template #cell="{ record }">
+                  <a-link
+                    :disabled="(record.ref || '').startsWith('vault:')"
+                    @click="openRotate(record)"
+                  >轮换</a-link>
+                </template>
+              </a-table-column>
             </template>
           </a-table>
         </div>
+
+        <a-modal
+          v-model:visible="rotateVisible"
+          title="轮换密钥"
+          :width="480"
+          :on-before-ok="submitRotate"
+          ok-text="轮换"
+          cancel-text="取消"
+        >
+          <a-form :model="{}" layout="vertical">
+            <a-form-item :label="`密钥：${rotateName}`">
+              <a-input-password v-model="rotateValue" placeholder="输入新的密钥值，写入后不会回显" />
+            </a-form-item>
+            <div class="small muted">本地托管密钥会写入受限文件并更新引用；Vault 密钥请在 Vault 侧轮换。</div>
+          </a-form>
+        </a-modal>
       </a-tab-pane>
     </a-tabs>
 
@@ -506,10 +564,11 @@ import {
   IconRefresh, IconSafe, IconSearch
 } from '@arco-design/web-vue/es/icon'
 import {
-  api, type GovernanceStats, type PolicyView, type RiskView, type SecretView,
+  api, type GovernanceStats, type PolicyDecision, type PolicyView, type RiskView, type SecretView,
   type SensitiveCheckResult, type SensitiveWordView
 } from '@/api'
 import type { AuditLog } from '@/types'
+import VirtualList from '@/components/VirtualList.vue'
 
 const LEVELS = ['公开', '内部', '机密', '绝密']
 const RISK_LEVELS = ['高', '中', '低']
@@ -591,6 +650,57 @@ async function loadAll() {
 }
 
 onMounted(loadAll)
+
+/* ================= 策略裁决模拟 ================= */
+const simLevel = ref('敏感')
+const simScope = ref('全员')
+const simRole = ref('user')
+const simAction = ref('调用模型')
+const simLoading = ref(false)
+const decision = ref<PolicyDecision | null>(null)
+
+async function runDecision() {
+  simLoading.value = true
+  try {
+    decision.value = await api.evaluatePolicy({
+      level: simLevel.value,
+      scope: simScope.value,
+      role: simRole.value,
+      action: simAction.value
+    })
+  } catch (e) {
+    Message.error((e as Error).message || '策略裁决失败')
+  } finally {
+    simLoading.value = false
+  }
+}
+
+/* ================= 密钥轮换 ================= */
+const rotateVisible = ref(false)
+const rotateName = ref('')
+const rotateValue = ref('')
+
+function openRotate(secret: SecretView) {
+  rotateName.value = secret.name
+  rotateValue.value = ''
+  rotateVisible.value = true
+}
+
+async function submitRotate(): Promise<boolean> {
+  if (!rotateValue.value.trim()) {
+    Message.warning('请输入新的密钥值')
+    return false
+  }
+  try {
+    await api.rotateSecret(rotateName.value, rotateValue.value.trim())
+    secrets.value = await api.listSecrets()
+    Message.success('密钥已轮换，引用已更新')
+    return true
+  } catch (e) {
+    Message.error((e as Error).message || '轮换失败')
+    return false
+  }
+}
 
 /* ================= 分级策略 ================= */
 const policyVisible = ref(false)
@@ -928,21 +1038,23 @@ function riskStatusClass(status: string) {
 .govern { max-width: 1440px; }
 .stats.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .stat-card .d.danger { color: var(--danger); }
+.sim-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.audit-head { display: flex; align-items: center; gap: 8px; padding: 10px 16px; font-size: 12px; color: var(--ink-3); border-bottom: 1px solid var(--line-2); background: var(--fill-1); }
 .filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .check-result { border-top: 1px dashed var(--line-2); padding-top: 14px; }
 .hit-list { display: flex; flex-direction: column; gap: 8px; }
 .hit-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .sanitized, .text-block {
-  margin: 0; padding: 10px 12px; background: #f7f8fa; border-radius: 8px;
+  margin: 0; padding: 10px 12px; background: var(--fill-1); border-radius: 8px;
   font-size: 12px; line-height: 1.7; white-space: pre-wrap; word-break: break-all;
   max-height: 220px; overflow: auto;
 }
-.resolve-target { padding: 10px 12px; background: #f7f8fa; border-radius: 8px; margin-bottom: 14px; }
+.resolve-target { padding: 10px 12px; background: var(--fill-1); border-radius: 8px; margin-bottom: 14px; }
 .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .detail-grid > div {
   display: flex; flex-direction: column; gap: 4px;
-  background: #f7f8fa; border-radius: 8px; padding: 10px 12px;
+  background: var(--fill-1); border-radius: 8px; padding: 10px 12px;
 }
 .detail-grid .muted { font-size: 11.5px; }
 @media (max-width: 1200px) {

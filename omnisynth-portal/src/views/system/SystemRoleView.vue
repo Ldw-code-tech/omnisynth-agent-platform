@@ -13,6 +13,10 @@
         <h1>角色管理</h1>
       </div>
       <div class="acts">
+        <a-button type="primary" @click="openCreate">
+          <template #icon><icon-plus /></template>
+          新建角色
+        </a-button>
         <a-button @click="router.push('/system/permissions')">
           <template #icon><icon-lock /></template>
           权限管理
@@ -60,14 +64,46 @@
         <!-- 底部：超级管理员展示独占标识，其余角色提供编辑入口 -->
         <div class="rc-foot">
           <span class="small muted">权限点 {{ r.permissions.length }} 个</span>
-          <a-button v-if="r.key !== 'admin'" size="small" @click="openEdit(r)">
-            <template #icon><icon-edit /></template>
-            编辑角色
-          </a-button>
-          <span v-else class="chip purple">系统管理独占 · 不可编辑</span>
+          <div class="row gap6">
+            <a-button v-if="!isBuiltin(r.key)" size="small" status="danger" @click="removeRole(r)">删除</a-button>
+            <a-button v-if="r.key !== 'admin'" size="small" @click="openEdit(r)">
+              <template #icon><icon-edit /></template>
+              编辑角色
+            </a-button>
+            <span v-else class="chip purple">系统管理独占 · 不可编辑</span>
+          </div>
         </div>
       </div>
     </div>
+
+    <!-- 新建角色弹窗：自定义角色标识全局唯一，创建后可在卡片中编辑或删除 -->
+    <a-modal
+      v-model:visible="createVisible"
+      title="新建角色"
+      :width="520"
+      :on-before-ok="submitCreate"
+      ok-text="创建"
+      cancel-text="取消"
+    >
+      <a-form :model="createForm" layout="vertical">
+        <a-form-item label="角色标识" required>
+          <a-input v-model="createForm.key" placeholder="小写字母开头，3-30 位，如 risk_owner" :max-length="30" show-word-limit />
+        </a-form-item>
+        <a-form-item label="角色名称" required>
+          <a-input v-model="createForm.name" :max-length="20" show-word-limit />
+        </a-form-item>
+        <a-form-item label="角色描述">
+          <a-textarea v-model="createForm.description" :auto-size="{ minRows: 2, maxRows: 4 }" :max-length="120" show-word-limit />
+        </a-form-item>
+        <a-form-item label="可见菜单" required>
+          <a-checkbox-group v-model="createForm.modules">
+            <a-checkbox v-for="m in MODULE_OPTIONS" :key="m.key" :value="m.key" :disabled="m.key === 'system'">
+              {{ m.label }}
+            </a-checkbox>
+          </a-checkbox-group>
+        </a-form-item>
+      </a-form>
+    </a-modal>
 
     <!-- 编辑角色弹窗：仅可改名称/描述/可见菜单，system 模块固定禁用 -->
     <a-modal
@@ -111,8 +147,8 @@
  */
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Message } from '@arco-design/web-vue'
-import { IconEdit, IconInfoCircle, IconLock } from '@arco-design/web-vue/es/icon'
+import { Message, Modal } from '@arco-design/web-vue'
+import { IconEdit, IconInfoCircle, IconLock, IconPlus } from '@arco-design/web-vue/es/icon'
 import { api } from '@/api'
 import type { Role, RoleKey, User } from '@/types'
 
@@ -136,6 +172,76 @@ const roles = ref<Role[]>([])
 const users = ref<User[]>([])
 /** 编辑弹窗可见性 */
 const visible = ref(false)
+/** 新建弹窗可见性 */
+const createVisible = ref(false)
+const createForm = reactive({
+  key: '',
+  name: '',
+  description: '',
+  modules: ['home'] as string[]
+})
+
+/** 内置角色不允许删除 */
+const BUILTIN_ROLES = ['admin', 'developer', 'user', 'operator', 'auditor']
+function isBuiltin(key: string) {
+  return BUILTIN_ROLES.includes(key)
+}
+
+function openCreate() {
+  Object.assign(createForm, { key: '', name: '', description: '', modules: ['home'] })
+  createVisible.value = true
+}
+
+/** 新建角色：校验标识与菜单，成功后刷新角色列表 */
+async function submitCreate(): Promise<boolean> {
+  if (!/^[a-z][a-z0-9_]{2,29}$/.test(createForm.key.trim())) {
+    Message.warning('角色标识需以字母开头，3-30 位小写字母、数字或下划线')
+    return false
+  }
+  if (!createForm.name.trim()) {
+    Message.warning('请输入角色名称')
+    return false
+  }
+  if (!createForm.modules.length) {
+    Message.warning('请至少选择一个可见菜单')
+    return false
+  }
+  try {
+    roles.value = await api.createRole({
+      key: createForm.key.trim(),
+      name: createForm.name.trim(),
+      description: createForm.description.trim(),
+      modules: [...createForm.modules],
+      permissions: createForm.modules.map(m => `menu:${m}`),
+      usage: ['按授权使用'],
+      manage: []
+    })
+    Message.success('角色已创建')
+    return true
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '创建失败')
+    return false
+  }
+}
+
+/** 删除自定义角色：有成员时后端会拦截并返回原因 */
+function removeRole(r: Role) {
+  Modal.confirm({
+    title: '删除角色',
+    content: `确认删除自定义角色「${r.name}」？仍有成员时不允许删除。`,
+    okText: '删除',
+    okButtonProps: { status: 'danger' },
+    cancelText: '取消',
+    onOk: async () => {
+      try {
+        roles.value = await api.deleteRole(r.key)
+        Message.success('角色已删除')
+      } catch (e) {
+        Message.error(e instanceof Error ? e.message : '删除失败')
+      }
+    }
+  })
+}
 /** 当前编辑的角色 key；保存时据此定位目标角色 */
 const editingKey = ref<RoleKey | null>(null)
 /** 表单草稿：仅包含可编辑的名称、描述与可见菜单 */
@@ -217,7 +323,7 @@ onMounted(load)
   gap: 14px;
 }
 .role-card {
-  background: #fff;
+  background: var(--panel-bg);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
@@ -227,8 +333,8 @@ onMounted(load)
   gap: 12px;
 }
 .role-card.admin {
-  border-color: #d9c8ff;
-  background: linear-gradient(150deg, #fbf8ff, #fff 60%);
+  border-color: var(--purple);
+  background: linear-gradient(150deg, var(--purple-bg), var(--panel-bg) 60%);
 }
 .rc-head {
   display: flex;

@@ -51,6 +51,13 @@ public class AuthInterceptor implements HandlerInterceptor {
         }
 
         if (!properties.getAuth().isEnabled()) {
+            // 开发态：优先使用有效 JWT 解析出的操作人（JwtAuthenticationFilter 已写入），
+            // 保证租户隔离与配额计量在联调时按真实身份生效
+            Object authName = request.getAttribute("omni.name");
+            if (authName instanceof String text && !text.isBlank()) {
+                ActorContext.set(text);
+                return true;
+            }
             String actor = request.getHeader(ACTOR_HEADER);
             if (actor != null && !actor.isBlank()) {
                 // 前端对中文操作人做了 URL 编码，这里解码还原，避免审计日志出现乱码

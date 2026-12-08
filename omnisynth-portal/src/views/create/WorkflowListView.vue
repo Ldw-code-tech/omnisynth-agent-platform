@@ -22,17 +22,17 @@
         <div class="d">覆盖 {{ domains.length }} 个业务域</div>
       </div>
       <div class="stat-card">
-        <div class="k"><span>已上线</span><span class="stat-icon" style="background:#e8ffea;color:#00b42a"><icon-check-circle /></span></div>
+        <div class="k"><span>已上线</span><span class="stat-icon" style="background:var(--success-bg);color:#00b42a"><icon-check-circle /></span></div>
         <div class="v">{{ stats.online }}<small>个</small></div>
         <div class="d">可直接被智能体与用户调用</div>
       </div>
       <div class="stat-card">
-        <div class="k"><span>灰度中</span><span class="stat-icon" style="background:#fff7e8;color:#ff7d00"><icon-clock-circle /></span></div>
+        <div class="k"><span>灰度中</span><span class="stat-icon" style="background:var(--warning-bg);color:#ff7d00"><icon-clock-circle /></span></div>
         <div class="v">{{ stats.gray }}<small>个</small></div>
         <div class="d">按比例放量，观察运行指标</div>
       </div>
       <div class="stat-card">
-        <div class="k"><span>平均成功率</span><span class="stat-icon" style="background:#f5e8ff;color:#722ed1"><icon-bar-chart /></span></div>
+        <div class="k"><span>平均成功率</span><span class="stat-icon" style="background:var(--purple-bg);color:#722ed1"><icon-bar-chart /></span></div>
         <div class="v">{{ stats.avg }}<small>%</small></div>
         <div class="d">按全部流程运行数据加权平均</div>
       </div>
@@ -345,7 +345,7 @@ async function removeDraft(id: string) {
 <style scoped>
 .wf-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .wf-card { padding: 15px 16px; transition: 0.18s; }
-.wf-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(20, 32, 57, 0.09); border-color: #b9d3ff; }
+.wf-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(20, 32, 57, 0.09); border-color: var(--primary-3, #94bfff); }
 .card-top { display: flex; align-items: center; gap: 10px; }
 .wf-ic {
   width: 40px; height: 40px; border-radius: 10px; flex: 0 0 40px;
@@ -362,7 +362,7 @@ async function removeDraft(id: string) {
 .wf-metrics {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px; margin-top: 12px; padding: 10px 12px;
-  background: #f8f9fb; border-radius: 8px;
+  background: var(--fill-1); border-radius: 8px;
 }
 .metric { display: flex; flex-direction: column; gap: 3px; }
 .metric span { font-size: 11px; color: var(--ink-3); }

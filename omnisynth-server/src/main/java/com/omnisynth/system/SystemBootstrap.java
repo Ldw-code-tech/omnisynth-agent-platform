@@ -42,6 +42,20 @@ public class SystemBootstrap implements CommandLineRunner {
         if (roleRepository.count() == 0) {
             seedRoles();
         }
+        // 增量回填：组件管理 / MCP 服务 / MCP Server 构建器已迁入开发者中心，
+        // 存量库的 developer 角色需要补 developer 模块，否则迁移后这三个页面不可见（幂等）
+        roleRepository.findByRoleKey("developer").ifPresent(role -> {
+            String json = role.getModulesJson();
+            if (json != null && !json.contains("\"developer\"")) {
+                // 保留最后一个元素的闭合引号，仅在 ] 前追加新元素，避免破坏 JSON 结构
+                String updated = json.endsWith("\"]") && json.contains("[")
+                        ? json.substring(0, json.length() - 1) + ",\"developer\"]"
+                        : "[\"home\",\"square\",\"create\",\"developer\"]";
+                role.setModulesJson(updated);
+                roleRepository.save(role);
+                log.info("developer 角色已回填 developer 模块可见性");
+            }
+        });
         if (tenantRepository.count() == 0) {
             seedTenants();
         }
@@ -98,7 +112,7 @@ public class SystemBootstrap implements CommandLineRunner {
         createRole("developer", "智能体开发者", "负责智能体与工作流的开发、调试与发布",
                 "[\"本部门智能体\",\"已上线公共智能体\"]",
                 "[\"我的智能体\",\"我参与的工作流\",\"本部门知识库\"]",
-                "[\"home\",\"square\",\"create\"]",
+                "[\"home\",\"square\",\"create\",\"developer\"]",
                 "[\"menu:home\",\"menu:square\",\"menu:workbench\",\"menu:knowledge\",\"menu:mcp\","
                         + "\"menu:models\",\"use:agent\",\"use:knowledge\",\"manage:agent\","
                         + "\"manage:workflow\",\"manage:knowledge\",\"manage:mcp\",\"manage:model\"]");

@@ -39,6 +39,10 @@ public class TenantEntity {
 
     private long calls;
 
+    /** 调用配额：0 表示按席位自动估算（席位 × 10000）；默认值兼容存量表补列 */
+    @Column(nullable = false, columnDefinition = "bigint default 0")
+    private long callQuota;
+
     /** 正常 / 即将到期 / 已停用 */
     @Column(nullable = false, length = 12)
     private String status = "正常";

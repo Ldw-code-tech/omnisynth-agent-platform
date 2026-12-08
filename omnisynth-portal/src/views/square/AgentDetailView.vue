@@ -333,14 +333,14 @@ function statusClass(s: Agent['status']) {
 /** 按形态返回图标底色，与广场卡片保持一致 */
 function iconStyle(form: AgentForm) {
   const map: Record<string, string> = {
-    '流程执行型': 'background:#e8f3ff;color:#165dff',
-    '检索问答型': 'background:#e8ffea;color:#00b42a',
-    '内容生成型': 'background:#fff7e8;color:#ff7d00',
-    '审核校验型': 'background:#ffece8;color:#f53f3f',
-    '监测预警型': 'background:#f5e8ff;color:#722ed1',
-    '交互服务型': 'background:#e8fffb;color:#13c2c2'
+    '流程执行型': 'background:var(--brand-bg);color:var(--brand)',
+    '检索问答型': 'background:var(--success-bg);color:#00b42a',
+    '内容生成型': 'background:var(--warning-bg);color:#ff7d00',
+    '审核校验型': 'background:var(--danger-bg);color:#f53f3f',
+    '监测预警型': 'background:var(--purple-bg);color:#722ed1',
+    '交互服务型': 'background:var(--cyan-bg);color:#13c2c2'
   }
-  return map[form] || 'background:#f2f3f5;color:#4e5969'
+  return map[form] || 'background:var(--fill-2);color:var(--ink-2)'
 }
 
 /** 订阅/取消订阅：接口返回最新收藏列表，订阅态由 favorite 计算属性派生 */
@@ -432,7 +432,7 @@ onMounted(load)
 .desc-text { font-size: 12.5px; line-height: 1.75; color: var(--ink-2); }
 
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-.m-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: #fafbfc; }
+.m-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--fill-1); }
 .m-k { font-size: 11.5px; color: var(--ink-3); }
 .m-v { font-size: 22px; font-weight: 700; letter-spacing: -0.4px; margin-top: 4px; }
 .m-v small { font-size: 12px; font-weight: 400; color: var(--ink-3); margin-left: 2px; }
@@ -442,20 +442,20 @@ onMounted(load)
 .cap-item {
   display: flex; align-items: center; gap: 8px;
   border: 1px solid var(--line); border-radius: 8px;
-  padding: 9px 12px; font-size: 12.5px; color: var(--ink-2); background: #fff;
+  padding: 9px 12px; font-size: 12.5px; color: var(--ink-2); background: var(--panel-bg);
 }
 .cap-ic { color: var(--success); flex: 0 0 auto; }
 
 .code-block {
   margin: 0; padding: 12px 14px; border-radius: 8px;
-  background: #f7f8fa; border: 1px solid var(--line-2);
+  background: var(--fill-1); border: 1px solid var(--line-2);
   font-family: 'JetBrains Mono', Consolas, Monaco, monospace;
   font-size: 11.5px; line-height: 1.7; color: var(--ink-2);
   white-space: pre-wrap; word-break: break-all;
 }
 
 .perm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
-.perm-card { border: 1px solid var(--line); border-radius: 8px; padding: 14px; background: #fafbfc; }
+.perm-card { border: 1px solid var(--line); border-radius: 8px; padding: 14px; background: var(--fill-1); }
 .perm-h { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 
@@ -466,7 +466,7 @@ onMounted(load)
 .info-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12.5px; padding: 6px 0; }
 .info-row > span { color: var(--ink-3); flex: 0 0 auto; }
 .info-row > b { font-weight: 500; text-align: right; word-break: break-all; }
-.trial-answer { margin-top: 12px; border: 1px solid #b9d3ff; background: var(--brand-bg); border-radius: 8px; padding: 10px 12px; }
+.trial-answer { margin-top: 12px; border: 1px solid var(--primary-3, #94bfff); background: var(--brand-bg); border-radius: 8px; padding: 10px 12px; }
 .ta-head { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--brand); }
 .ta-body { margin-top: 6px; font-size: 12.5px; line-height: 1.7; color: var(--ink-1); white-space: pre-wrap; }
 .trial-meta {

@@ -94,6 +94,22 @@ public class LlmModelEntity {
     /** 今日调用量：调用成功后累计，供模型管理页展示 */
     private long callsToday;
 
+    /** Token 配额：0 表示不限制；默认值保证存量表补列时可直接通过 */
+    @Column(nullable = false, columnDefinition = "bigint default 0")
+    private long tokenQuota;
+
+    /** 累计消耗 Token（输入 + 输出），用于配额判断与成本报表 */
+    @Column(nullable = false, columnDefinition = "bigint default 0")
+    private long tokensUsed;
+
+    /** 累计输入 Token */
+    @Column(nullable = false, columnDefinition = "bigint default 0")
+    private long tokensIn;
+
+    /** 累计输出 Token */
+    @Column(nullable = false, columnDefinition = "bigint default 0")
+    private long tokensOut;
+
     /** 平均延迟（毫秒），按 EWMA 近似更新 */
     private long avgLatency;
 

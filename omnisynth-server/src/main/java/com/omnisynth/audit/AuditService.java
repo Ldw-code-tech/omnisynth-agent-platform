@@ -19,9 +19,11 @@ import java.util.List;
 public class AuditService {
 
     private final AuditRepository auditRepository;
+    private final com.omnisynth.common.TenantScope tenantScope;
 
-    public AuditService(AuditRepository auditRepository) {
+    public AuditService(AuditRepository auditRepository, com.omnisynth.common.TenantScope tenantScope) {
         this.auditRepository = auditRepository;
+        this.tenantScope = tenantScope;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -30,6 +32,7 @@ public class AuditService {
         entity.setId(Ids.next("log"));
         entity.setTime(LocalDateTime.now());
         entity.setActor(ActorContext.get());
+        entity.setTenantId(tenantScope.currentTenantId());
         entity.setAction(action);
         entity.setResource(resource);
         entity.setResourceType(resourceType);

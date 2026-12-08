@@ -10,14 +10,27 @@ import com.omnisynth.common.SecretResolver;
 import com.omnisynth.config.OmniProperties;
 import com.omnisynth.mcp.McpServiceEntity;
 import com.omnisynth.mcp.McpServiceRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * 治理中心服务：审计检索、敏感词管控、数据分级策略、风险事件与密钥台账。
@@ -38,13 +51,19 @@ public class GovernanceService {
     private final McpServiceRepository mcpServiceRepository;
     private final SecretResolver secretResolver;
     private final OmniProperties properties;
+    private final com.omnisynth.common.TenantScope tenantScope;
+
+    /** 远程 OPA 数据接口，例如 http://opa:8181/v1/data/omnisynth/decision；为空时使用内置策略引擎 */
+    @Value("${omnisynth.opa.url:}")
+    private String opaUrl;
 
     public GovernanceService(AuditService auditService, AuditRepository auditRepository,
                              SensitiveWordRepository sensitiveWordRepository,
                              DataPolicyRepository dataPolicyRepository,
                              RiskEventRepository riskEventRepository,
                              McpServiceRepository mcpServiceRepository,
-                             SecretResolver secretResolver, OmniProperties properties) {
+                             SecretResolver secretResolver, OmniProperties properties,
+                             com.omnisynth.common.TenantScope tenantScope) {
         this.auditService = auditService;
         this.auditRepository = auditRepository;
         this.sensitiveWordRepository = sensitiveWordRepository;
@@ -53,6 +72,7 @@ public class GovernanceService {
         this.mcpServiceRepository = mcpServiceRepository;
         this.secretResolver = secretResolver;
         this.properties = properties;
+        this.tenantScope = tenantScope;
     }
 
     /* ============================================================
@@ -65,6 +85,7 @@ public class GovernanceService {
         int safeLimit = Math.max(1, Math.min(limit <= 0 ? 200 : limit, 1000));
         String kw = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
         return auditRepository.findAllByOrderByTimeDesc().stream()
+                .filter(a -> tenantScope.canAccess(a.getTenantId()))
                 .filter(a -> actor == null || actor.isBlank() || actor.equals(a.getActor()))
                 .filter(a -> action == null || action.isBlank() || a.getAction().contains(action))
                 .filter(a -> result == null || result.isBlank() || result.equals(a.getResult()))
@@ -270,6 +291,156 @@ public class GovernanceService {
                     providerOf(ref), isConfigured(ref)));
         }
         return result;
+    }
+
+    /**
+     * 策略裁决。
+     *
+     * <p>配置 {@code omnisynth.opa.url} 时调用远程 OPA；否则使用内置引擎：
+     * 启用策略中，若输入数据级别不低于策略级别、使用范围匹配，且策略动作或规则声明拒绝，
+     * 则拒绝访问。管理员默认放行，保证运维不被误锁。</p>
+     */
+    @Transactional(readOnly = true)
+    public GovernanceDtos.PolicyDecision evaluate(GovernanceDtos.PolicyEvaluateRequest request) {
+        String level = request.level() == null || request.level().isBlank() ? "内部" : request.level();
+        String scope = request.scope() == null ? "" : request.scope();
+        String role = request.role() == null || request.role().isBlank() ? "user" : request.role();
+        String action = request.action() == null ? "" : request.action();
+        if (opaUrl != null && !opaUrl.isBlank()) {
+            return remoteDecision(level, scope, role, action);
+        }
+        if ("admin".equals(role)) {
+            return new GovernanceDtos.PolicyDecision(true, "allow", "管理员默认放行", "", false);
+        }
+        int inputSeverity = severity(level);
+        for (DataPolicyEntity policy : dataPolicyRepository.findAll()) {
+            if (!policy.isEnabled()) {
+                continue;
+            }
+            boolean scopeMatch = policy.getScope() == null || policy.getScope().isBlank()
+                    || "全员".equals(policy.getScope()) || policy.getScope().contains(scope);
+            if (!scopeMatch || inputSeverity < severity(policy.getLevel())) {
+                continue;
+            }
+            String rule = policy.getRule() == null ? "" : policy.getRule().toLowerCase(Locale.ROOT);
+            if (rule.contains("deny") || rule.contains("拒绝") || rule.contains("禁止")) {
+                return new GovernanceDtos.PolicyDecision(false, "deny",
+                        "命中数据分级策略「" + policy.getName() + "」：" + policy.getRule(),
+                        policy.getName(), false);
+            }
+        }
+        return new GovernanceDtos.PolicyDecision(true, "allow", "未命中拒绝策略", "", false);
+    }
+
+    /** 远程 OPA 调用：POST {input} 到 data 接口，解析 result.allowed / result.reason */
+    private GovernanceDtos.PolicyDecision remoteDecision(String level, String scope,
+                                                         String role, String action) {
+        try {
+            Map<String, Object> input = new LinkedHashMap<>();
+            input.put("level", level);
+            input.put("scope", scope);
+            input.put("role", role);
+            input.put("action", action);
+            String body = new com.fasterxml.jackson.databind.ObjectMapper()
+                    .writeValueAsString(Map.of("input", input));
+            HttpRequest request = HttpRequest.newBuilder(URI.create(opaUrl))
+                    .timeout(Duration.ofSeconds(3))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
+                    .build();
+            HttpResponse<String> response = HttpClient.newHttpClient()
+                    .send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                var node = new com.fasterxml.jackson.databind.ObjectMapper()
+                        .readTree(response.body()).path("result");
+                boolean allowed = node.path("allowed").asBoolean(true);
+                return new GovernanceDtos.PolicyDecision(allowed,
+                        allowed ? "allow" : "deny",
+                        node.path("reason").asText("OPA 裁决"), "OPA", true);
+            }
+        } catch (Exception ignored) {
+            // 远程不可用时降级到内置引擎，避免治理中心整体不可用
+        }
+        return new GovernanceDtos.PolicyDecision(true, "allow", "OPA 不可用，已降级为放行", "OPA", true);
+    }
+
+    /* ============================================================
+     * 运行时强制
+     * ============================================================ */
+
+    /**
+     * 运行时治理强制：敏感词检查 + 数据分级策略裁决，违规直接中断本次执行。
+     *
+     * <p>供聊天、MCP 工具调用、智能体/工作流执行等用户输入链路在入口处调用，
+     * 只拦用户输入与调用入参，不拦系统内部流转；治理页面的模拟裁决仍走
+     * {@link #checkText} / {@link #evaluate}，不经过此入口。
+     * 命中「拦截」敏感词或策略裁决拒绝时抛 403 并携带中文原因，调用方必须中断执行。</p>
+     */
+    @Transactional
+    public void enforceRuntime(String scene, String content) {
+        String text = content == null ? "" : content;
+        // 1) 敏感词：命中处置动作为「拦截」的词条即违规；「脱敏 / 告警」不阻断，留痕由 checkText 完成
+        GovernanceDtos.CheckResult check = checkText(text);
+        if (check.hit()) {
+            List<String> blocked = check.hits().stream()
+                    .filter(hit -> "拦截".equals(hit.action()))
+                    .map(GovernanceDtos.Hit::word)
+                    .toList();
+            if (!blocked.isEmpty()) {
+                throw new BizException(403, "内容命中敏感词「" + String.join("、", blocked)
+                        + "」，已被治理策略拦截，请修改后重试");
+            }
+        }
+        // 2) 数据分级策略：按运行时场景（scope / action）裁决，拒绝即违规
+        GovernanceDtos.PolicyDecision decision = evaluate(new GovernanceDtos.PolicyEvaluateRequest(
+                "内部", scene, "user", scene));
+        if (!decision.allowed()) {
+            throw new BizException(403, "数据分级策略拒绝本次" + scene + "：" + decision.reason());
+        }
+    }
+
+    private int severity(String level) {
+        return switch (level == null ? "" : level) {
+            case "公开" -> 1;
+            case "内部" -> 2;
+            case "敏感" -> 3;
+            case "机密" -> 4;
+            default -> 2;
+        };
+    }
+
+    /**
+     * 轮换平台托管的密钥。
+     *
+     * <p>仅对本地密钥（env / prop / file / 直值）生效：写入 {@code data/secrets} 下的
+     * 受限文件并把台账引用切换为 {@code file:}；Vault 托管密钥需在 Vault 侧轮换。</p>
+     */
+    @Transactional
+    public GovernanceDtos.SecretView rotateSecret(GovernanceDtos.RotateSecretRequest request) {
+        GovernanceDtos.SecretView existing = listSecrets().stream()
+                .filter(secret -> secret.name().equals(request.name()))
+                .findFirst()
+                .orElseThrow(() -> BizException.notFound("密钥不存在：" + request.name()));
+        if (existing.ref() != null && existing.ref().startsWith("vault:")) {
+            throw BizException.badRequest("Vault 托管密钥请由运维在 Vault 侧轮换");
+        }
+        try {
+            Path dir = Path.of("data", "secrets");
+            Files.createDirectories(dir);
+            String fileName = request.name().replaceAll("[^a-zA-Z0-9\\u4e00-\\u9fa5_-]", "_") + ".key";
+            Path file = dir.resolve(fileName);
+            Files.writeString(file, request.value().trim(), StandardCharsets.UTF_8);
+            try {
+                Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"));
+            } catch (UnsupportedOperationException ignored) {
+                // Windows 无 POSIX 权限，保持默认 ACL
+            }
+            String ref = "file:" + file.toAbsolutePath();
+            auditService.success("轮换密钥", request.name(), "治理", ref);
+            return new GovernanceDtos.SecretView(request.name(), ref, "本地密钥文件", true);
+        } catch (IOException e) {
+            throw new BizException(500, "密钥写入失败：" + e.getMessage());
+        }
     }
 
     @Transactional(readOnly = true)

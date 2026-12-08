@@ -107,6 +107,14 @@ public class AgentEntity {
     @Column(columnDefinition = "TEXT")
     private String knowledgeIdsJson;
 
+    /** 版本链 JSON：数组，元素为 {version,savedAt,operator,note} */
+    @Column(columnDefinition = "TEXT")
+    private String versionsJson;
+
+    /** 版本快照 JSON：{版本号: 工作台配置}，用于对比与回滚 */
+    @Column(columnDefinition = "TEXT")
+    private String versionsSnapshotJson;
+
     @Column(length = 40)
     private String tenantId = "t-1";
 

@@ -8,6 +8,7 @@ import com.omnisynth.audit.AuditService;
 import com.omnisynth.common.ActorContext;
 import com.omnisynth.common.BizException;
 import com.omnisynth.common.Ids;
+import com.omnisynth.governance.GovernanceService;
 import com.omnisynth.model.ModelDtos;
 import com.omnisynth.model.ModelRouterService;
 import org.slf4j.Logger;
@@ -46,11 +47,15 @@ public class ChatService {
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
     private final Executor chatExecutor;
+    private final com.omnisynth.common.TenantScope tenantScope;
+    private final GovernanceService governanceService;
 
     public ChatService(ChatSessionRepository sessionRepository, ChatMessageRepository messageRepository,
                        ModelRouterService modelRouterService, AgentRepository agentRepository,
                        AuditService auditService, ObjectMapper objectMapper,
-                       @Qualifier("chatExecutor") Executor chatExecutor) {
+                       @Qualifier("chatExecutor") Executor chatExecutor,
+                       com.omnisynth.common.TenantScope tenantScope,
+                       GovernanceService governanceService) {
         this.sessionRepository = sessionRepository;
         this.messageRepository = messageRepository;
         this.modelRouterService = modelRouterService;
@@ -58,6 +63,8 @@ public class ChatService {
         this.auditService = auditService;
         this.objectMapper = objectMapper;
         this.chatExecutor = chatExecutor;
+        this.tenantScope = tenantScope;
+        this.governanceService = governanceService;
     }
 
     /* ============================================================
@@ -67,6 +74,7 @@ public class ChatService {
     @Transactional(readOnly = true)
     public List<ChatDtos.SessionView> listSessions() {
         return sessionRepository.findByOwnerOrderByUpdatedAtDesc(ActorContext.get()).stream()
+                .filter(s -> tenantScope.canAccess(s.getTenantId()))
                 .map(this::toView).toList();
     }
 
@@ -81,6 +89,7 @@ public class ChatService {
         ChatSessionEntity entity = new ChatSessionEntity();
         entity.setId(Ids.next("chat"));
         entity.setOwner(actor);
+        entity.setTenantId(tenantScope.currentTenantId());
         entity.setStatus("进行中");
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
@@ -124,6 +133,8 @@ public class ChatService {
         if (question.isEmpty()) {
             throw BizException.badRequest("消息内容不能为空");
         }
+        // 运行时治理：用户输入先过敏感词与数据分级策略，违规抛错中断本次回复
+        governanceService.enforceRuntime("对话消息", question);
         appendMessage(sessionId, "user", question, 0, 0);
         ChatSessionEntity updated = touch(session, question);
 
@@ -142,6 +153,8 @@ public class ChatService {
 
     /** SSE 流式回复：异步执行模型调用，逐段推送事件 */
     public SseEmitter stream(ChatDtos.StreamRequest request) {
+        // 运行时治理：SSE 对话同样在入口拦用户输入，违规直接返回中文错误，不进入异步执行
+        governanceService.enforceRuntime("对话消息", request.content());
         // 异步线程取不到 ThreadLocal 操作人，这里先捕获
         String actor = ActorContext.get();
         SseEmitter emitter = new SseEmitter(120_000L);
@@ -197,6 +210,7 @@ public class ChatService {
         ChatSessionEntity entity = new ChatSessionEntity();
         entity.setId(Ids.next("chat"));
         entity.setOwner(actor);
+        entity.setTenantId(tenantScope.currentTenantId());
         entity.setStatus("进行中");
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());

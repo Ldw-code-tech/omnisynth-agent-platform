@@ -9,5 +9,6 @@ coverage/
 # 临时文件与打包产物
 .screenshots/
 .trae-html-share-packages/
+.trae/attachments/
 *.log
 .DS_Store

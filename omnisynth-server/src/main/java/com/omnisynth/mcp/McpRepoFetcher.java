@@ -1,0 +1,391 @@
+package com.omnisynth.mcp;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.omnisynth.common.BizException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * 第三方仓库抓取器（工具导入功能）。
+ *
+ * <p>支持 GitHub / Gitee / GitLab 托管仓库与其余开放 HTTP 地址：</p>
+ * <ul>
+ *   <li>GitHub：api.github.com 元信息 + raw.githubusercontent.com 原始文件；</li>
+ *   <li>Gitee：gitee.com/api/v5 元信息 + /raw/ 原始文件；</li>
+ *   <li>GitLab：gitlab.com/api/v4 元信息 + /-/raw/ 原始文件；</li>
+ *   <li>其他：按常见 raw 路径规则与页面内容做尽力抓取。</li>
+ * </ul>
+ *
+ * <p>抓取范围刻意收敛：只取 README、构建清单（package.json / pyproject.toml）、
+ * MCP 配置与工具相关源码，单文件截断 8KB、总量 60KB，
+ * 既满足大模型分析需要，也避免超大仓库拖垮调用。</p>
+ */
+@Component
+public class McpRepoFetcher {
+
+    private static final Logger log = LoggerFactory.getLogger(McpRepoFetcher.class);
+
+    /** 最多抓取的文件数 */
+    private static final int MAX_FILES = 12;
+    /** 单文件最大字符数 */
+    private static final int MAX_FILE_CHARS = 8000;
+    /** 抓取总字符预算 */
+    private static final int MAX_TOTAL_CHARS = 60000;
+
+    /** 工具相关文件的路径关键词 */
+    private static final List<String> TOOL_HINTS = List.of(
+            "tool", "tools", "capability", "function", "server", "handler", "action");
+
+    /** 直接纳入的关键文件名 */
+    private static final List<String> KEY_FILES = List.of(
+            "readme.md", "readme.en.md", "readme.rst", "readme.txt", "readme",
+            "package.json", "pyproject.toml", "setup.py", "requirements.txt",
+            "mcp.json", ".mcp.json", "mcp_config.json", "manifest.yml");
+
+    private final ObjectMapper objectMapper;
+    private final HttpClient httpClient;
+
+    public McpRepoFetcher(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .build();
+    }
+
+    /**
+     * 抓取仓库上下文。
+     *
+     * @param repoUrl 仓库链接（http/https，公网）
+     * @return 仓库元信息与关键文件内容
+     */
+    public McpImportDtos.RepoContext fetch(String repoUrl) {
+        McpImportParser.validateRepoUrl(repoUrl);
+        String url = repoUrl.trim();
+        URI uri = URI.create(url);
+        String host = uri.getHost().toLowerCase(Locale.ROOT);
+        String path = uri.getPath() == null ? "" : uri.getPath();
+        // 去掉 .git 后缀与首尾斜杠
+        path = path.replaceAll("\\.git$", "").replaceAll("^/+|/+$", "");
+        String[] segments = path.isEmpty() ? new String[0] : path.split("/");
+
+        String repoType;
+        String owner;
+        String repo;
+        String branch = null;
+        if (host.contains("github.com")) {
+            repoType = "github";
+            if (segments.length < 2) {
+                throw BizException.badRequest("GitHub 链接需形如 https://github.com/{owner}/{repo}");
+            }
+            owner = segments[0];
+            repo = segments[1];
+            branch = segments.length >= 4 && "tree".equals(segments[2]) ? segments[3] : null;
+        } else if (host.contains("gitee.com")) {
+            repoType = "gitee";
+            if (segments.length < 2) {
+                throw BizException.badRequest("Gitee 链接需形如 https://gitee.com/{owner}/{repo}");
+            }
+            owner = segments[0];
+            repo = segments[1];
+            branch = segments.length >= 4
+                    && ("tree".equals(segments[2]) || "blob".equals(segments[2])) ? segments[3] : null;
+        } else if (host.contains("gitlab.com")) {
+            repoType = "gitlab";
+            if (segments.length < 2) {
+                throw BizException.badRequest("GitLab 链接需形如 https://gitlab.com/{owner}/{repo}");
+            }
+            owner = segments[0];
+            repo = segments[1];
+            branch = segments.length >= 4
+                    && ("tree".equals(segments[2]) || "blob".equals(segments[2])) ? segments[3] : null;
+        } else {
+            repoType = "other";
+            if (segments.length < 1) {
+                throw BizException.badRequest("无法从链接解析仓库名称：" + url);
+            }
+            owner = segments.length >= 2 ? segments[0] : "";
+            repo = segments[segments.length - 1];
+        }
+
+        McpImportDtos.RepoContext context;
+        try {
+            context = switch (repoType) {
+                case "github" -> fetchGithub(owner, repo, branch);
+                case "gitee" -> fetchGitee(owner, repo, branch);
+                case "gitlab" -> fetchGitlab(owner, repo, branch);
+                default -> fetchOther(url, owner, repo);
+            };
+        } catch (BizException e) {
+            throw e;
+        } catch (Exception e) {
+            log.warn("抓取仓库失败：{} {}", url, e.getMessage());
+            throw new BizException(502, "仓库抓取失败：" + e.getMessage()
+                    + "。请确认链接可公开访问（私有仓库需平台配置只读令牌后再支持）");
+        }
+        if (context.files().isEmpty()) {
+            throw new BizException(502, "未抓取到任何仓库文件，请确认仓库可公开访问且包含 README 或工具源码");
+        }
+        return context;
+    }
+
+    /* ============================================================
+     * GitHub
+     * ============================================================ */
+
+    private McpImportDtos.RepoContext fetchGithub(String owner, String repo, String branch)
+            throws IOException, InterruptedException {
+        JsonNode meta = getJson("https://api.github.com/repos/" + owner + "/" + repo);
+        String defaultBranch = branch == null ? meta.path("default_branch").asText("main") : branch;
+        String description = meta.path("description").asText("");
+
+        List<String> paths = new ArrayList<>();
+        JsonNode tree = getJson("https://api.github.com/repos/" + owner + "/" + repo
+                + "/git/trees/" + defaultBranch + "?recursive=1");
+        for (JsonNode item : tree.path("tree")) {
+            if ("blob".equals(item.path("type").asText())) {
+                paths.add(item.path("path").asText());
+            }
+        }
+        List<String> selected = selectFiles(paths);
+        List<McpImportDtos.RepoFile> files = new ArrayList<>();
+        int budget = MAX_TOTAL_CHARS;
+        for (String p : selected) {
+            String raw = getText("https://raw.githubusercontent.com/" + owner + "/" + repo
+                    + "/" + defaultBranch + "/" + p);
+            if (raw != null && !raw.isBlank() && budget > 0) {
+                String content = raw.length() > MAX_FILE_CHARS ? raw.substring(0, MAX_FILE_CHARS) : raw;
+                budget -= content.length();
+                files.add(new McpImportDtos.RepoFile(p, content));
+            }
+        }
+        return new McpImportDtos.RepoContext(
+                "https://github.com/" + owner + "/" + repo, "github", owner, repo,
+                defaultBranch, description, files);
+    }
+
+    /* ============================================================
+     * Gitee
+     * ============================================================ */
+
+    private McpImportDtos.RepoContext fetchGitee(String owner, String repo, String branch)
+            throws IOException, InterruptedException {
+        JsonNode meta = getJson("https://gitee.com/api/v5/repos/" + owner + "/" + repo);
+        String defaultBranch = branch == null ? meta.path("default_branch").asText("master") : branch;
+        String description = meta.path("description").asText("");
+
+        List<String> paths = new ArrayList<>();
+        JsonNode tree = getJson("https://gitee.com/api/v5/repos/" + owner + "/" + repo
+                + "/git/trees/" + defaultBranch + "?recursive=1");
+        for (JsonNode item : tree.path("tree")) {
+            if ("blob".equals(item.path("type").asText())) {
+                paths.add(item.path("path").asText());
+            }
+        }
+        List<String> selected = selectFiles(paths);
+        List<McpImportDtos.RepoFile> files = new ArrayList<>();
+        int budget = MAX_TOTAL_CHARS;
+        for (String p : selected) {
+            String raw = getText("https://gitee.com/" + owner + "/" + repo
+                    + "/raw/" + defaultBranch + "/" + p);
+            if (raw != null && !raw.isBlank() && budget > 0) {
+                String content = raw.length() > MAX_FILE_CHARS ? raw.substring(0, MAX_FILE_CHARS) : raw;
+                budget -= content.length();
+                files.add(new McpImportDtos.RepoFile(p, content));
+            }
+        }
+        return new McpImportDtos.RepoContext(
+                "https://gitee.com/" + owner + "/" + repo, "gitee", owner, repo,
+                defaultBranch, description, files);
+    }
+
+    /* ============================================================
+     * GitLab
+     * ============================================================ */
+
+    private McpImportDtos.RepoContext fetchGitlab(String owner, String repo, String branch)
+            throws IOException, InterruptedException {
+        String projectPath = java.net.URLEncoder.encode(owner + "/" + repo,
+                StandardCharsets.UTF_8).replace("+", "%20");
+        JsonNode meta = getJson("https://gitlab.com/api/v4/projects/" + projectPath);
+        String defaultBranch = branch == null ? meta.path("default_branch").asText("main") : branch;
+        String description = meta.path("description").asText("");
+
+        List<String> paths = new ArrayList<>();
+        JsonNode tree = getJson("https://gitlab.com/api/v4/projects/" + projectPath
+                + "/repository/tree?ref=" + java.net.URLEncoder.encode(defaultBranch, StandardCharsets.UTF_8)
+                + "&recursive=true&per_page=100");
+        for (JsonNode item : tree) {
+            if ("blob".equals(item.path("type").asText())) {
+                paths.add(item.path("path").asText());
+            }
+        }
+        List<String> selected = selectFiles(paths);
+        List<McpImportDtos.RepoFile> files = new ArrayList<>();
+        int budget = MAX_TOTAL_CHARS;
+        for (String p : selected) {
+            String raw = getText("https://gitlab.com/" + owner + "/" + repo
+                    + "/-/raw/" + defaultBranch + "/" + p);
+            if (raw != null && !raw.isBlank() && budget > 0) {
+                String content = raw.length() > MAX_FILE_CHARS ? raw.substring(0, MAX_FILE_CHARS) : raw;
+                budget -= content.length();
+                files.add(new McpImportDtos.RepoFile(p, content));
+            }
+        }
+        return new McpImportDtos.RepoContext(
+                "https://gitlab.com/" + owner + "/" + repo, "gitlab", owner, repo,
+                defaultBranch, description, files);
+    }
+
+    /* ============================================================
+     * 其他地址：按常见 raw 规则尽力抓取 README 与构建清单
+     * ============================================================ */
+
+    private McpImportDtos.RepoContext fetchOther(String url, String owner, String repo)
+            throws IOException, InterruptedException {
+        String base = url.replaceAll("/+$", "");
+        List<McpImportDtos.RepoFile> files = new ArrayList<>();
+        int budget = MAX_TOTAL_CHARS;
+        // 常见 raw 路径规则依次尝试（Gitea/自建 GitLab/Bitbucket 等）
+        List<String> rawPrefixes = List.of(
+                base + "/raw/HEAD/",
+                base + "/-/raw/HEAD/",
+                base + "/raw/main/",
+                base + "/raw/master/",
+                base + "/-/raw/main/",
+                base + "/-/raw/master/");
+        List<String> wanted = List.of("README.md", "readme.md", "package.json", "pyproject.toml", "mcp.json");
+        for (String name : wanted) {
+            for (String prefix : rawPrefixes) {
+                String raw = getText(prefix + name);
+                if (raw != null && !raw.isBlank() && !raw.startsWith("<")) {
+                    String content = raw.length() > MAX_FILE_CHARS ? raw.substring(0, MAX_FILE_CHARS) : raw;
+                    budget -= content.length();
+                    files.add(new McpImportDtos.RepoFile(name, content));
+                    break;
+                }
+                if (budget <= 0) {
+                    break;
+                }
+            }
+        }
+        // 上述规则未命中时直接抓取页面本身（自建 Git 服务首页通常含仓库描述）
+        if (files.isEmpty()) {
+            String page = getText(base);
+            if (page != null && !page.isBlank()) {
+                String stripped = stripHtml(page);
+                files.add(new McpImportDtos.RepoFile("index.html（页面文本）",
+                        stripped.length() > MAX_FILE_CHARS ? stripped.substring(0, MAX_FILE_CHARS) : stripped));
+            }
+        }
+        return new McpImportDtos.RepoContext(base, "other", owner, repo, "", "", files);
+    }
+
+    /* ============================================================
+     * 文件筛选与 HTTP 工具
+     * ============================================================ */
+
+    /**
+     * 从仓库文件清单中挑选与分析相关的文件：
+     * 关键文件优先，其余按工具关键词与代码扩展名补充。
+     */
+    List<String> selectFiles(List<String> paths) {
+        List<String> selected = new ArrayList<>();
+        // 1) 关键文件
+        for (String p : paths) {
+            String lower = p.toLowerCase(Locale.ROOT);
+            if (KEY_FILES.contains(lower)) {
+                selected.add(p);
+            }
+        }
+        // 2) 工具相关源码
+        for (String p : paths) {
+            if (selected.size() >= MAX_FILES) {
+                break;
+            }
+            if (selected.contains(p)) {
+                continue;
+            }
+            String lower = p.toLowerCase(Locale.ROOT);
+            boolean code = lower.endsWith(".py") || lower.endsWith(".ts") || lower.endsWith(".js")
+                    || lower.endsWith(".java") || lower.endsWith(".go");
+            boolean hinted = TOOL_HINTS.stream().anyMatch(lower::contains);
+            if (code && hinted) {
+                selected.add(p);
+            }
+        }
+        // 3) 剩余源码兜底（保证有代码可分析）
+        for (String p : paths) {
+            if (selected.size() >= MAX_FILES) {
+                break;
+            }
+            String lower = p.toLowerCase(Locale.ROOT);
+            boolean code = lower.endsWith(".py") || lower.endsWith(".ts") || lower.endsWith(".js")
+                    || lower.endsWith(".java") || lower.endsWith(".go");
+            if (code && !selected.contains(p)) {
+                selected.add(p);
+            }
+        }
+        return selected.stream().limit(MAX_FILES).toList();
+    }
+
+    /** GET JSON 响应 */
+    private JsonNode getJson(String url) throws IOException, InterruptedException {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(15))
+                .header("Accept", "application/json")
+                .header("User-Agent", "OmniSynth-Platform/1.0 (MCP tool import)")
+                .GET()
+                .build();
+        HttpResponse<String> response = httpClient.send(request,
+                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        if (response.statusCode() == 404) {
+            throw BizException.notFound("仓库或文件不存在：" + url);
+        }
+        if (response.statusCode() == 403 || response.statusCode() == 429) {
+            throw new BizException(502, "仓库平台限流或拒绝访问（HTTP " + response.statusCode()
+                    + "），请稍后重试");
+        }
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            throw new BizException(502, "仓库平台返回 HTTP " + response.statusCode());
+        }
+        return objectMapper.readTree(response.body());
+    }
+
+    /** GET 文本响应；404 返回 null（文件可能不存在，不视为错误） */
+    private String getText(String url) throws IOException, InterruptedException {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(15))
+                .header("User-Agent", "OmniSynth-Platform/1.0 (MCP tool import)")
+                .GET()
+                .build();
+        HttpResponse<String> response = httpClient.send(request,
+                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            return null;
+        }
+        return response.body();
+    }
+
+    /** 粗略去除 HTML 标签与脚本，提取可读文本 */
+    private String stripHtml(String html) {
+        return html.replaceAll("(?s)<script[\\s\\S]*?</script>", " ")
+                .replaceAll("(?s)<style[\\s\\S]*?</style>", " ")
+                .replaceAll("<[^>]+>", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+    }
+}

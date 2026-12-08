@@ -41,6 +41,10 @@ public class ChatSessionEntity {
     @Column(nullable = false, length = 40)
     private String owner;
 
+    /** 所属租户 ID：可空，存量数据留空按全局可见兼容 */
+    @Column(nullable = true, length = 40)
+    private String tenantId;
+
     @Column(length = 120)
     private String modelId;
 

@@ -241,6 +241,27 @@ export const runtime = {
     })
   },
 
+  updateMcpTool(serviceId: string, toolId: string, payload: {
+    name?: string
+    description?: string
+    method?: string
+    sample?: string
+    inputSchema?: string
+    enabled?: boolean
+  }) {
+    return request<McpToolView>(
+      `/v1/mcp/services/${encodeURIComponent(serviceId)}/tools/${encodeURIComponent(toolId)}`,
+      { method: 'PUT', body: payload }
+    )
+  },
+
+  deleteMcpTool(serviceId: string, toolId: string) {
+    return request<McpToolView[]>(
+      `/v1/mcp/services/${encodeURIComponent(serviceId)}/tools/${encodeURIComponent(toolId)}`,
+      { method: 'DELETE' }
+    )
+  },
+
   syncMcpTools(serviceId: string) {
     return request<McpToolView[]>(`/v1/mcp/services/${encodeURIComponent(serviceId)}/tools/sync`, {
       method: 'POST',

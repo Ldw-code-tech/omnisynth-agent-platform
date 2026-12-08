@@ -10,8 +10,9 @@
  */
 import type {
   Agent, Announcement, ApprovalTask, AtomComponent, AuditLog, ChatSession, ComponentItem,
-  DeveloperApp, HitlTask, KnowledgeBase, McpService, ModelItem, PermissionItem, Role, RoleKey,
-  Tenant, User, WorkTask, Workflow, FlowNode, FlowEdge, FlowNodeKind, LifecycleStatus, Priority
+  HitlTask, KnowledgeBase, McpService, ModelItem, PermissionItem, Role, RoleKey,
+  Tenant, User, WorkTask, Workflow, FlowNode, FlowEdge, FlowNodeKind, LifecycleStatus, Priority,
+  MenuConfigItem
 } from '@/types'
 import { ApiError, request, setToken } from './http'
 
@@ -87,6 +88,32 @@ interface BackendAnnouncement {
   publishedAt: string
   publisher: string
   content: string
+}
+
+interface BackendComponent {
+  id: string
+  name: string
+  category: string
+  version: string
+  description: string
+  dependencies: string[]
+  calls: number
+  successRate: number
+  status: string
+  updatedAt: string
+}
+
+interface BackendAtom {
+  id: string
+  name: string
+  category: string
+  engine: string
+  description: string
+  version: string
+  calls: number
+  p95: number
+  successRate: number
+  status: string
 }
 
 interface BackendAudit {
@@ -212,6 +239,30 @@ export interface PolicyView {
   createdAt: string
 }
 
+/** 治理中心：策略裁决结果 */
+export interface PolicyDecision {
+  allowed: boolean
+  effect: string
+  reason: string
+  policyName: string
+  remote: boolean
+}
+
+/** 租户配额使用情况 */
+export interface TenantUsageView {
+  id: string
+  name: string
+  seats: number
+  usedSeats: number
+  seatRate: number
+  calls: number
+  callQuota: number
+  callRate: number
+  expireAt: string
+  daysLeft: number
+  status: string
+}
+
 /** 治理中心：风险事件 */
 export interface RiskView {
   id: string
@@ -272,6 +323,162 @@ export interface SensitiveCheckResult {
   hit: boolean
   hits: SensitiveHit[]
   sanitized: string
+}
+
+/** 反馈中心：一条会话评价 */
+export interface FeedbackView {
+  id: string
+  sessionId: string
+  agentId: string
+  agentName: string
+  userId: string
+  rating: number
+  tags: string[]
+  comment: string
+  createdAt: string
+}
+
+/** 反馈中心：满意度统计 */
+export interface FeedbackStats {
+  total: number
+  averageRating: number
+  positive: number
+  negative: number
+  positiveRate: number
+}
+
+/** 版本链条目（智能体 / 工作流共用结构） */
+export interface VersionItemView {
+  version: string
+  savedAt: string
+  operator: string
+  note: string
+}
+
+/** 版本对比结果 */
+export interface VersionDiffView {
+  left: string
+  right: string
+  addedNodes: string[]
+  removedNodes: string[]
+  changedNodes: string[]
+  addedEdges: string[]
+  removedEdges: string[]
+  changedFields?: string[]
+  summary: string
+}
+
+/** 站内通知 */
+export interface NotificationView {
+  id: string
+  title: string
+  content: string
+  type: string
+  linkType?: string
+  linkId?: string
+  read: boolean
+  createdAt: string
+}
+
+/** 模型 Token 用量 */
+export interface ModelUsageView {
+  id: string
+  name: string
+  provider: string
+  modelId: string
+  callsToday: number
+  tokensIn: number
+  tokensOut: number
+  tokensUsed: number
+  tokenQuota: number
+  quotaUsedPercent: number
+  cost: number
+}
+
+/** 模型成本报表 */
+export interface ModelCostReport {
+  models: ModelUsageView[]
+  totalTokens: number
+  totalCalls: number
+  totalCost: number
+  currency: string
+}
+
+/** 开发者应用 */
+export interface DevAppView {
+  id: string
+  name: string
+  description: string
+  owner: string
+  environment: string
+  endpoint: string
+  status: string
+  calls: number
+  keyCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+/** 应用密钥 */
+export interface DevKeyView {
+  id: string
+  appId: string
+  name: string
+  prefix: string
+  environment: string
+  status: string
+  callQuota: number
+  calls: number
+  createdAt: string
+  lastUsedAt: string
+}
+
+export interface DevKeyCreated {
+  key: DevKeyView
+  secret: string
+}
+
+export interface DevScanFinding {
+  level: string
+  item: string
+  advice: string
+}
+
+export interface DevScanResult {
+  score: number
+  findings: DevScanFinding[]
+  scannedAt: string
+}
+
+export interface DevBilling {
+  appId: string
+  appName: string
+  period: string
+  calls: number
+  tokens: number
+  callUnitPrice: number
+  tokenUnitPrice: number
+  amount: number
+  revenueShareRate: number
+  revenueShare: number
+  callQuota: number
+}
+
+/** 部门树节点 */
+export interface DepartmentNode {
+  id: string
+  name: string
+  parentId?: string
+  sort: number
+  children: DepartmentNode[]
+}
+
+/** 审批分页结果 */
+export interface ApprovalPage {
+  records: ApprovalTask[]
+  total: number
+  page: number
+  size: number
 }
 
 /** 治理总览指标 */
@@ -512,13 +719,76 @@ function toSession(row: {
  * 对外数据服务
  * ================================================================ */
 
+interface BackendLoginResponse {
+  token: string
+  expiresAt: string
+  user: {
+    id: string
+    name: string
+    account: string
+    role: string
+    department: string
+    status: string
+    tenantId?: string
+    avatar?: string
+    phone?: string
+  }
+}
+
+/** 登录 / 注册 / SSO 共用的令牌写入与用户映射 */
+function adoptLogin(result: BackendLoginResponse): User {
+  setToken(result.token)
+  return {
+    id: result.user.id,
+    name: result.user.name,
+    account: result.user.account,
+    department: result.user.department,
+    role: result.user.role as RoleKey,
+    status: (result.user.status === '禁用' ? '禁用' : '启用') as User['status'],
+    lastLogin: '',
+    tenantId: result.user.tenantId,
+    avatar: result.user.avatar ?? null,
+    phone: result.user.phone ?? null
+  }
+}
+
+/** 平台级系统设置：品牌与合规类全局配置，登录页/门户在认证前即可读取 */
+export interface SystemSettings {
+  platformName: string
+  platformSubtitle: string
+  logo: string
+  loginSlogan: string
+  footerText: string
+  beianNo: string
+  contactEmail: string
+  updatedAt: string
+}
+
 export const api = {
   /* ============ 认证与用户 ============ */
+  /** 读取当前登录人的最新资料：用于旧本地缓存补全新增字段（如手机号） */
+  async me(): Promise<User> {
+    const result = await request<{ id: string; name: string; account: string; role: string; department: string; status: string; tenantId?: string; avatar?: string; phone?: string }>(
+      '/v1/auth/me')
+    return {
+      id: result.id,
+      name: result.name,
+      account: result.account,
+      department: result.department,
+      role: result.role as RoleKey,
+      status: (result.status === '禁用' ? '禁用' : '启用') as User['status'],
+      lastLogin: '',
+      tenantId: result.tenantId,
+      avatar: result.avatar ?? null,
+      phone: result.phone ?? null
+    }
+  },
+
   async login(account: string, password: string): Promise<User> {
     const result = await request<{
       token: string
       expiresAt: string
-      user: { id: string; name: string; account: string; role: string; department: string; status: string; tenantId?: string }
+      user: { id: string; name: string; account: string; role: string; department: string; status: string; tenantId?: string; avatar?: string; phone?: string }
     }>('/v1/auth/login', { method: 'POST', body: { account: account.trim(), password } })
     setToken(result.token)
     return {
@@ -529,8 +799,37 @@ export const api = {
       role: result.user.role as RoleKey,
       status: (result.user.status === '禁用' ? '禁用' : '启用') as User['status'],
       lastLogin: '',
-      tenantId: result.user.tenantId
+      tenantId: result.user.tenantId,
+      avatar: result.user.avatar ?? null,
+      phone: result.user.phone ?? null
     }
+  },
+
+  /** 开发者自助注册：注册即登录 */
+  async register(payload: { name: string; account: string; password: string; department?: string }): Promise<User> {
+    const result = await request<BackendLoginResponse>('/v1/auth/register', { method: 'POST', body: payload })
+    return adoptLogin(result)
+  },
+
+  /** SSO 登录配置 */
+  async ssoConfig(): Promise<{
+    enabled: boolean
+    provider: string
+    authorizeUrl: string
+    clientId: string
+    redirectUri: string
+    scopes: string
+  }> {
+    return request('/v1/auth/sso/config')
+  },
+
+  /** SSO 回调：授权码换平台令牌 */
+  async ssoCallback(code: string): Promise<User> {
+    const result = await request<BackendLoginResponse>('/v1/auth/sso/callback', {
+      method: 'POST',
+      body: { code }
+    })
+    return adoptLogin(result)
   },
 
   async logout(): Promise<void> {
@@ -541,6 +840,42 @@ export const api = {
     }
   },
 
+  /** 更新当前登录人头像：avatar 为前端压缩后的 data URI，传空字符串清除 */
+  async updateAvatar(avatar: string): Promise<User> {
+    const result = await request<{ id: string; name: string; account: string; role: string; department: string; status: string; tenantId?: string; avatar?: string; phone?: string }>(
+      '/v1/auth/avatar', { method: 'PUT', body: { avatar: avatar || null } })
+    return {
+      id: result.id,
+      name: result.name,
+      account: result.account,
+      department: result.department,
+      role: result.role as RoleKey,
+      status: (result.status === '禁用' ? '禁用' : '启用') as User['status'],
+      lastLogin: '',
+      tenantId: result.tenantId,
+      avatar: result.avatar ?? null,
+      phone: result.phone ?? null
+    }
+  },
+
+  /** 更新当前登录人资料（姓名、手机号） */
+  async updateProfile(payload: { name: string; phone?: string }): Promise<User> {
+    const result = await request<{ id: string; name: string; account: string; role: string; department: string; status: string; tenantId?: string; avatar?: string; phone?: string }>(
+      '/v1/auth/profile', { method: 'PUT', body: { name: payload.name.trim(), phone: payload.phone?.trim() || null } })
+    return {
+      id: result.id,
+      name: result.name,
+      account: result.account,
+      department: result.department,
+      role: result.role as RoleKey,
+      status: (result.status === '禁用' ? '禁用' : '启用') as User['status'],
+      lastLogin: '',
+      tenantId: result.tenantId,
+      avatar: result.avatar ?? null,
+      phone: result.phone ?? null
+    }
+  },
+
   async roles(): Promise<Role[]> {
     const rows = await request<BackendRole[]>('/v1/system/roles')
     return rows.map(row => ({
@@ -548,6 +883,24 @@ export const api = {
       key: row.key as RoleKey,
       modules: normalizeModules(row.modules)
     }))
+  },
+
+  /* ============ 系统设置 ============ */
+  async settings(): Promise<SystemSettings> {
+    const row = await request<Partial<SystemSettings>>('/v1/system/settings')
+    return {
+      platformName: row.platformName || '万象智合',
+      platformSubtitle: row.platformSubtitle || 'OmniSynth',
+      logo: row.logo || '',
+      loginSlogan: row.loginSlogan || '',
+      footerText: row.footerText || '',
+      beianNo: row.beianNo || '',
+      contactEmail: row.contactEmail || '',
+      updatedAt: row.updatedAt || ''
+    }
+  },
+  async updateSettings(payload: Partial<SystemSettings>): Promise<SystemSettings> {
+    return request<SystemSettings>('/v1/system/settings', { method: 'PUT', body: payload })
   },
 
   async listPermissions(): Promise<PermissionItem[]> {
@@ -609,6 +962,44 @@ export const api = {
     await request(`/v1/system/users/${encodeURIComponent(id)}/password`, {
       method: 'POST',
       body: { password }
+    })
+  },
+
+  /** 删除账号：后端会校验不能删除当前登录账号 */
+  async deleteUser(id: string): Promise<User[]> {
+    await request(`/v1/system/users/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    return this.listUsers()
+  },
+
+  /** 部门树 */
+  async departmentTree(): Promise<DepartmentNode[]> {
+    return request<DepartmentNode[]>('/v1/system/departments/tree')
+  },
+
+  async createDepartment(payload: { name: string; parentId?: string; sort?: number }): Promise<DepartmentNode> {
+    return request<DepartmentNode>('/v1/system/departments', { method: 'POST', body: payload })
+  },
+
+  async updateDepartment(id: string, payload: { name: string; parentId?: string; sort?: number }): Promise<DepartmentNode> {
+    return request<DepartmentNode>(`/v1/system/departments/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: payload
+    })
+  },
+
+  async deleteDepartment(id: string): Promise<void> {
+    await request(`/v1/system/departments/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
+  /** 租户配额使用情况 */
+  async tenantUsage(id: string): Promise<TenantUsageView> {
+    return request<TenantUsageView>(`/v1/system/tenants/${encodeURIComponent(id)}/usage`)
+  },
+
+  async updateTenantQuota(id: string, callQuota: number): Promise<TenantUsageView> {
+    return request<TenantUsageView>(`/v1/system/tenants/${encodeURIComponent(id)}/quota`, {
+      method: 'POST',
+      body: { callQuota }
     })
   },
 
@@ -700,6 +1091,28 @@ export const api = {
     }
   },
 
+  /** DSL 预校验：保存前调用，返回错误、警告与节点拓扑顺序 */
+  async validateWorkflow(payload: Workflow): Promise<{
+    valid: boolean
+    errors: string[]
+    warnings: string[]
+    nodeCount: number
+    edgeCount: number
+    executionOrder: string[]
+  }> {
+    return request('/v1/workflows/validate', {
+      method: 'POST',
+      body: {
+        dsl: {
+          name: payload.name,
+          version: payload.version,
+          nodes: payload.nodes.map(n => ({ id: n.id, type: n.type, label: n.label, x: n.x, y: n.y, config: n.config })),
+          edges: payload.edges.map(e => ({ id: e.id, source: e.source, target: e.target, label: e.label }))
+        }
+      }
+    })
+  },
+
   async saveWorkflow(payload: Workflow): Promise<Workflow> {
     const dsl = {
       name: payload.name,
@@ -751,11 +1164,37 @@ export const api = {
   },
 
   /* ============ 创建中心资源 ============ */
-  /** 组件中心后端尚未提供，返回空集合由页面展示空态 */
-  async listComponents(): Promise<ComponentItem[]> { return [] },
+  async listComponents(): Promise<ComponentItem[]> {
+    const rows = await request<BackendComponent[]>('/v1/components')
+    return rows.map(row => ({
+      id: row.id,
+      name: row.name,
+      category: row.category as ComponentItem['category'],
+      version: row.version,
+      description: row.description,
+      dependencies: row.dependencies || [],
+      calls: row.calls,
+      successRate: row.successRate,
+      status: row.status as ComponentItem['status'],
+      updatedAt: row.updatedAt
+    }))
+  },
 
-  /** 原子组件库后端尚未提供，返回空集合由页面展示空态 */
-  async listAtoms(): Promise<AtomComponent[]> { return [] },
+  async listAtoms(): Promise<AtomComponent[]> {
+    const rows = await request<BackendAtom[]>('/v1/atoms')
+    return rows.map(row => ({
+      id: row.id,
+      name: row.name,
+      category: row.category as AtomComponent['category'],
+      engine: row.engine,
+      description: row.description,
+      version: row.version,
+      calls: row.calls,
+      p95: row.p95,
+      successRate: row.successRate,
+      status: row.status as AtomComponent['status']
+    }))
+  },
 
   async listKnowledge(): Promise<KnowledgeBase[]> {
     return request<KnowledgeBase[]>('/v1/knowledge-bases')
@@ -821,6 +1260,77 @@ export const api = {
     }
   },
 
+  /** 结束会话：保留历史消息，仅把状态置为已结束 */
+  async closeSession(id: string): Promise<ChatSession> {
+    const row = await request<Parameters<typeof toSession>[0]>(
+      `/v1/chat/sessions/${encodeURIComponent(id)}/close`, { method: 'POST' })
+    return toSession(row)
+  },
+
+  /** 删除会话：级联删除消息 */
+  async deleteSession(id: string): Promise<void> {
+    await request(`/v1/chat/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
+  /* ============ 模型 Token 计量与成本 ============ */
+  async modelUsage(): Promise<ModelUsageView[]> {
+    return request<ModelUsageView[]>('/v1/models/usage')
+  },
+
+  async modelCostReport(): Promise<ModelCostReport> {
+    return request<ModelCostReport>('/v1/models/cost-report')
+  },
+
+  async setModelQuota(id: string, tokenQuota: number): Promise<ModelUsageView> {
+    return request<ModelUsageView>(`/v1/models/${encodeURIComponent(id)}/quota`, {
+      method: 'POST',
+      body: { tokenQuota }
+    })
+  },
+
+  /* ============ 开发者平台：应用 / AppKey / 体检 / 账单 ============ */
+  async listDevApps(scope: 'mine' | 'all' = 'mine'): Promise<DevAppView[]> {
+    return request<DevAppView[]>(`/v1/developer/apps?scope=${scope}`)
+  },
+
+  async createDevApp(payload: { name: string; description?: string; endpoint?: string; environment?: string }): Promise<DevAppView> {
+    return request<DevAppView>('/v1/developer/apps', { method: 'POST', body: payload })
+  },
+
+  async updateDevApp(id: string, payload: { name: string; description?: string; endpoint?: string; environment?: string }): Promise<DevAppView> {
+    return request<DevAppView>(`/v1/developer/apps/${encodeURIComponent(id)}`, { method: 'PUT', body: payload })
+  },
+
+  async deleteDevApp(id: string): Promise<void> {
+    await request(`/v1/developer/apps/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
+  async listAppKeys(appId: string): Promise<DevKeyView[]> {
+    return request<DevKeyView[]>(`/v1/developer/apps/${encodeURIComponent(appId)}/keys`)
+  },
+
+  async createAppKey(appId: string, payload: { name?: string; callQuota?: number }): Promise<DevKeyCreated> {
+    return request<DevKeyCreated>(`/v1/developer/apps/${encodeURIComponent(appId)}/keys`, {
+      method: 'POST',
+      body: payload
+    })
+  },
+
+  async revokeAppKey(appId: string, keyId: string): Promise<void> {
+    await request(`/v1/developer/apps/${encodeURIComponent(appId)}/keys/${encodeURIComponent(keyId)}`, {
+      method: 'DELETE'
+    })
+  },
+
+  async scanDevApp(appId: string): Promise<DevScanResult> {
+    return request<DevScanResult>(`/v1/developer/apps/${encodeURIComponent(appId)}/scan`, { method: 'POST' })
+  },
+
+  async devBilling(appId: string, period = ''): Promise<DevBilling> {
+    const query = period ? `?period=${encodeURIComponent(period)}` : ''
+    return request<DevBilling>(`/v1/developer/apps/${encodeURIComponent(appId)}/billing${query}`)
+  },
+
   async listTasks(): Promise<WorkTask[]> {
     const rows = await request<BackendExecution[]>('/v1/executions?mine=true')
     return rows.map(toWorkTask)
@@ -834,6 +1344,18 @@ export const api = {
   /** 发布审批列表：pending 待我审批 / processed 我已处理 / mine 我发起的 / all 全部 */
   async listApprovals(scope: 'pending' | 'processed' | 'mine' | 'all' = 'pending'): Promise<ApprovalTask[]> {
     return request<ApprovalTask[]>(`/v1/approvals?scope=${scope}`)
+  },
+
+  /** 审批分页 + 关键词检索 */
+  async listApprovalsPage(
+    scope: 'pending' | 'processed' | 'mine' | 'all',
+    page = 1,
+    size = 10,
+    keyword = ''
+  ): Promise<ApprovalPage> {
+    const query = new URLSearchParams({ scope, page: String(page), size: String(size) })
+    if (keyword.trim()) query.set('keyword', keyword.trim())
+    return request<ApprovalPage>(`/v1/approvals/page?${query.toString()}`)
   },
 
   async decideHitl(id: string, approved: boolean, opinion: string): Promise<HitlTask[]> {
@@ -855,6 +1377,78 @@ export const api = {
   /** 申请人撤回待审批申请 */
   async withdrawApproval(id: string): Promise<ApprovalTask> {
     return request<ApprovalTask>(`/v1/approvals/${encodeURIComponent(id)}/withdraw`, { method: 'POST' })
+  },
+
+  /* ============ 反馈中心 ============ */
+  async createFeedback(payload: {
+    sessionId: string
+    rating: number
+    tags?: string[]
+    comment?: string
+  }): Promise<FeedbackView> {
+    return request<FeedbackView>('/v1/feedback', { method: 'POST', body: payload })
+  },
+
+  async listFeedback(scope: 'mine' | 'all' = 'mine'): Promise<FeedbackView[]> {
+    return request<FeedbackView[]>(`/v1/feedback?scope=${scope}`)
+  },
+
+  async feedbackStats(): Promise<FeedbackStats> {
+    return request<FeedbackStats>('/v1/feedback/stats')
+  },
+
+  /* ============ 版本历史 ============ */
+  async agentVersions(id: string): Promise<VersionItemView[]> {
+    return request<VersionItemView[]>(`/v1/agents/${encodeURIComponent(id)}/versions`)
+  },
+
+  async agentVersion(id: string, version: string): Promise<{ version: string; savedAt: string; operator: string; note: string; config: Record<string, unknown> }> {
+    return request(`/v1/agents/${encodeURIComponent(id)}/versions/${encodeURIComponent(version)}`)
+  },
+
+  async compareAgentVersions(id: string, left: string, right: string): Promise<VersionDiffView> {
+    return request<VersionDiffView>(
+      `/v1/agents/${encodeURIComponent(id)}/versions/compare?left=${encodeURIComponent(left)}&right=${encodeURIComponent(right)}`)
+  },
+
+  async rollbackAgentVersion(id: string, version: string): Promise<Agent> {
+    const row = await request<BackendAgent>(
+      `/v1/agents/${encodeURIComponent(id)}/versions/${encodeURIComponent(version)}/rollback`, { method: 'POST' })
+    return toAgent(row)
+  },
+
+  async workflowVersions(id: string): Promise<VersionItemView[]> {
+    const detail = await request<BackendWorkflowDetail>(`/v1/workflows/${encodeURIComponent(id)}`)
+    return detail.versions || []
+  },
+
+  async compareWorkflowVersions(id: string, left: string, right: string): Promise<VersionDiffView> {
+    return request<VersionDiffView>(
+      `/v1/workflows/${encodeURIComponent(id)}/versions/compare?left=${encodeURIComponent(left)}&right=${encodeURIComponent(right)}`)
+  },
+
+  async rollbackWorkflowVersion(id: string, version: string): Promise<Workflow> {
+    const row = await request<BackendWorkflowDetail>(
+      `/v1/workflows/${encodeURIComponent(id)}/versions/${encodeURIComponent(version)}/rollback`, { method: 'POST' })
+    return toWorkflowDetail(row)
+  },
+
+  /* ============ 站内通知 ============ */
+  async listNotifications(): Promise<NotificationView[]> {
+    return request<NotificationView[]>('/v1/notifications')
+  },
+
+  async unreadNotificationCount(): Promise<number> {
+    const result = await request<{ count: number }>('/v1/notifications/unread-count')
+    return result.count
+  },
+
+  async markNotificationRead(id: string): Promise<void> {
+    await request(`/v1/notifications/${encodeURIComponent(id)}/read`, { method: 'POST' })
+  },
+
+  async markAllNotificationsRead(): Promise<void> {
+    await request('/v1/notifications/read-all', { method: 'POST' })
   },
 
   /* ============ 治理中心 ============ */
@@ -961,6 +1555,19 @@ export const api = {
     return request<SecretView[]>('/v1/governance/secrets')
   },
 
+  /** 策略裁决：内置 OPA 兼容引擎或远程 OPA */
+  async evaluatePolicy(payload: { level: string; scope: string; role: string; action: string }): Promise<PolicyDecision> {
+    return request<PolicyDecision>('/v1/governance/policies/evaluate', { method: 'POST', body: payload })
+  },
+
+  /** 轮换本地托管密钥：仅写入受限文件并更新引用 */
+  async rotateSecret(name: string, value: string): Promise<SecretView> {
+    return request<SecretView>('/v1/governance/secrets/rotate', {
+      method: 'POST',
+      body: { name, value }
+    })
+  },
+
   /* ============ 租户 ============ */
   async listTenants(): Promise<Tenant[]> {
     const rows = await request<BackendTenant[]>('/v1/system/tenants')
@@ -996,7 +1603,87 @@ export const api = {
     return this.listTenants()
   },
 
+  /* ============ 租户菜单配置 ============ */
+  /** 当前租户的菜单覆盖配置 */
+  async listMenus(): Promise<MenuConfigItem[]> {
+    return request<MenuConfigItem[]>('/v1/system/menus')
+  },
+
+  /** 首次配置静态菜单：不存在则补一条默认配置 */
+  async ensureMenu(payload: {
+    key: string
+    parentKey?: string
+    title: string
+    path: string
+    icon?: string
+    module: string
+    sortOrder: number
+  }): Promise<MenuConfigItem> {
+    return request<MenuConfigItem>('/v1/system/menus/ensure', { method: 'POST', body: payload })
+  },
+
+  async createMenu(payload: {
+    key: string
+    parentKey?: string
+    title: string
+    path: string
+    icon?: string
+    module: string
+    sortOrder: number
+  }): Promise<MenuConfigItem> {
+    return request<MenuConfigItem>('/v1/system/menus', { method: 'POST', body: payload })
+  },
+
+  async updateMenu(key: string, payload: { title: string; icon?: string }): Promise<MenuConfigItem> {
+    return request<MenuConfigItem>(`/v1/system/menus/${encodeURIComponent(key)}`, {
+      method: 'PUT',
+      body: payload
+    })
+  },
+
+  async deleteMenu(key: string): Promise<void> {
+    await request(`/v1/system/menus/${encodeURIComponent(key)}`, { method: 'DELETE' })
+  },
+
+  async toggleMenuHidden(key: string, hidden: boolean): Promise<MenuConfigItem> {
+    return request<MenuConfigItem>(`/v1/system/menus/${encodeURIComponent(key)}/hidden`, {
+      method: 'POST',
+      body: { hidden }
+    })
+  },
+
+  async reorderMenus(items: { key: string; sortOrder: number }[]): Promise<MenuConfigItem[]> {
+    return request<MenuConfigItem[]>('/v1/system/menus/reorder', {
+      method: 'POST',
+      body: { items }
+    })
+  },
+
+  async resetMenus(): Promise<void> {
+    await request('/v1/system/menus/reset', { method: 'POST' })
+  },
+
   /* ============ 系统管理：角色与权限 ============ */
+  /** 新建自定义角色 */
+  async createRole(payload: {
+    key: string
+    name: string
+    description?: string
+    usage?: string[]
+    manage?: string[]
+    modules?: string[]
+    permissions?: string[]
+  }): Promise<Role[]> {
+    await request('/v1/system/roles', { method: 'POST', body: payload })
+    return this.roles()
+  },
+
+  /** 删除自定义角色：内置角色与有成员的角色由后端拦截 */
+  async deleteRole(key: string): Promise<Role[]> {
+    await request(`/v1/system/roles/${encodeURIComponent(key)}`, { method: 'DELETE' })
+    return this.roles()
+  },
+
   async saveRole(role: Role): Promise<Role[]> {
     await request(`/v1/system/roles/${encodeURIComponent(role.key)}`, {
       method: 'PUT',
@@ -1045,15 +1732,13 @@ export const api = {
     return this.listAnnouncements()
   },
 
-  async sla(): Promise<SlaMetrics> {
-    return request<SlaMetrics>('/v1/operations/sla')
+  async deleteAnnouncement(id: string): Promise<Announcement[]> {
+    await request(`/v1/operations/announcements/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    return this.listAnnouncements()
   },
 
-  /** 开发者应用后端尚未提供，返回空集合 */
-  async listDevApps(): Promise<DeveloperApp[]> { return [] },
-
-  async reviewDevApp(_id: string, _pass: boolean): Promise<DeveloperApp[]> {
-    throw new ApiError(501, '开发者应用审核后端尚未提供')
+  async sla(): Promise<SlaMetrics> {
+    return request<SlaMetrics>('/v1/operations/sla')
   },
 
   /* ============ 统计 ============ */

@@ -2,22 +2,52 @@
  * 设计口径：Arco Design Token + 品牌主色 #165DFF，浅色工作区 + 深色导航。
  * 所有页面共用 .page-head / .panel / .stat-card 等基础类，避免页面级重复样式。
  */
-:root {
-  --brand: #165dff;
-  --brand-bg: #e8f3ff;
-  --ink-1: #1d2129;
-  --ink-2: #4e5969;
-  --ink-3: #86909c;
-  --line: #e5e6eb;
-  --line-2: #f2f3f5;
-  --bg: #f5f6f8;
-  --success: #00b42a;
-  --warning: #ff7d00;
-  --danger: #f53f3f;
-  --purple: #722ed1;
-  --cyan: #13c2c2;
+/* 语义变量全部映射到 Arco Token：
+ * 浅色/深色由 Arco 在 body[arco-theme='dark'] 下重写这些变量，
+ * 页面样式只引用语义变量，切换主题时无需逐页改色。 */
+/* 注意：语义变量必须同时声明在 body 上。
+ * Arco 的浅/深色 Token 分别落在 :root 与 body[arco-theme='dark']，
+ * 若只在 :root 声明别名，var() 会在 :root 处提前解析成浅色值，
+ * 深色模式下子元素拿到的仍是浅色。声明在 body 上可跟随主题重新求值。 */
+:root, body {
+  /* Arco 的 --arcoblue-N 是 RGB 三元组（供 rgb(var(--x)) 使用），
+   * 必须包一层 rgb() 才是合法颜色值，直接 var(--primary-6) 会导致整条声明失效 */
+  --brand: rgb(var(--arcoblue-6, 22, 93, 255));
+  --brand-bg: rgb(var(--arcoblue-1, 232, 243, 255));
+  --brand-bg-hover: rgb(var(--arcoblue-2, 216, 234, 255));
+  --ink-1: var(--color-text-1, #1d2129);
+  --ink-2: var(--color-text-2, #4e5969);
+  --ink-3: var(--color-text-3, #86909c);
+  --line: var(--color-border-2, #e5e6eb);
+  --line-2: var(--color-border-1, #f2f3f5);
+  --bg: var(--color-bg-1, #f5f6f8);
+  --panel-bg: var(--color-bg-2, #fff);
+  --fill-1: var(--color-fill-1, #f7f8fa);
+  --fill-2: var(--color-fill-2, #f2f3f5);
+  --success: var(--color-success-6, #00b42a);
+  --warning: var(--color-warning-6, #ff7d00);
+  --danger: var(--color-danger-6, #f53f3f);
+  --purple: var(--purple-6, #722ed1);
+  --cyan: var(--cyan-6, #13c2c2);
+  --success-bg: #e8ffea;
+  --warning-bg: #fff7e8;
+  --danger-bg: #ffece8;
+  --purple-bg: #f5e8ff;
+  --cyan-bg: #e8fffb;
   --radius: 10px;
   --shadow: 0 2px 10px rgba(20, 32, 57, 0.05);
+}
+
+/* 深色模式：仅补充 Arco Token 未覆盖的状态底色与阴影。
+ * 必须挂在 body[arco-theme='dark'] 上，与上方 body 声明同层覆盖，
+ * 若挂在 html 上会被 body 上的浅色声明遮蔽。 */
+body[arco-theme='dark'] {
+  --success-bg: rgba(0, 180, 42, 0.16);
+  --warning-bg: rgba(255, 125, 0, 0.16);
+  --danger-bg: rgba(245, 63, 63, 0.16);
+  --purple-bg: rgba(114, 46, 209, 0.22);
+  --cyan-bg: rgba(19, 194, 194, 0.16);
+  --shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
 }
 
 * { box-sizing: border-box; }
@@ -74,7 +104,7 @@ h1, h2, h3, h4 { margin: 0; }
 
 /* 通用面板 */
 .panel {
-  background: #fff;
+  background: var(--panel-bg);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
@@ -99,14 +129,14 @@ h1, h2, h3, h4 { margin: 0; }
   margin-bottom: 16px;
 }
 .stat-card {
-  background: #fff;
+  background: var(--panel-bg);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: 14px 16px;
   box-shadow: var(--shadow);
 }
 .stat-card .k { display: flex; align-items: center; justify-content: space-between; color: var(--ink-3); font-size: 12.5px; }
-.stat-card .v { font-size: 26px; font-weight: 700; margin-top: 8px; letter-spacing: -0.5px; }
+.stat-card .v { font-size: 26px; font-weight: 700; margin-top: 8px; letter-spacing: -0.5px; font-variant-numeric: tabular-nums; }
 .stat-card .v small { font-size: 13px; font-weight: 400; color: var(--ink-3); margin-left: 3px; }
 .stat-card .d { margin-top: 4px; font-size: 11.5px; color: var(--success); }
 .stat-icon {
@@ -120,15 +150,15 @@ h1, h2, h3, h4 { margin: 0; }
   display: inline-flex; align-items: center; gap: 4px;
   padding: 1px 8px; border-radius: 20px;
   border: 1px solid var(--line);
-  background: #fff; color: var(--ink-2);
+  background: var(--panel-bg); color: var(--ink-2);
   font-size: 11.5px; line-height: 20px; white-space: nowrap;
 }
 .chip.primary { background: var(--brand-bg); border-color: transparent; color: var(--brand); }
-.chip.success { background: #e8ffea; border-color: transparent; color: var(--success); }
-.chip.warning { background: #fff7e8; border-color: transparent; color: var(--warning); }
-.chip.danger { background: #ffece8; border-color: transparent; color: var(--danger); }
-.chip.purple { background: #f5e8ff; border-color: transparent; color: var(--purple); }
-.chip.cyan { background: #e8fffb; border-color: transparent; color: var(--cyan); }
+.chip.success { background: var(--success-bg); border-color: transparent; color: var(--success); }
+.chip.warning { background: var(--warning-bg); border-color: transparent; color: var(--warning); }
+.chip.danger { background: var(--danger-bg); border-color: transparent; color: var(--danger); }
+.chip.purple { background: var(--purple-bg); border-color: transparent; color: var(--purple); }
+.chip.cyan { background: var(--cyan-bg); border-color: transparent; color: var(--cyan); }
 .dot { width: 5px; height: 5px; border-radius: 50%; display: inline-block; background: currentColor; }
 
 /* 提示条 */
@@ -137,9 +167,9 @@ h1, h2, h3, h4 { margin: 0; }
   border-radius: 8px; padding: 9px 12px;
   font-size: 12.5px; line-height: 1.6; margin-bottom: 14px;
 }
-.notice.info { background: var(--brand-bg); color: #1d4ed8; }
-.notice.warn { background: #fff7e8; color: #b45309; }
-.notice.danger { background: #ffece8; color: #b91c1c; }
+.notice.info { background: var(--brand-bg); color: var(--brand); }
+.notice.warn { background: var(--warning-bg); color: var(--warning); }
+.notice.danger { background: var(--danger-bg); color: var(--danger); }
 
 /* 表格内紧凑布局 */
 .tbl-title { font-weight: 600; font-size: 13.5px; }
@@ -154,13 +184,14 @@ h1, h2, h3, h4 { margin: 0; }
 
 /* 滚动条 */
 ::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { background: #d9dce2; border-radius: 8px; }
+::-webkit-scrollbar-thumb { background: var(--color-fill-4, #d9dce2); border-radius: 8px; }
+html[data-theme='dark'] ::-webkit-scrollbar-thumb { background: var(--color-fill-3); }
 ::-webkit-scrollbar-track { background: transparent; }
 
 /* 工作流画布节点通用 */
 .wf-node {
   min-width: 172px;
-  background: #fff;
+  background: var(--panel-bg);
   border: 1.5px solid var(--line);
   border-left-width: 4px;
   border-radius: 8px;

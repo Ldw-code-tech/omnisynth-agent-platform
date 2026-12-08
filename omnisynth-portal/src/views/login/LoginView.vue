@@ -11,16 +11,17 @@
     <!-- 品牌介绍区：产品定位、一期能力与关键指标，窄屏隐藏 -->
     <div class="login-left">
       <div class="brand-row">
-        <div class="logo">万</div>
+        <!-- 有自定义 LOGO 显示图片，否则回退平台名称首字 -->
+        <img v-if="settings.data.logo" class="logo logo-img" :src="settings.data.logo" alt="平台 LOGO" />
+        <div v-else class="logo">{{ settings.logoChar }}</div>
         <div>
-          <b>万象智合</b>
-          <span>OmniSynth</span>
+          <b>{{ settings.data.platformName }}</b>
+          <span>{{ settings.data.platformSubtitle }}</span>
         </div>
       </div>
       <h1>一个智能体底座<br />一套分类治理体系<br />一个 MCP 服务生态</h1>
       <p class="sub">
-        面向中小企业及各类组织的智能体研发应用管理平台。
-        一期建成智能体广场、工作台、工作流编排、MCP 网关与治理中心。
+        {{ settings.data.loginSlogan || '面向中小企业及各类组织的智能体研发应用管理平台。一期建成智能体广场、工作台、工作流编排、MCP 网关与治理中心。' }}
       </p>
       <!-- 价值点：由 points 常量渲染，便于统一维护文案 -->
       <div class="points">
@@ -43,6 +44,14 @@
         <p class="muted small">使用企业账号登录，或通过统一身份认证进入</p>
 
         <a-form :model="formModel" layout="vertical" class="mt16">
+          <template v-if="registerMode">
+            <a-form-item label="姓名" required>
+              <a-input v-model="regName" size="large" placeholder="请输入姓名" allow-clear />
+            </a-form-item>
+            <a-form-item label="部门">
+              <a-input v-model="regDepartment" size="large" placeholder="所属部门，可留空" allow-clear />
+            </a-form-item>
+          </template>
           <a-form-item label="账号" required>
             <a-input
               v-model="account"
@@ -77,10 +86,21 @@
             size="large"
             :loading="loading"
             :disabled="!canSubmit"
-            @click="doLogin"
+            @click="doSubmit"
           >
-            登录
+            {{ registerMode ? '注册并进入' : '登录' }}
           </a-button>
+
+          <div class="login-help mt8">
+            <a-link @click="toggleMode">{{ registerMode ? '已有账号，去登录' : '开发者自助注册' }}</a-link>
+          </div>
+
+          <template v-if="sso.enabled">
+            <a-divider>或</a-divider>
+            <a-button long size="large" @click="startSso">
+              企业 SSO 登录（{{ sso.provider }}）
+            </a-button>
+          </template>
         </a-form>
 
         <!-- 合规提示：账号由管理员创建，登录后按角色裁剪菜单 -->
@@ -100,15 +120,18 @@
  * 真实环境由 Keycloak / 企业统一身份完成凭证校验，前端只负责接收登录结果。
  * 一期实现：user.login 调用 api.login，由后端校验账号、密码与启用状态并写入 JWT。
  */
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import { IconLock, IconSafe, IconUser } from '@arco-design/web-vue/es/icon'
+import { api } from '@/api'
 import { useUserStore } from '@/stores/user'
+import { useSettingsStore } from '@/stores/settings'
 
 const router = useRouter()
 const route = useRoute()
 const user = useUserStore()
+const settings = useSettingsStore()
 
 /** Arco 表单要求绑定 model；实际校验以 account/password 为准 */
 const formModel = { account: '', password: '' }
@@ -120,6 +143,92 @@ const password = ref('')
 const loading = ref(false)
 /** 账号与至少 6 位密码均填写后才允许提交，减少无效请求 */
 const canSubmit = computed(() => !!account.value.trim() && password.value.length >= 6)
+
+/** 自助注册模式：与登录共用账号/密码，额外采集姓名与部门 */
+const registerMode = ref(false)
+const regName = ref('')
+const regDepartment = ref('')
+
+/** SSO 配置：后端未配置时 enabled=false，不展示入口 */
+const sso = ref({
+  enabled: false, provider: '', authorizeUrl: '', clientId: '', redirectUri: '', scopes: ''
+})
+
+function toggleMode() {
+  registerMode.value = !registerMode.value
+}
+
+async function doSubmit() {
+  if (!registerMode.value) {
+    await doLogin()
+    return
+  }
+  if (!regName.value.trim()) {
+    Message.warning('请输入姓名')
+    return
+  }
+  if (!/^[a-z0-9][a-z0-9_.-]{3,59}$/.test(account.value.trim().toLowerCase())) {
+    Message.warning('账号需为 4-60 位小写字母、数字、点、下划线或中划线')
+    return
+  }
+  if (password.value.length < 8) {
+    Message.warning('密码至少 8 位')
+    return
+  }
+  loading.value = true
+  try {
+    await user.register({
+      name: regName.value.trim(),
+      account: account.value.trim().toLowerCase(),
+      password: password.value,
+      department: regDepartment.value.trim() || undefined
+    })
+    Message.success('注册成功，已进入开发者中心')
+    router.push('/developer')
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '注册失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+/** 跳转企业 OIDC 授权页，回调仍回到登录页并携带 code */
+function startSso() {
+  const redirect = sso.value.redirectUri || `${location.origin}/login`
+  const params = new URLSearchParams({
+    response_type: 'code',
+    client_id: sso.value.clientId,
+    redirect_uri: redirect,
+    scope: sso.value.scopes || 'openid profile email',
+    state: 'omnisynth'
+  })
+  location.href = `${sso.value.authorizeUrl}?${params.toString()}`
+}
+
+onMounted(async () => {
+  // 登录前即可拉取平台品牌设置（名称 / LOGO / 欢迎语），失败时回退默认值
+  settings.load()
+  // SSO 回调：授权码换令牌并进入工作台
+  const code = route.query.code as string | undefined
+  if (code) {
+    loading.value = true
+    try {
+      await user.loginWithSso(code)
+      const redirect = (route.query.redirect as string) || '/home'
+      router.replace(redirect)
+      return
+    } catch (e) {
+      Message.error(e instanceof Error ? e.message : 'SSO 登录失败')
+    } finally {
+      loading.value = false
+    }
+  }
+  try {
+    sso.value = await api.ssoConfig()
+  } catch {
+    sso.value.enabled = false
+  }
+})
 
 /** 左侧价值点文案，登录页静态展示 */
 const points = [
@@ -167,7 +276,7 @@ async function doLogin() {
   height: 100vh;
   display: grid;
   grid-template-columns: 1.15fr 0.85fr;
-  background: #fff;
+  background: var(--panel-bg);
 }
 .login-left {
   background: radial-gradient(1000px 600px at 10% 10%, #17356b 0%, #0d1b33 55%, #081326 100%);
@@ -191,6 +300,8 @@ async function doLogin() {
   display: flex; align-items: center; justify-content: center;
   font-weight: 700; font-size: 18px;
 }
+/* 自定义 LOGO 图片：占满品牌位并保持比例 */
+.logo-img { object-fit: contain; }
 .brand-row b { font-size: 17px; letter-spacing: 1px; display: block; }
 .brand-row span { font-size: 10px; color: #7f92b3; letter-spacing: 2px; }
 .login-left h1 {
@@ -211,9 +322,9 @@ async function doLogin() {
 .stats-row b { font-size: 24px; display: block; }
 .stats-row span { font-size: 11px; color: #7f92b3; }
 
-.login-right { display: flex; align-items: center; justify-content: center; padding: 30px; background: #fafbfc; }
+.login-right { display: flex; align-items: center; justify-content: center; padding: 30px; background: var(--fill-1); }
 .login-card {
-  width: 100%; max-width: 400px; background: #fff; border: 1px solid var(--line);
+  width: 100%; max-width: 400px; background: var(--panel-bg); border: 1px solid var(--line);
   border-radius: 14px; padding: 30px 30px 24px; box-shadow: 0 10px 40px rgba(20,32,57,.06);
 }
 .login-card h2 { font-size: 22px; }
@@ -223,7 +334,7 @@ async function doLogin() {
 }
 .login-card :deep(.arco-input-prefix) { color: var(--ink-3); }
 .tip {
-  margin-top: 18px; background: #f7f8fa; border-radius: 8px; padding: 10px 12px;
+  margin-top: 18px; background: var(--fill-1); border-radius: 8px; padding: 10px 12px;
   font-size: 11px; color: var(--ink-3); display: flex; align-items: center; gap: 6px; line-height: 1.6;
 }
 @media (max-width: 900px) {

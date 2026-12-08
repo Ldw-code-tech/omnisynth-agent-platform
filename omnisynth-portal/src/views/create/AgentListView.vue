@@ -527,7 +527,7 @@ onMounted(async () => {
 .filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 14px; }
 .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .agent-card { padding: 15px 16px; transition: 0.18s; }
-.agent-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(20, 32, 57, 0.09); border-color: #b9d3ff; }
+.agent-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(20, 32, 57, 0.09); border-color: var(--primary-3, #94bfff); }
 .card-top { display: flex; gap: 10px; align-items: center; }
 .agent-ic {
   width: 40px; height: 40px; border-radius: 10px; flex: 0 0 40px;
@@ -552,21 +552,21 @@ onMounted(async () => {
 .dialog-create { display: flex; flex-direction: column; gap: 10px; }
 .chat-box {
   height: 260px; overflow-y: auto; padding: 12px;
-  background: #f7f8fa; border-radius: 10px;
+  background: var(--fill-1); border-radius: 10px;
   display: flex; flex-direction: column; gap: 10px;
 }
 .chat-row { display: flex; }
 .chat-row.user { justify-content: flex-end; }
 .bubble {
   max-width: 82%; padding: 9px 12px; border-radius: 10px;
-  background: #fff; border: 1px solid var(--line-2);
+  background: var(--panel-bg); border: 1px solid var(--line-2);
   font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; word-break: break-word;
 }
-.chat-row.user .bubble { background: var(--brand-bg); border-color: #b9d3ff; }
+.chat-row.user .bubble { background: var(--brand-bg); border-color: var(--primary-3, #94bfff); }
 .bubble.typing { color: var(--ink-3); }
 .chat-input { display: flex; gap: 10px; align-items: flex-end; }
 .chat-input .arco-textarea-wrapper { flex: 1; }
-.draft-card { padding: 12px 14px; border: 1px solid #b9d3ff; background: #f5f9ff; border-radius: 10px; }
+.draft-card { padding: 12px 14px; border: 1px solid var(--primary-3, #94bfff); background: var(--brand-bg); border-radius: 10px; }
 .draft-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
 .draft-grid > div { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
 .draft-grid .muted { font-size: 11px; }

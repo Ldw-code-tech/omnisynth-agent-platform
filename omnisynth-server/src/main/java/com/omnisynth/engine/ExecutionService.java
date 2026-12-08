@@ -7,6 +7,7 @@ import com.omnisynth.common.ActorContext;
 import com.omnisynth.common.BizException;
 import com.omnisynth.common.Ids;
 import com.omnisynth.config.OmniProperties;
+import com.omnisynth.governance.GovernanceService;
 import com.omnisynth.knowledge.KnowledgeDtos;
 import com.omnisynth.knowledge.KnowledgeService;
 import com.omnisynth.mcp.McpDtos;
@@ -69,6 +70,7 @@ public class ExecutionService {
     private final KnowledgeService knowledgeService;
     private final McpGatewayService mcpGatewayService;
     private final ModelRouterService modelRouterService;
+    private final GovernanceService governanceService;
 
     public ExecutionService(ExecutionRepository executionRepository,
                             ExecutionNodeRepository nodeRepository,
@@ -83,7 +85,8 @@ public class ExecutionService {
                             @Qualifier("engineExecutor") TaskExecutor engineExecutor,
                             KnowledgeService knowledgeService,
                             McpGatewayService mcpGatewayService,
-                            ModelRouterService modelRouterService) {
+                            ModelRouterService modelRouterService,
+                            GovernanceService governanceService) {
         this.executionRepository = executionRepository;
         this.nodeRepository = nodeRepository;
         this.hitlTaskRepository = hitlTaskRepository;
@@ -98,6 +101,7 @@ public class ExecutionService {
         this.knowledgeService = knowledgeService;
         this.mcpGatewayService = mcpGatewayService;
         this.modelRouterService = modelRouterService;
+        this.governanceService = governanceService;
     }
 
     /* ============================================================
@@ -131,6 +135,8 @@ public class ExecutionService {
     /** 落库执行与节点明细，然后提交线程池异步推进 */
     private ExecutionDtos.ExecutionDto start(String workflowId, String workflowName, WorkflowDsl dsl,
                                              String trigger, Map<String, Object> input) {
+        // 运行时治理：只拦用户输入，违规抛错中断本次执行，不产生执行记录
+        governanceService.enforceRuntime("工作流执行", toJson(input));
         WorkflowDsl.ValidationResult validation = dslService.validate(dsl);
         if (!validation.valid()) {
             throw BizException.badRequest("流程校验未通过：" + String.join("；", validation.errors()));

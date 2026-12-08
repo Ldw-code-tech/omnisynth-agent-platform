@@ -85,6 +85,33 @@ public class AgentController {
         return ApiResult.ok(agentService.saveDraft(id));
     }
 
+    /** 版本链 */
+    @GetMapping("/{id}/versions")
+    public ApiResult<List<AgentDtos.VersionItem>> versions(@PathVariable String id) {
+        return ApiResult.ok(agentService.versions(id));
+    }
+
+    /** 版本快照 */
+    @GetMapping("/{id}/versions/{version}")
+    public ApiResult<AgentDtos.VersionSnapshot> version(@PathVariable String id,
+                                                        @PathVariable String version) {
+        return ApiResult.ok(agentService.version(id, version));
+    }
+
+    /** 版本对比 */
+    @GetMapping("/{id}/versions/compare")
+    public ApiResult<AgentDtos.VersionDiff> compare(@PathVariable String id,
+                                                    @RequestParam String left,
+                                                    @RequestParam String right) {
+        return ApiResult.ok(agentService.compare(id, left, right));
+    }
+
+    /** 版本回滚 */
+    @PostMapping("/{id}/versions/{version}/rollback")
+    public ApiResult<AgentDtos.AgentView> rollback(@PathVariable String id, @PathVariable String version) {
+        return ApiResult.ok(agentService.rollback(id, version));
+    }
+
     @PostMapping("/{id}/submit")
     public ApiResult<AgentDtos.AgentView> submit(@PathVariable String id) {
         return ApiResult.ok(agentService.submitReview(id));

@@ -63,6 +63,8 @@ public class SecurityConfig {
                     auth.requestMatchers(
                             "/api/v1/auth/login",
                             "/api/v1/auth/health",
+                            // 平台品牌设置公开可读：登录页与门户在认证前即需展示名称与 LOGO
+                            "/api/v1/system/settings",
                             "/actuator/health/**",
                             "/actuator/info",
                             "/h2-console/**",

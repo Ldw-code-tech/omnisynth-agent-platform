@@ -33,6 +33,15 @@ public class ApprovalController {
         return ApiResult.ok(approvalService.list(scope));
     }
 
+    /** 分页 + 关键词检索：审批列表数据量较大时使用 */
+    @GetMapping("/page")
+    public ApiResult<ApprovalDtos.PageView> page(@RequestParam(required = false) String scope,
+                                                 @RequestParam(defaultValue = "1") int page,
+                                                 @RequestParam(defaultValue = "10") int size,
+                                                 @RequestParam(required = false) String keyword) {
+        return ApiResult.ok(approvalService.page(scope, page, size, keyword));
+    }
+
     /** 审批通过 */
     @PostMapping("/{id}/approve")
     public ApiResult<ApprovalDtos.View> approve(@PathVariable String id,

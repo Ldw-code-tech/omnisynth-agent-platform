@@ -210,7 +210,7 @@ onMounted(async () => {
 }
 .role-item.on {
   background: var(--brand-bg);
-  border-color: #c7d6ff;
+  border-color: var(--primary-3, #94bfff);
 }
 .ri-main b {
   display: block;
@@ -248,14 +248,14 @@ onMounted(async () => {
   border-radius: 9px;
   cursor: pointer;
   transition: 0.15s;
-  background: #fff;
+  background: var(--panel-bg);
 }
 .perm-item:hover {
-  border-color: #c7d6ff;
+  border-color: var(--primary-3, #94bfff);
 }
 .perm-item.checked {
-  border-color: #c7d6ff;
-  background: #f7faff;
+  border-color: var(--primary-3, #94bfff);
+  background: var(--brand-bg);
 }
 .perm-item.disabled {
   cursor: not-allowed;

@@ -212,6 +212,38 @@
       </a-tab-pane>
 
       <!-- ================= 接入规范 ================= -->
+      <a-tab-pane key="apps" title="应用与密钥">
+        <div class="row between mb12">
+          <span class="small muted">自助创建应用、申请 AppKey、安全体检与月度账单；密钥明文仅创建时展示一次</span>
+          <a-button type="primary" @click="openAppCreate">
+            <template #icon><icon-plus /></template>新建应用
+          </a-button>
+        </div>
+        <div class="dev-app-grid">
+          <div v-for="app in devApps" :key="app.id" class="panel dev-app-card">
+            <div class="row between">
+              <b>{{ app.name }}</b>
+              <span class="chip" :class="app.environment === '生产' ? 'success' : 'primary'">{{ app.environment }}</span>
+            </div>
+            <p class="small muted app-desc">{{ app.description || '暂无应用说明' }}</p>
+            <div class="small mono muted app-endpoint">{{ app.endpoint || '未配置回调端点' }}</div>
+            <div class="row between small app-meta">
+              <span>调用 <b class="mono">{{ app.calls }}</b> 次</span>
+              <span>密钥 <b class="mono">{{ app.keyCount }}</b> 个</span>
+              <span class="chip" :class="app.status === '已上线' ? 'success' : 'warning'">{{ app.status }}</span>
+            </div>
+            <div class="row gap6 app-actions">
+              <a-button size="mini" @click="openKeys(app)">密钥</a-button>
+              <a-button size="mini" @click="runScan(app)">体检</a-button>
+              <a-button size="mini" @click="openBilling(app)">账单</a-button>
+              <a-button size="mini" @click="openAppEdit(app)">编辑</a-button>
+              <a-button size="mini" status="danger" @click="removeDevApp(app)">删除</a-button>
+            </div>
+          </div>
+        </div>
+        <a-empty v-if="!devApps.length" description="暂无应用，点击「新建应用」开始接入" />
+      </a-tab-pane>
+
       <a-tab-pane key="guide" title="接入规范">
         <div class="guide-grid">
           <div class="panel">
@@ -318,7 +350,11 @@
                 <span class="chip cyan">{{ tool.method }}</span>
                 <span class="chip" :class="tool.enabled ? 'success' : ''">{{ tool.enabled ? '启用' : '停用' }}</span>
               </div>
-              <a-button size="mini" @click="pickTool(tool)">调试</a-button>
+              <div class="row gap6">
+                <a-button size="mini" @click="pickTool(tool)">调试</a-button>
+                <a-button size="mini" @click="openToolEdit(tool)">编辑</a-button>
+                <a-button size="mini" status="danger" @click="removeTool(tool)">删除</a-button>
+              </div>
             </div>
             <div class="small muted">{{ tool.description || '未填写描述' }}</div>
             <pre class="schema-preview">{{ prettyJson(tool.inputSchema) }}</pre>
@@ -352,7 +388,7 @@
     </a-drawer>
 
     <!-- 登记工具 -->
-    <a-modal v-model:visible="toolVisible" title="登记 MCP 工具" :width="540" :on-before-ok="submitTool" ok-text="登记" cancel-text="取消">
+    <a-modal v-model:visible="toolVisible" :title="editingToolId ? '编辑 MCP 工具' : '登记 MCP 工具'" :width="540" :on-before-ok="submitTool" :ok-text="editingToolId ? '保存' : '登记'" cancel-text="取消">
       <a-form :model="toolForm" layout="vertical">
         <a-form-item label="工具名称" required>
           <a-input v-model="toolForm.name" placeholder="例如：query_contract" allow-clear />
@@ -467,11 +503,135 @@
           </div>
         </div>
         <div class="panel mt16">
+          <div class="panel-h"><b>版本历史</b><span class="small muted">支持对比与回滚</span></div>
+          <div class="panel-b">
+            <div v-for="(v, i) in agentVersions" :key="v.version" class="version-row">
+              <div>
+                <b class="mono">{{ v.version }}</b>
+                <div class="small muted">{{ v.savedAt }} · {{ v.operator }} · {{ v.note }}</div>
+              </div>
+              <div class="row gap6">
+                <a-button
+                  v-if="i + 1 < agentVersions.length"
+                  size="mini"
+                  @click="compareAgentVersion(v.version, previousAgentVersion(i))"
+                >对比上一版</a-button>
+                <a-button
+                  v-if="i > 0"
+                  size="mini" status="warning"
+                  :loading="agentRolling"
+                  @click="rollbackAgentVersion(v.version)"
+                >回滚</a-button>
+              </div>
+            </div>
+            <a-empty v-if="!agentVersions.length" description="暂无版本记录" />
+          </div>
+        </div>
+        <div class="panel mt16">
           <div class="panel-h"><b>Agent Card</b><span class="small muted">对外接入契约</span></div>
           <div class="panel-b"><pre class="agent-card">{{ agentCard }}</pre></div>
         </div>
       </template>
     </a-drawer>
+
+    <!-- 智能体版本对比 -->
+    <!-- 应用新建 / 编辑 -->
+    <a-modal
+      v-model:visible="devAppVisible"
+      :title="editingAppId ? '编辑应用' : '新建应用'"
+      :width="520"
+      :on-before-ok="submitDevApp"
+      :ok-text="editingAppId ? '保存' : '创建'"
+      cancel-text="取消"
+    >
+      <a-form :model="devAppForm" layout="vertical">
+        <a-form-item label="应用名称" required>
+          <a-input v-model="devAppForm.name" :max-length="60" show-word-limit />
+        </a-form-item>
+        <a-form-item label="环境">
+          <a-radio-group v-model="devAppForm.environment" type="button">
+            <a-radio value="沙箱">沙箱</a-radio>
+            <a-radio value="生产">生产</a-radio>
+          </a-radio-group>
+        </a-form-item>
+        <a-form-item label="回调端点">
+          <a-input v-model="devAppForm.endpoint" placeholder="https://api.example.com/omnisynth/callback" />
+        </a-form-item>
+        <a-form-item label="应用说明">
+          <a-textarea v-model="devAppForm.description" :auto-size="{ minRows: 2, maxRows: 4 }" :max-length="200" show-word-limit />
+        </a-form-item>
+      </a-form>
+    </a-modal>
+
+    <!-- AppKey 管理 -->
+    <a-drawer v-model:visible="keyDrawerVisible" :width="520" :title="`密钥管理 · ${activeDevApp?.name || ''}`">
+      <div class="row gap8 mb12">
+        <a-input v-model="newKeyName" placeholder="密钥名称，如 生产网关" style="flex: 1" />
+        <a-input-number v-model="newKeyQuota" :min="0" placeholder="调用配额" style="width: 130px" />
+        <a-button type="primary" @click="createKey">生成</a-button>
+      </div>
+      <a-alert v-if="newSecret" type="success" class="mb12">
+        新密钥仅展示一次，请立即保存：
+        <div class="mono secret-text">{{ newSecret }}</div>
+      </a-alert>
+      <div v-for="k in appKeys" :key="k.id" class="key-row">
+        <div>
+          <b class="mono">{{ k.prefix }}</b>
+          <span class="chip" :class="k.status === '启用' ? 'success' : 'danger'" style="margin-left: 6px">{{ k.status }}</span>
+          <div class="small muted">{{ k.name }} · {{ k.environment }} · 已用 {{ k.calls }} 次 · {{ k.createdAt }}</div>
+        </div>
+        <a-button v-if="k.status === '启用'" size="mini" status="danger" @click="revokeKey(k)">吊销</a-button>
+      </div>
+      <a-empty v-if="!appKeys.length" description="暂无密钥，先生成一个用于接入" />
+    </a-drawer>
+
+    <!-- 安全体检 -->
+    <a-modal v-model:visible="scanVisible" title="应用安全体检" :width="560" :footer="false">
+      <template v-if="scanResult">
+        <div class="row gap12 mb12">
+          <div class="scan-score" :class="scanResult.score >= 80 ? 'ok' : 'warn'">{{ scanResult.score }}</div>
+          <div>
+            <b>体检得分</b>
+            <div class="small muted">扫描时间 {{ scanResult.scannedAt }} · 共 {{ scanResult.findings.length }} 项建议</div>
+          </div>
+        </div>
+        <div v-for="f in scanResult.findings" :key="f.item" class="scan-item">
+          <span class="chip" :class="f.level === '高' ? 'danger' : f.level === '中' ? 'warning' : 'primary'">{{ f.level }}</span>
+          <b>{{ f.item }}</b>
+          <div class="small muted">{{ f.advice }}</div>
+        </div>
+        <a-empty v-if="!scanResult.findings.length" description="未发现风险项，可以继续上架" />
+      </template>
+    </a-modal>
+
+    <!-- 月度账单 -->
+    <a-modal v-model:visible="billingVisible" title="月度账单与分润" :width="560" :footer="false">
+      <div class="row gap8 mb12">
+        <a-input v-model="billingPeriod" placeholder="账期 yyyy-MM，默认本月" style="width: 180px" />
+        <a-button size="small" @click="loadBilling">查询</a-button>
+      </div>
+      <template v-if="billing">
+        <div class="bill-grid">
+          <div class="bill-item"><span>调用次数</span><b>{{ billing.calls }}</b></div>
+          <div class="bill-item"><span>Token 消耗</span><b>{{ billing.tokens }}</b></div>
+          <div class="bill-item"><span>账单金额</span><b>¥{{ billing.amount }}</b></div>
+          <div class="bill-item"><span>分润（{{ (billing.revenueShareRate * 100).toFixed(0) }}%）</span><b>¥{{ billing.revenueShare }}</b></div>
+        </div>
+        <div class="small muted mt8">
+          计价：调用 ¥{{ billing.callUnitPrice }}/次 · Token ¥{{ billing.tokenUnitPrice }}/个 · 账期 {{ billing.period }}
+        </div>
+      </template>
+    </a-modal>
+
+    <a-modal v-model:visible="agentDiffVisible" title="智能体版本对比" :width="600" :footer="false">
+      <template v-if="agentDiff">
+        <div class="notice info">{{ agentDiff.summary }}</div>
+        <div class="row gap6 wrap mt12">
+          <span v-for="f in agentDiff.changedFields || []" :key="f" class="chip warning">{{ f }}</span>
+          <span v-if="!(agentDiff.changedFields || []).length" class="small muted">两个版本配置一致</span>
+        </div>
+      </template>
+    </a-modal>
   </div>
 </template>
 
@@ -488,13 +648,33 @@ import {
   IconApps, IconPlus, IconRefresh, IconSafe, IconSwap, IconThunderbolt,
   IconTool, IconUserGroup
 } from '@arco-design/web-vue/es/icon'
-import { api } from '@/api'
+import {
+  api, type DevAppView, type DevBilling, type DevKeyView, type DevScanResult,
+  type VersionDiffView, type VersionItemView
+} from '@/api'
 import { runtime } from '@/api/runtime'
 import { useUserStore } from '@/stores/user'
 import type { Agent, AgentForm, LifecycleStatus, McpInvokeResult, McpService, McpStats, McpToolView, ModelItem, Priority, Workflow } from '@/types'
 
 const user = useUserStore()
 const activeTab = ref('mcp')
+
+/* ================= 开发者应用与 AppKey ================= */
+const devApps = ref<DevAppView[]>([])
+const devAppVisible = ref(false)
+const editingAppId = ref('')
+const devAppForm = ref({ name: '', description: '', endpoint: '', environment: '沙箱' })
+const keyDrawerVisible = ref(false)
+const activeDevApp = ref<DevAppView | null>(null)
+const appKeys = ref<DevKeyView[]>([])
+const newKeyName = ref('')
+const newKeyQuota = ref(0)
+const newSecret = ref('')
+const scanVisible = ref(false)
+const scanResult = ref<DevScanResult | null>(null)
+const billingVisible = ref(false)
+const billing = ref<DevBilling | null>(null)
+const billingPeriod = ref('')
 const loading = ref(false)
 
 const services = ref<McpService[]>([])
@@ -537,22 +717,170 @@ onMounted(loadAll)
 async function loadAll() {
   loading.value = true
   try {
-    const [serviceList, stats, agentList, modelList, workflowList] = await Promise.all([
+    const [serviceList, stats, agentList, modelList, workflowList, appList] = await Promise.all([
       runtime.listMcpServices(),
       runtime.mcpStats(),
       api.listAgents(),
       api.listModels(),
-      api.listWorkflows()
+      api.listWorkflows(),
+      api.listDevApps().catch(() => [] as DevAppView[])
     ])
     services.value = serviceList
     mcpStats.value = stats
     agents.value = agentList
     models.value = modelList
     workflows.value = workflowList
+    devApps.value = appList
   } catch (e) {
     Message.error((e as Error).message || '加载开发者中心数据失败')
   } finally {
     loading.value = false
+  }
+}
+
+/* ================= 应用：新建 / 编辑 / 删除 ================= */
+function openAppCreate() {
+  editingAppId.value = ''
+  devAppForm.value = { name: '', description: '', endpoint: '', environment: '沙箱' }
+  devAppVisible.value = true
+}
+
+function openAppEdit(app: DevAppView) {
+  editingAppId.value = app.id
+  devAppForm.value = {
+    name: app.name,
+    description: app.description,
+    endpoint: app.endpoint,
+    environment: app.environment
+  }
+  devAppVisible.value = true
+}
+
+async function submitDevApp(): Promise<boolean> {
+  const name = devAppForm.value.name.trim()
+  if (!name) {
+    Message.warning('请填写应用名称')
+    return false
+  }
+  const payload = {
+    name,
+    description: devAppForm.value.description.trim(),
+    endpoint: devAppForm.value.endpoint.trim(),
+    environment: devAppForm.value.environment
+  }
+  try {
+    if (editingAppId.value) {
+      const updated = await api.updateDevApp(editingAppId.value, payload)
+      const index = devApps.value.findIndex(app => app.id === updated.id)
+      if (index >= 0) devApps.value[index] = updated
+      Message.success('应用已更新')
+    } else {
+      devApps.value = [await api.createDevApp(payload), ...devApps.value]
+      Message.success('应用已创建')
+    }
+    devAppVisible.value = false
+    return true
+  } catch (e) {
+    Message.error((e as Error).message || '保存失败')
+    return false
+  }
+}
+
+function removeDevApp(app: DevAppView) {
+  Modal.confirm({
+    title: '删除应用',
+    content: `确认删除「${app.name}」？其 AppKey 与用量记录将一并清理。`,
+    okText: '删除',
+    okButtonProps: { status: 'danger' },
+    cancelText: '取消',
+    onOk: async () => {
+      try {
+        await api.deleteDevApp(app.id)
+        devApps.value = devApps.value.filter(item => item.id !== app.id)
+        Message.success('应用已删除')
+      } catch (e) {
+        Message.error((e as Error).message || '删除失败')
+      }
+    }
+  })
+}
+
+/* ================= AppKey ================= */
+async function openKeys(app: DevAppView) {
+  activeDevApp.value = app
+  newSecret.value = ''
+  newKeyName.value = ''
+  newKeyQuota.value = 0
+  keyDrawerVisible.value = true
+  await loadKeys(app.id)
+}
+
+async function loadKeys(appId: string) {
+  try {
+    appKeys.value = await api.listAppKeys(appId)
+  } catch (e) {
+    Message.error((e as Error).message || '加载密钥失败')
+  }
+}
+
+async function createKey() {
+  if (!activeDevApp.value) return
+  try {
+    const created = await api.createAppKey(activeDevApp.value.id, {
+      name: newKeyName.value.trim() || '默认密钥',
+      callQuota: newKeyQuota.value
+    })
+    newSecret.value = created.secret
+    await loadKeys(activeDevApp.value.id)
+    Message.success('密钥已生成')
+  } catch (e) {
+    Message.error((e as Error).message || '生成密钥失败')
+  }
+}
+
+function revokeKey(key: DevKeyView) {
+  if (!activeDevApp.value) return
+  Modal.confirm({
+    title: '吊销密钥',
+    content: `确认吊销 ${key.prefix}？吊销后使用该密钥的调用将立即失败。`,
+    okText: '吊销',
+    okButtonProps: { status: 'danger' },
+    cancelText: '取消',
+    onOk: async () => {
+      try {
+        await api.revokeAppKey(activeDevApp.value!.id, key.id)
+        await loadKeys(activeDevApp.value!.id)
+        Message.success('密钥已吊销')
+      } catch (e) {
+        Message.error((e as Error).message || '吊销失败')
+      }
+    }
+  })
+}
+
+/* ================= 安全体检与账单 ================= */
+async function runScan(app: DevAppView) {
+  try {
+    scanResult.value = await api.scanDevApp(app.id)
+    scanVisible.value = true
+  } catch (e) {
+    Message.error((e as Error).message || '体检失败')
+  }
+}
+
+async function openBilling(app: DevAppView) {
+  activeDevApp.value = app
+  billingPeriod.value = ''
+  billingVisible.value = true
+  await loadBilling()
+}
+
+async function loadBilling() {
+  if (!activeDevApp.value) return
+  try {
+    billing.value = await api.devBilling(activeDevApp.value.id, billingPeriod.value.trim())
+  } catch (e) {
+    Message.error((e as Error).message || '账单加载失败')
   }
 }
 
@@ -743,12 +1071,25 @@ async function invokeToolCall() {
   }
 }
 
-/* ================= 工具登记 ================= */
+/* ================= 工具登记 / 编辑 / 删除 ================= */
 const toolVisible = ref(false)
+const editingToolId = ref('')
 const toolForm = ref({ name: '', description: '', method: 'POST', sample: '{\n  \n}' })
 
 function openToolCreate() {
+  editingToolId.value = ''
   Object.assign(toolForm.value, { name: '', description: '', method: 'POST', sample: '{\n  \n}' })
+  toolVisible.value = true
+}
+
+function openToolEdit(tool: McpToolView) {
+  editingToolId.value = tool.id
+  Object.assign(toolForm.value, {
+    name: tool.name,
+    description: tool.description || '',
+    method: tool.method || 'POST',
+    sample: JSON.stringify(tool.sample || {}, null, 2)
+  })
   toolVisible.value = true
 }
 
@@ -759,22 +1100,48 @@ async function submitTool(): Promise<boolean> {
     Message.warning('请填写工具名称')
     return false
   }
+  const payload = {
+    name,
+    description: toolForm.value.description.trim(),
+    method: toolForm.value.method,
+    sample: toolForm.value.sample.trim() || '{}'
+  }
   try {
-    await runtime.addMcpTool(activeService.value.id, {
-      name,
-      description: toolForm.value.description.trim() || undefined,
-      method: toolForm.value.method,
-      sample: toolForm.value.sample.trim() || '{}'
-    })
+    if (editingToolId.value) {
+      await runtime.updateMcpTool(activeService.value.id, editingToolId.value, payload)
+      Message.success('工具已更新')
+    } else {
+      await runtime.addMcpTool(activeService.value.id, payload)
+      Message.success('工具已登记')
+    }
     toolVisible.value = false
-    Message.success('工具已登记')
     await refreshTools()
     await loadAll()
     return true
   } catch (e) {
-    Message.error((e as Error).message || '登记失败')
+    Message.error((e as Error).message || (editingToolId.value ? '更新失败' : '登记失败'))
     return false
   }
+}
+
+function removeTool(tool: McpToolView) {
+  if (!activeService.value) return
+  Modal.confirm({
+    title: '删除工具',
+    content: `确认删除工具「${tool.name}」？引用该工具的工作流需要同步调整。`,
+    okText: '删除',
+    okButtonProps: { status: 'danger' },
+    cancelText: '取消',
+    onOk: async () => {
+      try {
+        tools.value = await runtime.deleteMcpTool(activeService.value!.id, tool.id)
+        Message.success('工具已删除')
+        await loadAll()
+      } catch (e) {
+        Message.error((e as Error).message || '删除失败')
+      }
+    }
+  })
 }
 
 /* ================= 智能体接入 ================= */
@@ -837,19 +1204,73 @@ async function changeAgentStatus(agent: Agent, action: 'submit' | 'publish' | 'o
 /* ================= 智能体详情 ================= */
 const agentDetailVisible = ref(false)
 const agentDetail = ref<Agent | null>(null)
+const agentVersions = ref<VersionItemView[]>([])
+const agentDiffVisible = ref(false)
+const agentDiff = ref<VersionDiffView | null>(null)
+const agentRolling = ref(false)
 
 async function openAgentDetail(agent: Agent) {
   try {
-    const detail = await api.getAgent(agent.id)
+    const [detail, versions] = await Promise.all([
+      api.getAgent(agent.id),
+      api.agentVersions(agent.id).catch(() => [] as VersionItemView[])
+    ])
     if (!detail) {
       Message.warning('智能体不存在')
       return
     }
     agentDetail.value = detail
+    agentVersions.value = versions
     agentDetailVisible.value = true
   } catch (e) {
     Message.error((e as Error).message || '加载详情失败')
   }
+}
+
+/** 上一版本号：版本链按时间倒序 */
+function previousAgentVersion(index: number): string {
+  return index + 1 < agentVersions.value.length
+    ? (agentVersions.value[index + 1]?.version || '')
+    : ''
+}
+
+/** 版本对比：展示配置字段变化 */
+async function compareAgentVersion(left: string, right: string) {
+  const agent = agentDetail.value
+  if (!agent) return
+  try {
+    agentDiff.value = await api.compareAgentVersions(agent.id, left, right)
+    agentDiffVisible.value = true
+  } catch (e) {
+    Message.error((e as Error).message || '版本对比失败')
+  }
+}
+
+/** 回滚：后端生成新版本并写审计，前端刷新详情与版本链 */
+function rollbackAgentVersion(version: string) {
+  const agent = agentDetail.value
+  if (!agent) return
+  Modal.confirm({
+    title: '回滚智能体版本',
+    content: `确认把「${agent.name}」回滚到 ${version}？系统会生成新版本并保留追溯链。`,
+    okText: '回滚',
+    cancelText: '取消',
+    onOk: async () => {
+      agentRolling.value = true
+      try {
+        const updated = await api.rollbackAgentVersion(agent.id, version)
+        agentDetail.value = updated
+        agentVersions.value = await api.agentVersions(agent.id)
+        const index = agents.value.findIndex(a => a.id === agent.id)
+        if (index >= 0) agents.value[index] = updated
+        Message.success(`已回滚到 ${version}`)
+      } catch (e) {
+        Message.error((e as Error).message || '回滚失败')
+      } finally {
+        agentRolling.value = false
+      }
+    }
+  })
 }
 
 /** Agent Card：暴露平台可执行的接入契约，不使用虚构外部地址 */
@@ -922,13 +1343,13 @@ function prettyJson(value: unknown): string {
 .sub { margin: 0; color: var(--ink-3); font-size: 12.5px; }
 .acts { display: flex; gap: 8px; }
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
-.stat-card { background: #fff; border: 1px solid var(--line-2); border-radius: 12px; padding: 16px; }
+.stat-card { background: var(--panel-bg); border: 1px solid var(--line-2); border-radius: 12px; padding: 16px; }
 .stat-card .k { display: flex; align-items: center; justify-content: space-between; color: var(--ink-3); font-size: 12.5px; }
 .stat-card .v { font-size: 26px; font-weight: 700; margin: 6px 0 4px; }
 .stat-card .v small { font-size: 13px; color: var(--ink-3); margin-left: 2px; }
 .stat-card .d { font-size: 11.5px; color: var(--ink-3); }
-.stat-icon { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; background: #e8f3ff; color: #165dff; }
-.panel { background: #fff; border: 1px solid var(--line-2); border-radius: 12px; overflow: hidden; }
+.stat-icon { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; background: var(--brand-bg); color: var(--brand); }
+.panel { background: var(--panel-bg); border: 1px solid var(--line-2); border-radius: 12px; overflow: hidden; }
 .panel-h { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--line-2); }
 .panel-h b { font-size: 14px; }
 .panel-b { padding: 16px; }
@@ -948,7 +1369,7 @@ function prettyJson(value: unknown): string {
 .guide-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .steps { display: flex; flex-direction: column; gap: 14px; }
 .step { display: flex; gap: 12px; align-items: flex-start; }
-.step-no { width: 22px; height: 22px; flex-shrink: 0; border-radius: 50%; background: #e8f3ff; color: #165dff; font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+.step-no { width: 22px; height: 22px; flex-shrink: 0; border-radius: 50%; background: var(--brand-bg); color: var(--brand); font-size: 12px; font-weight: 700; display: grid; place-items: center; }
 .sec-item { display: flex; gap: 8px; align-items: flex-start; padding: 7px 0; color: var(--ink-2); font-size: 12.5px; }
 .sec-ic { color: #00b42a; margin-top: 2px; }
 .spec-block { padding: 8px 0; border-bottom: 1px dashed var(--line-2); }
@@ -956,20 +1377,37 @@ function prettyJson(value: unknown): string {
 .spec-block p { margin: 4px 0 0; color: var(--ink-3); font-size: 12.5px; line-height: 1.7; }
 .code-list { display: flex; flex-direction: column; gap: 12px; }
 .code-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.code-row code { background: #f7f8fa; border-radius: 6px; padding: 3px 8px; font-size: 12px; }
+.code-row code { background: var(--fill-1); border-radius: 6px; padding: 3px 8px; font-size: 12px; }
 
 .drawer-title { display: flex; align-items: center; gap: 8px; }
 .tool-list { display: flex; flex-direction: column; gap: 10px; max-height: 420px; overflow: auto; }
+.dev-app-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.dev-app-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.app-desc { margin: 0; min-height: 32px; }
+.app-endpoint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-meta { border-top: 1px dashed var(--line-2); padding-top: 8px; }
+.app-actions { flex-wrap: wrap; }
+.key-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px dashed var(--line-2); }
+.secret-text { margin-top: 6px; word-break: break-all; user-select: all; }
+.scan-score { width: 64px; height: 64px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 700; color: #fff; }
+.scan-score.ok { background: var(--success, #00b42a); }
+.scan-score.warn { background: var(--warning, #ff7d00); }
+.scan-item { padding: 8px 0; border-bottom: 1px dashed var(--line-2); display: flex; flex-direction: column; gap: 2px; }
+.bill-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.bill-item { background: var(--fill-1); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.bill-item span { font-size: 11px; color: var(--ink-3); }
+.bill-item b { font-size: 18px; }
+.version-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px dashed var(--line-2); }
 .tool-item { border: 1px solid var(--line-2); border-radius: 10px; padding: 12px; }
 .tool-name { font-weight: 700; }
-.schema-preview { margin: 8px 0 0; padding: 8px 10px; background: #f7f8fa; border-radius: 6px; font-size: 11.5px; color: var(--ink-3); max-height: 110px; overflow: auto; }
-.invoke-result { margin-top: 12px; padding: 12px; background: #f7f8fa; border-radius: 8px; font-size: 12px; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+.schema-preview { margin: 8px 0 0; padding: 8px 10px; background: var(--fill-1); border-radius: 6px; font-size: 11.5px; color: var(--ink-3); max-height: 110px; overflow: auto; }
+.invoke-result { margin-top: 12px; padding: 12px; background: var(--fill-1); border-radius: 8px; font-size: 12px; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
 .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.detail-grid > div { display: flex; flex-direction: column; gap: 4px; background: #f7f8fa; border-radius: 8px; padding: 10px 12px; }
+.detail-grid > div { display: flex; flex-direction: column; gap: 4px; background: var(--fill-1); border-radius: 8px; padding: 10px 12px; }
 .detail-grid .muted { font-size: 11.5px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .input-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; flex-wrap: wrap; }
-.agent-card { margin: 0; padding: 12px; background: #f7f8fa; border-radius: 8px; font-size: 11.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; }
+.agent-card { margin: 0; padding: 12px; background: var(--fill-1); border-radius: 8px; font-size: 11.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; }
 @media (max-width: 1100px) {
   .stats { grid-template-columns: repeat(2, 1fr); }
   .guide-grid { grid-template-columns: 1fr; }

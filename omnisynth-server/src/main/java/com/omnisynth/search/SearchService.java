@@ -39,18 +39,21 @@ public class SearchService {
     private final McpServiceRepository mcpServiceRepository;
     private final UserRepository userRepository;
     private final AnnouncementRepository announcementRepository;
+    private final com.omnisynth.knowledge.KnowledgeChunkRepository chunkRepository;
 
     public SearchService(AgentRepository agentRepository, WorkflowRepository workflowRepository,
                          KnowledgeBaseRepository knowledgeBaseRepository,
                          McpServiceRepository mcpServiceRepository,
                          UserRepository userRepository,
-                         AnnouncementRepository announcementRepository) {
+                         AnnouncementRepository announcementRepository,
+                         com.omnisynth.knowledge.KnowledgeChunkRepository chunkRepository) {
         this.agentRepository = agentRepository;
         this.workflowRepository = workflowRepository;
         this.knowledgeBaseRepository = knowledgeBaseRepository;
         this.mcpServiceRepository = mcpServiceRepository;
         this.userRepository = userRepository;
         this.announcementRepository = announcementRepository;
+        this.chunkRepository = chunkRepository;
     }
 
     @Transactional(readOnly = true)
@@ -97,6 +100,18 @@ public class SearchService {
                 .limit(perType)
                 .forEach(n -> hits.add(new SearchDtos.SearchHit("公告", n.getId(), n.getTitle(),
                         n.getType(), "", time(n.getPublishedAt()))));
+
+        // 知识片段全文检索：直接匹配切片正文，支持定位到具体文档与段落
+        chunkRepository.findAll().stream()
+                .filter(chunk -> matches(kw, chunk.getContent(), chunk.getDocName(), chunk.getKeywords()))
+                .limit(perType)
+                .forEach(chunk -> {
+                    String kbName = knowledgeBaseRepository.findById(chunk.getKbId())
+                            .map(KnowledgeBaseEntity::getName).orElse("知识库");
+                    hits.add(new SearchDtos.SearchHit("知识片段", chunk.getDocId(),
+                            chunk.getDocName() + " · 第" + chunk.getSeq() + "段",
+                            kbName, "", ""));
+                });
 
         return new SearchDtos.SearchResult(keyword.trim(), hits.size(), hits);
     }

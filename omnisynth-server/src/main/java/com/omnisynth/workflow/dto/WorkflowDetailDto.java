@@ -18,4 +18,29 @@ public record WorkflowDetailDto(
     /** 版本链条目 */
     public record VersionItem(String version, String savedAt, String operator, String note) {
     }
+
+    /** 版本快照：完整 DSL，供查看、对比与回滚 */
+    public record VersionSnapshot(
+            String version,
+            String name,
+            String savedAt,
+            String operator,
+            String note,
+            List<WorkflowDsl.DslNode> nodes,
+            List<WorkflowDsl.DslEdge> edges
+    ) {
+    }
+
+    /** 版本对比结果：节点与连线的新增、删除、变更 */
+    public record VersionDiff(
+            String left,
+            String right,
+            List<String> addedNodes,
+            List<String> removedNodes,
+            List<String> changedNodes,
+            List<String> addedEdges,
+            List<String> removedEdges,
+            String summary
+    ) {
+    }
 }

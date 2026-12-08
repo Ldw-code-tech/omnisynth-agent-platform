@@ -36,7 +36,37 @@ public final class ModelDtos {
             int priority,
             String fallbackModelId,
             boolean hasApiKey,
-            String apiKeyMasked
+            String apiKeyMasked,
+            long tokenQuota,
+            long tokensUsed,
+            long tokensIn,
+            long tokensOut
+    ) {
+    }
+
+    /** 单个模型的 Token 与成本用量 */
+    public record ModelUsageView(
+            String id,
+            String name,
+            String provider,
+            String modelId,
+            long callsToday,
+            long tokensIn,
+            long tokensOut,
+            long tokensUsed,
+            long tokenQuota,
+            double quotaUsedPercent,
+            double cost
+    ) {
+    }
+
+    /** 成本报表：按模型 + 汇总 */
+    public record CostReportView(
+            List<ModelUsageView> models,
+            long totalTokens,
+            long totalCalls,
+            double totalCost,
+            String currency
     ) {
     }
 
@@ -57,7 +87,8 @@ public final class ModelDtos {
             Boolean privateDeploy,
             String compliance,
             Integer priority,
-            String fallbackModelId
+            String fallbackModelId,
+            Long tokenQuota
     ) {
     }
 
@@ -135,6 +166,10 @@ public final class ModelDtos {
 
     /** 批量删除请求 */
     public record BatchDeleteRequest(List<String> ids) {
+    }
+
+    /** 调整 Token 配额 */
+    public record QuotaRequest(Long tokenQuota) {
     }
 
     /** 模型路由总览指标 */

@@ -16,8 +16,11 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -36,22 +39,27 @@ public class WorkflowService {
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
     private final ApprovalService approvalService;
+    private final com.omnisynth.common.TenantScope tenantScope;
 
     public WorkflowService(WorkflowRepository workflowRepository, WorkflowDslService dslService,
                            AuditService auditService, ObjectMapper objectMapper,
-                           ApprovalService approvalService) {
+                           ApprovalService approvalService,
+                           com.omnisynth.common.TenantScope tenantScope) {
         this.workflowRepository = workflowRepository;
         this.dslService = dslService;
         this.auditService = auditService;
         this.objectMapper = objectMapper;
         this.approvalService = approvalService;
+        this.tenantScope = tenantScope;
     }
 
     /** 按条件检索工作流（广场、列表共用） */
     @Transactional(readOnly = true)
     public List<WorkflowCardDto> list(String status, String domain, String kw) {
         return workflowRepository.search(blankToNull(status), blankToNull(domain), blankToNull(kw))
-                .stream().map(this::toCard).toList();
+                .stream()
+                .filter(entity -> tenantScope.canAccess(entity.getTenantId()))
+                .map(this::toCard).toList();
     }
 
     /** 查询单个工作流实体，不存在时抛 404 */
@@ -104,6 +112,7 @@ public class WorkflowService {
         dslService.write(entity, skeleton);
         entity.setVersionsJson(versionsOf(List.of(
                 new WorkflowDetailDto.VersionItem("v0.1", nowText(), owner, "初始版本"))));
+        entity.setVersionsSnapshotJson(snapshotOf(capture(entity, "v0.1", "初始版本", owner, nowText())));
 
         workflowRepository.save(entity);
         auditService.success("创建工作流", entity.getName(), "工作流", "初始版本 v0.1");
@@ -139,10 +148,14 @@ public class WorkflowService {
         if (request.newVersion()) {
             String next = nextVersion(entity.getVersion());
             entity.setVersion(next);
+            String note = request.note() == null || request.note().isBlank() ? "编辑器保存" : request.note();
             List<WorkflowDetailDto.VersionItem> versions = new ArrayList<>(readVersions(entity));
-            versions.add(0, new WorkflowDetailDto.VersionItem(next, nowText(), ActorContext.get(),
-                    request.note() == null || request.note().isBlank() ? "编辑器保存" : request.note()));
+            versions.add(0, new WorkflowDetailDto.VersionItem(next, nowText(), ActorContext.get(), note));
             entity.setVersionsJson(versionsOf(versions));
+            // 同步保存该版本完整 DSL 快照，支持后续对比与回滚
+            Map<String, Snapshot> snapshots = readSnapshots(entity);
+            snapshots.put(next, capture(entity, next, note, ActorContext.get(), nowText()));
+            entity.setVersionsSnapshotJson(writeSnapshots(snapshots));
             auditService.success("保存工作流版本", entity.getName(), "工作流", next);
         } else {
             auditService.success("保存工作流", entity.getName(), "工作流", entity.getId());
@@ -217,6 +230,150 @@ public class WorkflowService {
     /** 校验接口：编辑器保存前预检，不落库 */
     public WorkflowDsl.ValidationResult validate(WorkflowDsl dsl) {
         return dslService.validate(dsl);
+    }
+
+    /* ============================================================
+     * 版本历史：查看 / 对比 / 回滚
+     * ============================================================ */
+
+    @Transactional(readOnly = true)
+    public WorkflowDetailDto.VersionSnapshot version(String id, String version) {
+        Snapshot snapshot = readSnapshots(require(id)).get(version);
+        if (snapshot == null) {
+            throw BizException.notFound("版本快照不存在：" + version);
+        }
+        return new WorkflowDetailDto.VersionSnapshot(snapshot.version(), snapshot.name(),
+                snapshot.savedAt(), snapshot.operator(), snapshot.note(), snapshot.nodes(), snapshot.edges());
+    }
+
+    /** 版本对比：按节点 id 与连线端点点位比较，输出可读的变更清单 */
+    @Transactional(readOnly = true)
+    public WorkflowDetailDto.VersionDiff compare(String id, String left, String right) {
+        Map<String, Snapshot> snapshots = readSnapshots(require(id));
+        Snapshot l = snapshots.get(left);
+        Snapshot r = snapshots.get(right);
+        if (l == null || r == null) {
+            throw BizException.notFound("版本快照不存在：" + (l == null ? left : right));
+        }
+        Map<String, WorkflowDsl.DslNode> leftNodes = index(l.nodes());
+        Map<String, WorkflowDsl.DslNode> rightNodes = index(r.nodes());
+        List<String> addedNodes = rightNodes.keySet().stream().filter(k -> !leftNodes.containsKey(k)).toList();
+        List<String> removedNodes = leftNodes.keySet().stream().filter(k -> !rightNodes.containsKey(k)).toList();
+        List<String> changedNodes = leftNodes.keySet().stream()
+                .filter(rightNodes::containsKey)
+                .filter(k -> !sameNode(leftNodes.get(k), rightNodes.get(k)))
+                .toList();
+        Set<String> leftEdges = edgeKeys(l.edges());
+        Set<String> rightEdges = edgeKeys(r.edges());
+        List<String> addedEdges = rightEdges.stream().filter(k -> !leftEdges.contains(k)).toList();
+        List<String> removedEdges = leftEdges.stream().filter(k -> !rightEdges.contains(k)).toList();
+        String summary = String.format("节点 +%d / -%d / 变更 %d；连线 +%d / -%d",
+                addedNodes.size(), removedNodes.size(), changedNodes.size(),
+                addedEdges.size(), removedEdges.size());
+        return new WorkflowDetailDto.VersionDiff(left, right, addedNodes, removedNodes, changedNodes,
+                addedEdges, removedEdges, summary);
+    }
+
+    /** 回滚：把历史快照恢复为最新画布，并生成一个新版本记录，保留完整追溯链 */
+    @Transactional
+    public WorkflowDetailDto rollback(String id, String version) {
+        WorkflowEntity entity = require(id);
+        requireStatus(entity, Set.of("草稿", "已下线"), "回滚版本");
+        Snapshot snapshot = readSnapshots(entity).get(version);
+        if (snapshot == null) {
+            throw BizException.notFound("版本快照不存在：" + version);
+        }
+        WorkflowDsl dsl = new WorkflowDsl(snapshot.name(), entity.getVersion(), snapshot.nodes(), snapshot.edges());
+        WorkflowDsl.ValidationResult validation = dslService.validate(dsl);
+        if (!validation.valid()) {
+            throw BizException.badRequest("历史版本校验未通过：" + String.join("；", validation.errors()));
+        }
+        dslService.write(entity, dsl);
+        if (snapshot.name() != null && !snapshot.name().isBlank()) {
+            entity.setName(snapshot.name());
+        }
+        String next = nextVersion(entity.getVersion());
+        entity.setVersion(next);
+        entity.setHitl(snapshot.nodes() != null && snapshot.nodes().stream().anyMatch(n -> "hitl".equals(n.type())));
+        entity.setTriggerType(resolveTrigger(dsl));
+        entity.setUpdatedAt(LocalDateTime.now());
+        String note = "回滚自 " + version;
+        List<WorkflowDetailDto.VersionItem> versions = new ArrayList<>(readVersions(entity));
+        versions.add(0, new WorkflowDetailDto.VersionItem(next, nowText(), ActorContext.get(), note));
+        entity.setVersionsJson(versionsOf(versions));
+        Map<String, Snapshot> snapshots = readSnapshots(entity);
+        snapshots.put(next, capture(entity, next, note, ActorContext.get(), nowText()));
+        entity.setVersionsSnapshotJson(writeSnapshots(snapshots));
+        workflowRepository.save(entity);
+        auditService.success("回滚工作流版本", entity.getName(), "工作流", "回滚自 " + version + " → " + next);
+        return detail(entity.getId());
+    }
+
+    private Map<String, WorkflowDsl.DslNode> index(List<WorkflowDsl.DslNode> nodes) {
+        Map<String, WorkflowDsl.DslNode> map = new LinkedHashMap<>();
+        if (nodes != null) {
+            nodes.forEach(node -> map.put(node.id(), node));
+        }
+        return map;
+    }
+
+    private boolean sameNode(WorkflowDsl.DslNode left, WorkflowDsl.DslNode right) {
+        return Objects.equals(left.type(), right.type())
+                && Objects.equals(left.label(), right.label())
+                && Objects.equals(writeJson(left.config()), writeJson(right.config()));
+    }
+
+    private Set<String> edgeKeys(List<WorkflowDsl.DslEdge> edges) {
+        java.util.LinkedHashSet<String> keys = new java.util.LinkedHashSet<>();
+        if (edges != null) {
+            edges.forEach(edge -> keys.add(edge.source() + "->" + edge.target()));
+        }
+        return keys;
+    }
+
+    private String writeJson(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (Exception e) {
+            return String.valueOf(value);
+        }
+    }
+
+    /** 版本快照载体 */
+    private record Snapshot(String version, String name, String savedAt, String operator, String note,
+                            List<WorkflowDsl.DslNode> nodes, List<WorkflowDsl.DslEdge> edges) {
+    }
+
+    private Snapshot capture(WorkflowEntity entity, String version, String note, String operator, String savedAt) {
+        WorkflowDsl dsl = dslService.read(entity);
+        return new Snapshot(version, entity.getName(), savedAt, operator, note, dsl.nodes(), dsl.edges());
+    }
+
+    private Map<String, Snapshot> readSnapshots(WorkflowEntity entity) {
+        if (entity.getVersionsSnapshotJson() == null || entity.getVersionsSnapshotJson().isBlank()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            return objectMapper.readValue(entity.getVersionsSnapshotJson(),
+                    new TypeReference<LinkedHashMap<String, Snapshot>>() {
+                    });
+        } catch (Exception e) {
+            return new LinkedHashMap<>();
+        }
+    }
+
+    private String writeSnapshots(Map<String, Snapshot> snapshots) {
+        try {
+            return objectMapper.writeValueAsString(snapshots);
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    private String snapshotOf(Snapshot snapshot) {
+        Map<String, Snapshot> map = new HashMap<>();
+        map.put(snapshot.version(), snapshot);
+        return writeSnapshots(map);
     }
 
     /** 我的草稿：按当前操作人与草稿状态查询，按更新时间倒序 */

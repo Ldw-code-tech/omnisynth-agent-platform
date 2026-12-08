@@ -81,4 +81,25 @@ public class WorkflowController {
     public ApiResult<WorkflowDsl.ValidationResult> validate(@RequestBody WorkflowRequests.ValidateRequest request) {
         return ApiResult.ok(workflowService.validate(request.dsl()));
     }
+
+    /** 指定版本快照：完整节点与连线 */
+    @GetMapping("/{id}/versions/{version}")
+    public ApiResult<WorkflowDetailDto.VersionSnapshot> version(@PathVariable String id,
+                                                                @PathVariable String version) {
+        return ApiResult.ok(workflowService.version(id, version));
+    }
+
+    /** 版本对比：left / right 为版本号 */
+    @GetMapping("/{id}/versions/compare")
+    public ApiResult<WorkflowDetailDto.VersionDiff> compare(@PathVariable String id,
+                                                            @RequestParam String left,
+                                                            @RequestParam String right) {
+        return ApiResult.ok(workflowService.compare(id, left, right));
+    }
+
+    /** 版本回滚：恢复历史快照并生成新版本 */
+    @PostMapping("/{id}/versions/{version}/rollback")
+    public ApiResult<WorkflowDetailDto> rollback(@PathVariable String id, @PathVariable String version) {
+        return ApiResult.ok(workflowService.rollback(id, version));
+    }
 }

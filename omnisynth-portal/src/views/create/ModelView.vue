@@ -165,6 +165,70 @@
       </a-table>
     </div>
 
+    <!-- Token 用量与成本：真实计量，配额为 0 表示不限制 -->
+    <div class="panel mt16">
+      <div class="panel-h">
+        <b>Token 用量与成本</b>
+        <span class="small muted">成本按输入/输出 Token 与单价实时折算 · 配额为 0 表示不限</span>
+      </div>
+      <a-table :data="usage" :pagination="false" row-key="id">
+        <template #columns>
+          <a-table-column title="模型" :width="200">
+            <template #cell="{ record }">
+              <b>{{ record.name }}</b>
+              <div class="tbl-sub">{{ record.provider }} · {{ record.modelId }}</div>
+            </template>
+          </a-table-column>
+          <a-table-column title="今日调用" :width="110">
+            <template #cell="{ record }"><span class="mono">{{ record.callsToday }}</span></template>
+          </a-table-column>
+          <a-table-column title="输入 / 输出 Token" :width="190">
+            <template #cell="{ record }">
+              <span class="mono">{{ record.tokensIn }} / {{ record.tokensOut }}</span>
+            </template>
+          </a-table-column>
+          <a-table-column title="配额使用" :width="200">
+            <template #cell="{ record }">
+              <a-progress
+                :percent="record.tokenQuota > 0 ? Math.min(100, record.quotaUsedPercent) : 0"
+                :show-text="false"
+                size="small"
+                :status="record.quotaUsedPercent >= 90 ? 'danger' : 'normal'"
+              />
+              <div class="small muted">
+                {{ record.tokensUsed }} / {{ record.tokenQuota > 0 ? record.tokenQuota : '不限' }}
+              </div>
+            </template>
+          </a-table-column>
+          <a-table-column title="费用" :width="110">
+            <template #cell="{ record }"><span class="mono">¥{{ record.cost }}</span></template>
+          </a-table-column>
+          <a-table-column title="操作" :width="110">
+            <template #cell="{ record }">
+              <a-link @click="openQuota(record)">调整配额</a-link>
+            </template>
+          </a-table-column>
+        </template>
+      </a-table>
+    </div>
+
+    <!-- 配额调整 -->
+    <a-modal
+      v-model:visible="quotaVisible"
+      title="调整 Token 配额"
+      :width="460"
+      :on-before-ok="saveQuota"
+      ok-text="保存"
+      cancel-text="取消"
+    >
+      <a-form :model="{}" layout="vertical">
+        <a-form-item :label="`模型：${quotaTarget?.name || ''}`">
+          <a-input-number v-model="quotaValue" :min="0" :step="100000" style="width: 100%" />
+        </a-form-item>
+        <div class="small muted">填 0 表示不限制；已用 {{ quotaTarget?.tokensUsed ?? 0 }} Token</div>
+      </a-form>
+    </a-modal>
+
     <!-- 下半区：左侧调用量图表用于识别主力模型，右侧路由策略说明平台如何自动择模与兜底 -->
     <div class="model-grid mt16">
       <div class="panel">
@@ -359,10 +423,17 @@ import {
 } from '@arco-design/web-vue/es/icon'
 import BaseChart from '@/components/BaseChart.vue'
 import { runtime, runtimeAvailable } from '@/api/runtime'
+import { api, type ModelCostReport, type ModelUsageView } from '@/api'
 import type { ModelConnectionResult, ModelItem } from '@/types'
 
 // 模型全量清单：指标卡、表格与调用量图表共用该数据
 const models = ref<ModelItem[]>([])
+// Token 用量与成本：来自 /models/usage 与 /models/cost-report
+const usage = ref<ModelUsageView[]>([])
+const costReport = ref<ModelCostReport | null>(null)
+const quotaVisible = ref(false)
+const quotaTarget = ref<ModelUsageView | null>(null)
+const quotaValue = ref(0)
 // 表格加载标记，首次请求完成前展示占位
 const loading = ref(true)
 // 接入测试进行中标记，避免管理员重复点击触发多次模拟 ping
@@ -544,6 +615,29 @@ function onBatchDelete() {
   })
 }
 
+/** 打开配额调整弹窗 */
+function openQuota(model: ModelUsageView) {
+  quotaTarget.value = model
+  quotaValue.value = model.tokenQuota
+  quotaVisible.value = true
+}
+
+/** 保存配额并刷新用量清单 */
+async function saveQuota(): Promise<boolean> {
+  if (!quotaTarget.value) return false
+  try {
+    await api.setModelQuota(quotaTarget.value.id, quotaValue.value)
+    const [usageList, report] = await Promise.all([api.modelUsage(), api.modelCostReport()])
+    usage.value = usageList
+    costReport.value = report
+    Message.success('配额已更新')
+    return true
+  } catch (e) {
+    Message.error((e as Error).message || '配额更新失败')
+    return false
+  }
+}
+
 /** 头部指标：启用模型数、今日总调用、启用模型平均延迟与今日成本估算 */
 const metrics = computed(() => {
   const enabledModels = models.value.filter((m) => m.status === '启用')
@@ -552,10 +646,8 @@ const metrics = computed(() => {
   const avgLatency = latencyBase.length
     ? Math.round(latencyBase.reduce((sum, m) => sum + m.avgLatency, 0) / latencyBase.length)
     : 0
-  // 成本估算：单次调用按 800 输入 / 400 输出 tokens 折算，价格单位为元/千 tokens
-  const cost = models.value.reduce((sum, m) => {
-    return sum + m.callsToday * ((m.priceIn * 0.8 + m.priceOut * 0.4) / 1000)
-  }, 0)
+  // 成本来自后端按真实 Token 用量折算，避免前端估算口径漂移
+  const cost = costReport.value?.totalCost ?? 0
   return { enabled: enabledModels.length, calls, avgLatency, cost: cost.toFixed(2) }
 })
 
@@ -703,7 +795,14 @@ async function testConnection() {
 onMounted(async () => {
   try {
     serverMode.value = await runtimeAvailable()
-    models.value = await runtime.listModels()
+    const [modelList, usageList, report] = await Promise.all([
+      runtime.listModels(),
+      api.modelUsage().catch(() => [] as ModelUsageView[]),
+      api.modelCostReport().catch(() => null)
+    ])
+    models.value = modelList
+    usage.value = usageList
+    costReport.value = report
   } catch (e) {
     Message.error((e as Error).message || '模型清单加载失败')
   } finally {
@@ -735,7 +834,7 @@ onMounted(async () => {
   padding: 11px 12px;
   border: 1px solid var(--line-2);
   border-radius: 8px;
-  background: #fafbfc;
+  background: var(--fill-1);
 }
 .policy-ic {
   width: 30px;
@@ -835,11 +934,11 @@ onMounted(async () => {
   font-size: 12px;
 }
 .conn-result.ok {
-  background: #e8ffea;
+  background: var(--success-bg);
   color: #008a2e;
 }
 .conn-result.bad {
-  background: #ffece8;
+  background: var(--danger-bg);
   color: #cb2634;
 }
 .cm-foot {

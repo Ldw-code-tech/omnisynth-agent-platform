@@ -3,6 +3,7 @@ package com.omnisynth.model;
 import com.omnisynth.audit.AuditService;
 import com.omnisynth.common.BizException;
 import com.omnisynth.common.Ids;
+import com.omnisynth.common.TenantQuotaService;
 import com.omnisynth.config.OmniProperties;
 import com.omnisynth.knowledge.KnowledgeDtos;
 import com.omnisynth.knowledge.KnowledgeService;
@@ -43,6 +44,8 @@ public class ModelRouterService {
     private final AuditService auditService;
     private final OmniProperties properties;
     private final ApiKeyCipher apiKeyCipher;
+    private final com.omnisynth.common.TenantScope tenantScope;
+    private final TenantQuotaService tenantQuotaService;
     /** 指标更新锁：避免并发调用把累计值写回旧数据 */
     private final ConcurrentHashMap<String, Object> locks = new ConcurrentHashMap<>();
 
@@ -51,13 +54,17 @@ public class ModelRouterService {
                               KnowledgeService knowledgeService,
                               AuditService auditService,
                               OmniProperties properties,
-                              ApiKeyCipher apiKeyCipher) {
+                              ApiKeyCipher apiKeyCipher,
+                              com.omnisynth.common.TenantScope tenantScope,
+                              TenantQuotaService tenantQuotaService) {
         this.modelRepository = modelRepository;
         this.llmClient = llmClient;
         this.knowledgeService = knowledgeService;
         this.auditService = auditService;
         this.properties = properties;
         this.apiKeyCipher = apiKeyCipher;
+        this.tenantScope = tenantScope;
+        this.tenantQuotaService = tenantQuotaService;
     }
 
     /* ============================================================
@@ -66,7 +73,9 @@ public class ModelRouterService {
 
     @Transactional(readOnly = true)
     public List<ModelDtos.ModelView> list() {
-        return modelRepository.findAllByOrderByPriorityAsc().stream().map(this::toView).toList();
+        return modelRepository.findAllByOrderByPriorityAsc().stream()
+                .filter(m -> tenantScope.canAccess(m.getTenantId()))
+                .map(this::toView).toList();
     }
 
     /** 启用 / 禁用切换：维护中与已下线不允许直接切换 */
@@ -141,7 +150,8 @@ public class ModelRouterService {
         model.setPriority(request.priority() == null ? nextPriority() : request.priority());
         model.setFallbackModelId(trim(request.fallbackModelId()).isBlank()
                 ? null : request.fallbackModelId().trim());
-        model.setTenantId("t-1");
+        model.setTokenQuota(request.tokenQuota() == null ? 0 : Math.max(0, request.tokenQuota()));
+        model.setTenantId(tenantScope.currentTenantId());
         model.setCreatedAt(LocalDateTime.now());
         model.setUpdatedAt(LocalDateTime.now());
         modelRepository.save(model);
@@ -248,6 +258,9 @@ public class ModelRouterService {
     public ModelDtos.ChatResult chat(String modelRef, String systemPrompt, String prompt,
                                      List<String> kbIds, int topK,
                                      Double temperature, Integer maxTokens) {
+        // 计量与配额：先过租户配额再真正调用；计数在前，后续调用失败不回滚（一次调用即一次计量）
+        tenantQuotaService.consume();
+
         // 1) 知识增强：先检索，再拼消息，保证回答有依据
         List<KnowledgeDtos.HitView> hits = (kbIds == null || kbIds.isEmpty())
                 ? List.of()
@@ -265,7 +278,8 @@ public class ModelRouterService {
             attempted.add(model.getName());
             try {
                 LiteLlmClient.LlmCompletion completion = llmClient.chat(model, messages, temperature, maxTokens);
-                recordOutcome(model, completion.latencyMs(), true);
+                recordOutcome(model, completion.latencyMs(), true,
+                        completion.promptTokens(), completion.completionTokens());
                 auditService.success("调用大模型", model.getName(), "模型",
                         "耗时 " + completion.latencyMs() + "ms · tokens "
                                 + (completion.promptTokens() + completion.completionTokens()));
@@ -276,7 +290,7 @@ public class ModelRouterService {
                         completion.latencyMs(), i > 0, attempted, toContextHits(hits));
             } catch (Exception e) {
                 errors.add(model.getName() + "：" + e.getMessage());
-                recordOutcome(model, 0, false);
+                recordOutcome(model, 0, false, 0, 0);
                 log.warn("模型调用失败，尝试下一个候选：{} {}", model.getName(), e.getMessage());
             }
         }
@@ -296,7 +310,8 @@ public class ModelRouterService {
         Set<String> seen = new LinkedHashSet<>();
         List<LlmModelEntity> candidates = new ArrayList<>();
 
-        if (primary != null && "启用".equals(primary.getStatus()) && supportsChat(primary)) {
+        if (primary != null && "启用".equals(primary.getStatus())
+                && supportsChat(primary) && withinQuota(primary)) {
             candidates.add(primary);
             seen.add(primary.getId());
         }
@@ -305,7 +320,8 @@ public class ModelRouterService {
                     && !primary.getFallbackModelId().isBlank()) {
                 modelRepository.findByModelId(primary.getFallbackModelId())
                         .filter(item -> "启用".equals(item.getStatus())
-                                && supportsChat(item) && !seen.contains(item.getId()))
+                                && supportsChat(item) && withinQuota(item)
+                                && !seen.contains(item.getId()))
                         .ifPresent(item -> {
                             candidates.add(item);
                             seen.add(item.getId());
@@ -315,13 +331,14 @@ public class ModelRouterService {
                 if (candidates.size() >= 3) {
                     break;
                 }
-                if (supportsChat(item) && seen.add(item.getId())) {
+                if (supportsChat(item) && withinQuota(item) && seen.add(item.getId())) {
                     candidates.add(item);
                 }
             }
         }
         if (candidates.isEmpty()) {
             String reason = primary == null ? "未找到配置的模型"
+                    : !withinQuota(primary) ? "模型「" + primary.getName() + "」Token 配额已用尽"
                     : "模型「" + primary.getName() + "」当前状态为「" + primary.getStatus() + "」";
             throw new BizException(500, "没有可用的启用模型：" + reason);
         }
@@ -348,6 +365,56 @@ public class ModelRouterService {
         String capabilities = model.getCapabilities() == null ? "" : model.getCapabilities();
         return capabilities.contains("文本生成") || capabilities.contains("推理")
                 || capabilities.contains("代码");
+    }
+
+    /** 配额判断：0 表示不限；已用尽则不再参与路由 */
+    private boolean withinQuota(LlmModelEntity model) {
+        return model.getTokenQuota() <= 0 || model.getTokensUsed() < model.getTokenQuota();
+    }
+
+    /* ============================================================
+     * Token 计量与成本报表
+     * ============================================================ */
+
+    @Transactional(readOnly = true)
+    public List<ModelDtos.ModelUsageView> usage() {
+        return modelRepository.findAllByOrderByPriorityAsc().stream().map(this::toUsageView).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public ModelDtos.CostReportView costReport() {
+        List<ModelDtos.ModelUsageView> models = usage();
+        long tokens = models.stream().mapToLong(ModelDtos.ModelUsageView::tokensUsed).sum();
+        long calls = models.stream().mapToLong(ModelDtos.ModelUsageView::callsToday).sum();
+        double cost = models.stream().mapToDouble(ModelDtos.ModelUsageView::cost).sum();
+        return new ModelDtos.CostReportView(models, tokens, calls,
+                Math.round(cost * 100) / 100.0, "CNY");
+    }
+
+    /** 设置模型 Token 配额：0 表示不限制 */
+    @Transactional
+    public ModelDtos.ModelUsageView updateQuota(String id, long tokenQuota) {
+        if (tokenQuota < 0) {
+            throw BizException.badRequest("Token 配额不能为负数");
+        }
+        LlmModelEntity model = modelRepository.findById(id)
+                .orElseThrow(() -> BizException.notFound("模型不存在：" + id));
+        model.setTokenQuota(tokenQuota);
+        model.setUpdatedAt(LocalDateTime.now());
+        modelRepository.save(model);
+        auditService.success("调整模型配额", model.getName(), "模型", String.valueOf(tokenQuota));
+        return toUsageView(model);
+    }
+
+    private ModelDtos.ModelUsageView toUsageView(LlmModelEntity model) {
+        double cost = model.getTokensIn() / 1000.0 * model.getPriceIn()
+                + model.getTokensOut() / 1000.0 * model.getPriceOut();
+        double percent = model.getTokenQuota() <= 0 ? 0
+                : Math.round(model.getTokensUsed() * 1000.0 / model.getTokenQuota()) / 10.0;
+        return new ModelDtos.ModelUsageView(model.getId(), model.getName(), model.getProvider(),
+                modelRefOf(model), model.getCallsToday(), model.getTokensIn(), model.getTokensOut(),
+                model.getTokensUsed(), model.getTokenQuota(), percent,
+                Math.round(cost * 100) / 100.0);
     }
 
     /* ============================================================
@@ -385,11 +452,18 @@ public class ModelRouterService {
      * 指标与种子
      * ============================================================ */
 
-    /** 记录调用结果：累计今日调用量，EWMA 更新平均延迟 */
-    private void recordOutcome(LlmModelEntity model, long latency, boolean success) {
+    /** 记录调用结果：累计调用量、Token 用量，EWMA 更新平均延迟 */
+    private void recordOutcome(LlmModelEntity model, long latency, boolean success,
+                               int promptTokens, int completionTokens) {
         synchronized (locks.computeIfAbsent(model.getId(), key -> new Object())) {
             LlmModelEntity current = modelRepository.findById(model.getId()).orElse(model);
             current.setCallsToday(current.getCallsToday() + 1);
+            if (success) {
+                current.setTokensIn(current.getTokensIn() + Math.max(0, promptTokens));
+                current.setTokensOut(current.getTokensOut() + Math.max(0, completionTokens));
+                current.setTokensUsed(current.getTokensUsed()
+                        + Math.max(0, promptTokens) + Math.max(0, completionTokens));
+            }
             if (success && latency > 0) {
                 current.setAvgLatency(current.getAvgLatency() == 0
                         ? latency
@@ -422,7 +496,7 @@ public class ModelRouterService {
         model.setAvgLatency(avgLatency);
         model.setPriority(priority);
         model.setFallbackModelId(fallbackModelId);
-        model.setTenantId("t-1");
+        model.setTenantId(tenantScope.currentTenantId());
         model.setCreatedAt(LocalDateTime.now());
         model.setUpdatedAt(LocalDateTime.now());
         modelRepository.save(model);
@@ -442,7 +516,8 @@ public class ModelRouterService {
                 capabilities, model.getPriceIn(), model.getPriceOut(),
                 model.getStatus(), model.isPrivateDeploy(), model.getCompliance(),
                 model.getCallsToday(), model.getAvgLatency(), model.getPriority(),
-                model.getFallbackModelId(), hasKey, hasKey ? apiKeyCipher.mask(model.getApiKeyCipher()) : "");
+                model.getFallbackModelId(), hasKey, hasKey ? apiKeyCipher.mask(model.getApiKeyCipher()) : "",
+                model.getTokenQuota(), model.getTokensUsed(), model.getTokensIn(), model.getTokensOut());
     }
 
     private String trim(String value) {

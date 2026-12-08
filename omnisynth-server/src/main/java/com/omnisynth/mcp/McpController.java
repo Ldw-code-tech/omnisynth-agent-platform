@@ -25,8 +25,12 @@ public class McpController {
 
     private final McpGatewayService gatewayService;
 
-    public McpController(McpGatewayService gatewayService) {
+    private final com.omnisynth.developer.DeveloperService developerService;
+
+    public McpController(McpGatewayService gatewayService,
+                         com.omnisynth.developer.DeveloperService developerService) {
         this.gatewayService = gatewayService;
+        this.developerService = developerService;
     }
 
     /** 服务清单 */
@@ -80,16 +84,43 @@ public class McpController {
         return ApiResult.ok(gatewayService.addTool(id, request));
     }
 
+    /** 编辑工具定义 */
+    @PutMapping("/services/{id}/tools/{toolId}")
+    public ApiResult<McpDtos.ToolView> updateTool(@PathVariable String id, @PathVariable String toolId,
+                                                  @RequestBody McpDtos.ToolRequest request) {
+        return ApiResult.ok(gatewayService.updateTool(id, toolId, request));
+    }
+
+    /** 删除工具定义 */
+    @DeleteMapping("/services/{id}/tools/{toolId}")
+    public ApiResult<List<McpDtos.ToolView>> deleteTool(@PathVariable String id, @PathVariable String toolId) {
+        return ApiResult.ok(gatewayService.deleteTool(id, toolId));
+    }
+
     /** 从真实 MCP 服务端同步 tools/list */
     @PostMapping("/services/{id}/tools/sync")
     public ApiResult<List<McpDtos.ToolView>> syncTools(@PathVariable String id) {
         return ApiResult.ok(gatewayService.syncTools(id));
     }
 
-    /** 调试台调用 */
+    /**
+     * 调试台 / 外部应用调用。
+     *
+     * <p>携带 {@code X-App-Key} 时先校验开发者密钥并计入月度用量，
+     * 未携带则按平台登录态调用，保持控制台调试不受影响。</p>
+     */
     @PostMapping("/services/{id}/invoke")
-    public ApiResult<McpDtos.InvokeResult> invoke(@PathVariable String id,
-                                                  @RequestBody McpDtos.InvokeRequest request) {
+    public ApiResult<McpDtos.InvokeResult> invoke(
+            @PathVariable String id,
+            @RequestBody McpDtos.InvokeRequest request,
+            @org.springframework.web.bind.annotation.RequestHeader(
+                    value = "X-App-Key", required = false) String appKey) {
+        if (appKey != null && !appKey.isBlank()) {
+            var verified = developerService.verify(appKey);
+            McpDtos.InvokeResult result = gatewayService.invoke(id, request, true);
+            developerService.recordUsage(verified.app().getId(), verified.key().getId(), 0);
+            return ApiResult.ok(result);
+        }
         return ApiResult.ok(gatewayService.invoke(id, request, true));
     }
 

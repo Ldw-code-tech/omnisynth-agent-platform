@@ -68,6 +68,15 @@ public class SecretResolver {
         if (value.startsWith("vault:")) {
             return resolveVault(value.substring(6));
         }
+        if (value.startsWith("file:")) {
+            try {
+                return java.nio.file.Files.readString(
+                        java.nio.file.Path.of(value.substring(5)), StandardCharsets.UTF_8).trim();
+            } catch (Exception e) {
+                log.warn("本地密钥文件读取失败：{} · {}", value, e.getMessage());
+                return "";
+            }
+        }
         // 未加前缀：视为直接值，兼容本地调试，生产环境应使用 env / vault
         return value;
     }

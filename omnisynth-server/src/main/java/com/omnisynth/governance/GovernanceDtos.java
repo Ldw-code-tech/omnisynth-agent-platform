@@ -76,6 +76,27 @@ public final class GovernanceDtos {
     public record SecretView(String name, String ref, String provider, boolean configured) {
     }
 
+    /** 策略裁决输入：数据级别 + 使用范围 + 角色 + 动作 */
+    public record PolicyEvaluateRequest(
+            @Size(max = 8) String level,
+            @Size(max = 40) String scope,
+            @Size(max = 30) String role,
+            @Size(max = 60) String action
+    ) {
+    }
+
+    /** 策略裁决结果：允许/拒绝、命中的策略与理由 */
+    public record PolicyDecision(boolean allowed, String effect, String reason,
+                                 String policyName, boolean remote) {
+    }
+
+    /** 密钥轮换：由平台托管本地密钥文件时可直接写入新值 */
+    public record RotateSecretRequest(
+            @NotBlank @Size(max = 120) String name,
+            @NotBlank String value
+    ) {
+    }
+
     /** 治理总览指标 */
     public record StatsView(long audits, long sensitiveWords, long openRisks, long policies,
                             long secretRefs, long configuredSecrets) {

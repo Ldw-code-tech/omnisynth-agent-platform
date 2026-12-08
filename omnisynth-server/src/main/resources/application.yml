@@ -79,6 +79,9 @@ omnisynth:
     embedding-dim: ${OMNI_KB_EMBEDDING_DIM:64}
     # 启发式重排：按查询词覆盖率与来源标题命中调整排序
     rerank-enabled: ${OMNI_KB_RERANK:true}
+    # 远程 Rerank 服务（如 LiteLLM /v1/rerank）；留空时使用内置启发式
+    rerank-url: ${OMNI_KB_RERANK_URL:}
+    rerank-model: ${OMNI_KB_RERANK_MODEL:bge-reranker-v2-m3}
   # P2-C MCP 网关：限流、熔断、调用超时与准入控制
   mcp:
     call-timeout-ms: ${OMNI_MCP_TIMEOUT:8000}
@@ -103,6 +106,24 @@ omnisynth:
     vault-mount: ${OMNI_VAULT_MOUNT:secret}
     vault-kv-version: ${OMNI_VAULT_KV_VERSION:2}
     vault-timeout-ms: ${OMNI_VAULT_TIMEOUT:3000}
+  # 企业 SSO / OIDC：未配置时登录页不展示入口
+  sso:
+    enabled: ${OMNI_SSO_ENABLED:false}
+    provider: ${OMNI_SSO_PROVIDER:企业 SSO}
+    authorize-url: ${OMNI_SSO_AUTHORIZE_URL:}
+    token-url: ${OMNI_SSO_TOKEN_URL:}
+    client-id: ${OMNI_SSO_CLIENT_ID:}
+    client-secret-ref: ${OMNI_SSO_CLIENT_SECRET_REF:env:OIDC_CLIENT_SECRET}
+    redirect-uri: ${OMNI_SSO_REDIRECT_URI:http://localhost:5173/login}
+    scopes: ${OMNI_SSO_SCOPES:openid profile email}
+  # 远程 OPA 数据接口；留空时使用内置 OPA 兼容裁决引擎
+  opa:
+    url: ${OMNI_OPA_URL:}
+  # 开发者平台：计量计价与分润比例
+  developer:
+    call-unit-price: ${OMNI_DEV_CALL_PRICE:0.02}
+    token-unit-price: ${OMNI_DEV_TOKEN_PRICE:0.0001}
+    revenue-share-rate: ${OMNI_DEV_REVENUE_SHARE:0.7}
   # P2-D 模型路由：对接 LiteLLM OpenAI 兼容网关
   llm:
     mode: ${OMNI_LLM_MODE:auto}

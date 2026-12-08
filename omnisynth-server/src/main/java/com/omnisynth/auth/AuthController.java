@@ -7,6 +7,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -27,11 +28,14 @@ public class AuthController {
     private final AuthService authService;
     private final JwtService jwtService;
     private final TokenStore tokenStore;
+    private final SsoService ssoService;
 
-    public AuthController(AuthService authService, JwtService jwtService, TokenStore tokenStore) {
+    public AuthController(AuthService authService, JwtService jwtService,
+                          TokenStore tokenStore, SsoService ssoService) {
         this.authService = authService;
         this.jwtService = jwtService;
         this.tokenStore = tokenStore;
+        this.ssoService = ssoService;
     }
 
     /** 登录请求体 */
@@ -45,6 +49,38 @@ public class AuthController {
     @PostMapping("/login")
     public ApiResult<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
         AuthService.LoginResult result = authService.login(request.account(), request.password());
+        String expiresAt = result.session().expiresAt()
+                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        return ApiResult.ok(new LoginResponse(result.token(), expiresAt, result.user()));
+    }
+
+    /** 开发者自助注册：注册即登录，角色固定为 developer */
+    public record RegisterRequest(@NotBlank String name, @NotBlank String account,
+                                  @NotBlank String password, String department) {
+    }
+
+    @PostMapping("/register")
+    public ApiResult<LoginResponse> register(@Valid @RequestBody RegisterRequest request) {
+        AuthService.LoginResult result = authService.registerSelf(
+                request.name(), request.account(), request.password(), request.department());
+        String expiresAt = result.session().expiresAt()
+                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        return ApiResult.ok(new LoginResponse(result.token(), expiresAt, result.user()));
+    }
+
+    /** SSO 登录配置：登录页据此决定是否展示企业 SSO 入口 */
+    @GetMapping("/sso/config")
+    public ApiResult<Map<String, Object>> ssoConfig() {
+        return ApiResult.ok(ssoService.config());
+    }
+
+    /** SSO 回调：授权码换令牌并映射平台账号 */
+    public record SsoCallbackRequest(@NotBlank String code) {
+    }
+
+    @PostMapping("/sso/callback")
+    public ApiResult<LoginResponse> ssoCallback(@Valid @RequestBody SsoCallbackRequest request) {
+        AuthService.LoginResult result = ssoService.callback(request.code());
         String expiresAt = result.session().expiresAt()
                 .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
         return ApiResult.ok(new LoginResponse(result.token(), expiresAt, result.user()));
@@ -77,6 +113,62 @@ public class AuthController {
         jwtService.parse(token).ifPresent(session ->
                 tokenStore.revoke(session.jti(), session.expiresAt()));
         return ApiResult.ok(Map.of("message", "已退出登录"));
+    }
+
+    /** 资料更新请求体：姓名必填，手机号选填 */
+    public record ProfileRequest(@NotBlank String name, String phone) {
+    }
+
+    /** 更新当前登录人资料（姓名、手机号），与 /avatar 一样仅作用于本人 */
+    @PutMapping("/profile")
+    public ApiResult<UserDto> updateProfile(@Valid @RequestBody ProfileRequest request,
+                                            HttpServletRequest httpRequest) {
+        String userId = (String) httpRequest.getAttribute("omni.userId");
+        if (userId == null) {
+            userId = jwtService.parse(extractToken(httpRequest))
+                    .map(JwtService.Session::userId)
+                    .orElse(null);
+        }
+        if (userId == null) {
+            throw new BizException(401, "未登录或登录已过期");
+        }
+        return ApiResult.ok(authService.updateProfile(userId, request.name(), request.phone()));
+    }
+
+    /** 头像更新请求体：avatar 为前端压缩后的 data URI */
+    public record AvatarRequest(String avatar) {
+    }
+
+    /** 更新当前登录人头像：仅接受图片 data URI，解码后不超过 100KB */
+    @PutMapping("/avatar")
+    public ApiResult<UserDto> updateAvatar(@Valid @RequestBody AvatarRequest request,
+                                           HttpServletRequest httpRequest) {
+        String userId = (String) httpRequest.getAttribute("omni.userId");
+        if (userId == null) {
+            userId = jwtService.parse(extractToken(httpRequest))
+                    .map(JwtService.Session::userId)
+                    .orElse(null);
+        }
+        if (userId == null) {
+            throw new BizException(401, "未登录或登录已过期");
+        }
+        String avatar = request.avatar();
+        if (avatar != null && !avatar.isBlank()) {
+            if (!avatar.startsWith("data:image/")) {
+                throw new BizException(400, "头像仅支持图片格式");
+            }
+            int base64Start = avatar.indexOf("base64,");
+            if (base64Start > 0) {
+                byte[] bytes = java.util.Base64.getDecoder()
+                        .decode(avatar.substring(base64Start + 7));
+                if (bytes.length > 100 * 1024) {
+                    throw new BizException(400, "头像文件过大，请控制在 100KB 以内");
+                }
+            }
+        } else {
+            avatar = null;
+        }
+        return ApiResult.ok(authService.updateAvatar(userId, avatar));
     }
 
     /** 健康探针：供前端判断后端是否可用，不做鉴权 */

@@ -10,10 +10,11 @@
  * 用户场景：模型调用量、运营趋势、治理风险等页面复用同一图表能力，保持视觉与交互一致。
  * 数据来源：父组件通过 option 传入完整 EChartsOption，本组件不请求任何接口。
  * 关键交互：ResizeObserver 跟随容器宽度变化自动 resize；option 深度变化时整图重绘。
- * 一期边界：仅支持 option 与 height 两个属性，不封装主题切换、图表导出与事件透传。
+ * 一期边界：仅支持 option 与 height 两个属性，不封装图表导出与事件透传；主题随全局深浅色切换。
  */
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as echarts from 'echarts'
+import { isDark } from '@/composables/useTheme'
 
 // 组件入参：option 为必填图表配置，height 默认 240px，页面可按版式覆盖
 const props = withDefaults(defineProps<{
@@ -28,12 +29,19 @@ let chart: echarts.ECharts | null = null
 // 尺寸观察器：容器宽度变化时触发 chart.resize()，卸载时需断开
 let observer: ResizeObserver | null = null
 
-/** 渲染图表：首次 init，之后用 notMerge=true 整体替换配置，防止旧系列残留 */
+/** 渲染图表：首次 init，之后用 notMerge=true 整体替换配置，防止旧系列残留；深色下使用 ECharts dark 主题 */
 function render() {
   if (!el.value) return
-  if (!chart) chart = echarts.init(el.value)
-  chart.setOption(props.option, true)
+  if (!chart) chart = echarts.init(el.value, isDark.value ? 'dark' : undefined)
+  chart.setOption({ backgroundColor: 'transparent', ...props.option }, true)
 }
+
+// 主题切换后 ECharts 需要重新 init 才能应用 dark 主题配色
+watch(isDark, () => {
+  chart?.dispose()
+  chart = null
+  render()
+})
 
 // 挂载后立即渲染，并监听容器尺寸变化：侧栏折叠、窗口缩放时图表需要重新计算布局
 onMounted(() => {

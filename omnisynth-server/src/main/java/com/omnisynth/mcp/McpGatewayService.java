@@ -6,7 +6,9 @@ import com.omnisynth.audit.AuditService;
 import com.omnisynth.common.BizException;
 import com.omnisynth.common.Ids;
 import com.omnisynth.common.SecretResolver;
+import com.omnisynth.common.TenantQuotaService;
 import com.omnisynth.config.OmniProperties;
+import com.omnisynth.governance.GovernanceService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -63,6 +65,9 @@ public class McpGatewayService {
     private final SecretResolver secretResolver;
     private final McpSchemaValidator schemaValidator;
     private final com.omnisynth.wecom.WeComClient weComClient;
+    private final com.omnisynth.common.TenantScope tenantScope;
+    private final GovernanceService governanceService;
+    private final TenantQuotaService tenantQuotaService;
 
     /** 滑动窗口限流数据：服务 ID → 最近 1 秒的调用时间戳 */
     private final ConcurrentHashMap<String, Deque<Long>> rateWindows = new ConcurrentHashMap<>();
@@ -78,7 +83,10 @@ public class McpGatewayService {
                              ObjectMapper objectMapper,
                              SecretResolver secretResolver,
                              McpSchemaValidator schemaValidator,
-                             com.omnisynth.wecom.WeComClient weComClient) {
+                             com.omnisynth.wecom.WeComClient weComClient,
+                             com.omnisynth.common.TenantScope tenantScope,
+                             GovernanceService governanceService,
+                             TenantQuotaService tenantQuotaService) {
         this.serviceRepository = serviceRepository;
         this.toolRepository = toolRepository;
         this.auditService = auditService;
@@ -87,6 +95,9 @@ public class McpGatewayService {
         this.secretResolver = secretResolver;
         this.schemaValidator = schemaValidator;
         this.weComClient = weComClient;
+        this.tenantScope = tenantScope;
+        this.governanceService = governanceService;
+        this.tenantQuotaService = tenantQuotaService;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(properties.getMcp().getCallTimeoutMs()))
                 .build();
@@ -98,7 +109,9 @@ public class McpGatewayService {
 
     @Transactional(readOnly = true)
     public List<McpDtos.ServiceView> listServices() {
-        return serviceRepository.findAllByOrderByUpdatedAtDesc().stream().map(this::toServiceView).toList();
+        return serviceRepository.findAllByOrderByUpdatedAtDesc().stream()
+                .filter(s -> tenantScope.canAccess(s.getTenantId()))
+                .map(this::toServiceView).toList();
     }
 
     @Transactional(readOnly = true)
@@ -134,7 +147,7 @@ public class McpGatewayService {
         entity.setCalls(0);
         entity.setSuccessRate(0);
         entity.setP95(0);
-        entity.setTenantId("t-1");
+        entity.setTenantId(tenantScope.currentTenantId());
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
         serviceRepository.save(entity);
@@ -257,6 +270,59 @@ public class McpGatewayService {
         refreshToolCount(serviceId);
         auditService.success("登记 MCP 工具", service.getName(), "MCP服务", name);
         return toToolView(tool);
+    }
+
+    /** 编辑工具：名称变更需保持服务内唯一，Schema 留空时按示例参数重新推断 */
+    @Transactional
+    public McpDtos.ToolView updateTool(String serviceId, String toolId, McpDtos.ToolRequest request) {
+        McpServiceEntity service = require(serviceId);
+        McpToolEntity tool = toolRepository.findById(toolId)
+                .filter(item -> serviceId.equals(item.getServiceId()))
+                .orElseThrow(() -> BizException.notFound("工具不存在：" + toolId));
+        if (request == null) {
+            throw BizException.badRequest("更新内容不能为空");
+        }
+        if (request.name() != null && !request.name().isBlank()
+                && !request.name().trim().equals(tool.getName())) {
+            String name = request.name().trim();
+            if (toolRepository.findByServiceIdAndName(serviceId, name).isPresent()) {
+                throw BizException.conflict("工具已存在：" + name);
+            }
+            tool.setName(name);
+        }
+        if (request.description() != null) {
+            tool.setDescription(request.description().trim());
+        }
+        if (request.method() != null && !request.method().isBlank()) {
+            tool.setMethod(request.method().trim());
+        }
+        if (request.sample() != null) {
+            String sample = request.sample().isBlank() ? "{}" : request.sample().trim();
+            tool.setSampleJson(sample);
+        }
+        String schema = request.inputSchema();
+        tool.setInputSchema(schema == null || schema.isBlank()
+                ? schemaValidator.inferSchema(tool.getSampleJson()) : schema.trim());
+        if (request.enabled() != null) {
+            tool.setEnabled(request.enabled());
+        }
+        toolRepository.save(tool);
+        refreshToolCount(serviceId);
+        auditService.success("编辑 MCP 工具", service.getName(), "MCP服务", tool.getName());
+        return toToolView(tool);
+    }
+
+    /** 删除工具：清理后回写服务工具数量 */
+    @Transactional
+    public List<McpDtos.ToolView> deleteTool(String serviceId, String toolId) {
+        McpServiceEntity service = require(serviceId);
+        McpToolEntity tool = toolRepository.findById(toolId)
+                .filter(item -> serviceId.equals(item.getServiceId()))
+                .orElseThrow(() -> BizException.notFound("工具不存在：" + toolId));
+        toolRepository.delete(tool);
+        refreshToolCount(serviceId);
+        auditService.success("删除 MCP 工具", service.getName(), "MCP服务", tool.getName());
+        return listTools(serviceId);
     }
 
     /**
@@ -534,9 +600,13 @@ public class McpGatewayService {
         // 准入：先限制参数体积，再按工具 Schema 校验必填项与类型，脏参数不进入下游
         enforceParamSize(params);
         schemaValidator.validate(toolEntity.getInputSchema(), params);
+        // 运行时治理：对调用入参做敏感词与数据分级策略检查，违规抛错中断本次调用
+        governanceService.enforceRuntime("MCP工具调用", paramsText(params));
         String tool = toolEntity.getName();
         enforceRateLimit(service.getId());
         enforceBreaker(service.getId());
+        // 计量与配额：先过租户配额再真正调用；计数在前，后续调用失败不回滚（一次调用即一次计量）
+        tenantQuotaService.consume();
 
         String traceId = Ids.next("trace");
         long start = System.currentTimeMillis();
@@ -638,6 +708,15 @@ public class McpGatewayService {
             }
         }
         throw BizException.badRequest("参数缺失：" + String.join("/", keys));
+    }
+
+    /** 调用入参序列化为文本，供治理检查使用；序列化失败时回退字符串拼接 */
+    private String paramsText(Map<String, Object> params) {
+        try {
+            return objectMapper.writeValueAsString(params);
+        } catch (Exception e) {
+            return String.valueOf(params);
+        }
     }
 
     /** 内置演示响应：生成与真实 MCP 一致的 result.content 结构 */
@@ -798,7 +877,7 @@ public class McpGatewayService {
         entity.setHealthStatus(mockEndpoint ? "健康" : "未知");
         entity.setHealthLatency(0);
         entity.setLastHealthAt(mockEndpoint ? LocalDateTime.now() : null);
-        entity.setTenantId("t-1");
+        entity.setTenantId(tenantScope.currentTenantId());
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
         serviceRepository.save(entity);

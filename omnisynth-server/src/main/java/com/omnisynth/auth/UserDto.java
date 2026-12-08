@@ -10,7 +10,9 @@ public record UserDto(
         String role,
         String department,
         String status,
-        String tenantId
+        String tenantId,
+        String avatar,
+        String phone
 ) {
     public static UserDto from(UserEntity entity) {
         return new UserDto(
@@ -20,6 +22,8 @@ public record UserDto(
                 entity.getRole(),
                 entity.getDepartment(),
                 entity.getStatus(),
-                entity.getTenantId());
+                entity.getTenantId(),
+                entity.getAvatar(),
+                entity.getPhone());
     }
 }

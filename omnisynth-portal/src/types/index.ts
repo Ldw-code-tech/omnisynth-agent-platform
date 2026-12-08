@@ -297,6 +297,10 @@ export interface User {
   lastLogin: string
   /** 所属租户；超级管理员可为空表示平台级账号 */
   tenantId?: string
+  /** 头像 data URI；为空时 UI 回退显示姓名首字 */
+  avatar?: string | null
+  /** 手机号：用户在「用户信息」弹窗自助维护，可为空 */
+  phone?: string | null
 }
 
 /** 系统管理：权限点目录 */
@@ -404,6 +408,20 @@ export interface DeveloperApp {
   calls: number
   successRate: number
   submittedAt: string
+}
+
+/** 租户菜单配置（对静态菜单的覆盖：排序/隐藏/删除/新增） */
+export interface MenuConfigItem {
+  key: string
+  parentKey: string | null
+  title: string
+  path: string
+  icon: string
+  module: string
+  hidden: boolean
+  deleted: boolean
+  custom: boolean
+  sortOrder: number
 }
 
 /** 平台统一响应包 */
@@ -607,4 +625,101 @@ export interface McpStats {
   totalCalls: number
   avgSuccessRate: number
   avgP95: number
+}
+
+/* ================================================================
+ * 二期 MCP Server 构建器契约（/api/v1/mcp/builder）
+ * ================================================================ */
+
+/** 构建器工具定义（schema 字段为 JSON 文本，annotations 缺省时为 null） */
+export interface McpToolDefinition {
+  name: string
+  title: string
+  description: string
+  inputSchema: string
+  outputSchema: string
+  exampleJson: string
+  readOnly: boolean | null
+  destructive: boolean | null
+  idempotent: boolean | null
+  openWorld: boolean | null
+  paginated: boolean | null
+}
+
+/** 构建器项目创建/更新请求 */
+export interface McpBuilderProjectRequest {
+  name: string
+  serverName?: string
+  language: 'TypeScript' | 'Python'
+  transport?: 'stdio' | 'Streamable HTTP'
+  description?: string
+  tools?: McpToolDefinition[]
+}
+
+/** 构建器项目 */
+export interface McpBuilderProject {
+  id: string
+  name: string
+  serverName: string
+  language: string
+  transport: string
+  description: string
+  tools: McpToolDefinition[]
+  status: '草稿' | '已评审' | '已生成' | '已注册'
+  registeredServiceId: string | null
+  owner: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** 评审问题 */
+export interface McpBuilderReviewIssue {
+  level: '错误' | '警告' | '提示'
+  code: string
+  tool: string | null
+  message: string
+  suggestion: string
+}
+
+/** 评审结果（评分与问题清单全部由后端给出） */
+export interface McpBuilderReviewResult {
+  projectId: string
+  score: number
+  passed: boolean
+  issues: McpBuilderReviewIssue[]
+}
+
+/** 生成的脚手架文件 */
+export interface McpBuilderGeneratedFile {
+  path: string
+  content: string
+}
+
+/** 脚手架生成结果 */
+export interface McpBuilderGenerateResult {
+  projectId: string
+  language: string
+  transport: string
+  files: McpBuilderGeneratedFile[]
+}
+
+/** 评估集问答对 */
+export interface McpBuilderEvaluationPair {
+  question: string
+  answer: string
+}
+
+/** 评估集生成结果 */
+export interface McpBuilderEvaluationResult {
+  projectId: string
+  xml: string
+  pairs: McpBuilderEvaluationPair[]
+  notice: string
+}
+
+/** 注册到 MCP 网关的结果 */
+export interface McpBuilderRegisterResult {
+  serviceId: string
+  serviceName: string
+  toolCount: number
 }

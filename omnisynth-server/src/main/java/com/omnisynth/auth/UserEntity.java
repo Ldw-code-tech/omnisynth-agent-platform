@@ -47,12 +47,20 @@ public class UserEntity {
     @Column(length = 60)
     private String department;
 
+    /** 手机号：用户自助维护，用于通知触达，可为空 */
+    @Column(length = 20)
+    private String phone;
+
     /** 账号状态：启用 / 禁用 */
     @Column(nullable = false, length = 10)
     private String status = "启用";
 
     @Column(length = 40)
     private String tenantId;
+
+    /** 头像：图片 data URI（前端上传前已压缩），为空时前端回退显示姓名首字 */
+    @Column(columnDefinition = "text")
+    private String avatar;
 
     private LocalDateTime lastLogin;
 

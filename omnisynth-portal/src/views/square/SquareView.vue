@@ -176,7 +176,7 @@
         <div v-else class="cards mt16">
           <div v-for="w in pagedWorkflows" :key="w.id" class="agent-card panel" @click="goWorkflow(w.id)">
             <div class="card-top">
-              <div class="agent-ic" style="background:#e8f3ff;color:#165dff"><icon-branch :size="20" /></div>
+              <div class="agent-ic" style="background:var(--brand-bg);color:var(--brand)"><icon-branch :size="20" /></div>
               <div class="flex1">
                 <div class="row between">
                   <b class="name">{{ w.name }}</b>
@@ -400,14 +400,14 @@ function statusClass(s: string) {
 /** 按形态返回图标底色，帮助用户快速区分智能体类型 */
 function iconStyle(form: AgentForm) {
   const map: Record<string, string> = {
-    '流程执行型': 'background:#e8f3ff;color:#165dff',
-    '检索问答型': 'background:#e8ffea;color:#00b42a',
-    '内容生成型': 'background:#fff7e8;color:#ff7d00',
-    '审核校验型': 'background:#ffece8;color:#f53f3f',
-    '监测预警型': 'background:#f5e8ff;color:#722ed1',
-    '交互服务型': 'background:#e8fffb;color:#13c2c2'
+    '流程执行型': 'background:var(--brand-bg);color:var(--brand)',
+    '检索问答型': 'background:var(--success-bg);color:#00b42a',
+    '内容生成型': 'background:var(--warning-bg);color:#ff7d00',
+    '审核校验型': 'background:var(--danger-bg);color:#f53f3f',
+    '监测预警型': 'background:var(--purple-bg);color:#722ed1',
+    '交互服务型': 'background:var(--cyan-bg);color:#13c2c2'
   }
-  return map[form] || 'background:#f2f3f5;color:#4e5969'
+  return map[form] || 'background:var(--fill-2);color:var(--ink-2)'
 }
 /** 形态图标：一期统一使用机器人图标，保留方法便于后续按形态差异化 */
 function iconOf(_form: AgentForm) { return IconRobot }
@@ -505,19 +505,19 @@ onMounted(async () => {
   display: flex; align-items: center; gap: 6px; padding: 7px 8px;
   border-radius: 6px; cursor: pointer; font-size: 12.5px; color: var(--ink-2);
 }
-.tree-all:hover, .tree-row:hover { background: #f7f8fa; }
+.tree-all:hover, .tree-row:hover { background: var(--fill-1); }
 .tree-all.active, .tree-row.active { background: var(--brand-bg); color: var(--brand); font-weight: 600; }
 .tree-all { margin-bottom: 4px; }
 .tree-row svg { width: 12px; height: 12px; flex: 0 0 12px; color: var(--ink-3); }
 .count { margin-left: auto; font-size: 10.5px; color: var(--ink-3); }
 .tree-groups { padding-left: 24px; }
 .tree-group { font-size: 11.5px; color: var(--ink-3); padding: 5px 8px; border-radius: 5px; cursor: pointer; }
-.tree-group:hover { background: #f7f8fa; }
+.tree-group:hover { background: var(--fill-1); }
 .tree-group.active { color: var(--brand); background: var(--brand-bg); }
 .filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 14px; }
 .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .agent-card { padding: 15px 16px; cursor: pointer; transition: 0.18s; }
-.agent-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(20,32,57,.09); border-color: #b9d3ff; }
+.agent-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(20,32,57,.09); border-color: var(--primary-3, #94bfff); }
 .card-top { display: flex; gap: 10px; align-items: center; }
 .agent-ic { width: 40px; height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; flex: 0 0 40px; }
 .name { font-size: 14.5px; }
@@ -538,11 +538,11 @@ onMounted(async () => {
   display: flex; align-items: center; gap: 8px;
   padding: 6px 4px; border-radius: 6px; cursor: pointer; font-size: 12px;
 }
-.rank-row:hover { background: #f7f8fa; }
+.rank-row:hover { background: var(--fill-1); }
 .rank-no {
   width: 18px; height: 18px; flex: 0 0 18px; border-radius: 5px;
   display: flex; align-items: center; justify-content: center;
-  font-size: 10.5px; color: var(--ink-3); background: #f2f3f5;
+  font-size: 10.5px; color: var(--ink-3); background: var(--fill-2);
 }
 .rank-no.hot { background: var(--brand-bg); color: var(--brand); font-weight: 600; }
 .rank-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -612,7 +612,7 @@ onMounted(async () => {
 }
 .cite-item {
   border: 1px solid var(--line-2);
-  background: #fafbfc;
+  background: var(--fill-1);
   border-radius: 8px;
   padding: 10px 12px;
   margin-bottom: 8px;
@@ -627,7 +627,7 @@ onMounted(async () => {
   margin: 6px 0;
 }
 .cite-item :deep(mark) {
-  background: #fff3b0;
+  background: var(--warning-bg);
   color: inherit;
   padding: 0 1px;
   border-radius: 2px;

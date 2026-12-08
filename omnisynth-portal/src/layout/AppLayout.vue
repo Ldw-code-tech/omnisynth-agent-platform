@@ -2,7 +2,7 @@
   <a-layout class="app-shell">
     <!-- 侧边导航：按角色可见模块动态裁剪 -->
     <a-layout-sider
-      :width="232"
+      :width="224"
       :collapsed-width="64"
       :collapsed="collapsed"
       class="app-sider"
@@ -10,10 +10,12 @@
     >
       <!-- 品牌区：折叠时只保留 Logo，点击统一返回门户，避免用户迷失在深层页面 -->
       <div class="brand" :class="{ mini: collapsed }" title="返回门户" @click="router.push('/portal')">
-        <div class="logo">万</div>
+        <!-- 有自定义 LOGO 显示图片，否则回退平台名称首字 -->
+        <img v-if="settings.data.logo" class="logo logo-img" :src="settings.data.logo" alt="平台 LOGO" />
+        <div v-else class="logo">{{ settings.logoChar }}</div>
         <div v-if="!collapsed" class="brand-text">
-          <b>万象智合</b>
-          <span>OmniSynth</span>
+          <b>{{ settings.data.platformName }}</b>
+          <span>{{ settings.data.platformSubtitle }}</span>
         </div>
       </div>
 
@@ -37,7 +39,8 @@
               :class="{ active: route.path === child.path }"
               @click="router.push(child.path)"
             >
-              {{ child.title }}
+              <component :is="iconOf(child.icon)" class="sub-ic" />
+              <span>{{ child.title }}</span>
             </div>
           </div>
         </template>
@@ -48,13 +51,13 @@
       <!-- 顶栏：折叠、面包屑、全局搜索、通知与用户 -->
       <a-layout-header class="app-header">
         <div class="row gap12" style="flex: 1; min-width: 0">
-          <a-button type="text" size="small" @click="collapsed = !collapsed">
+          <a-button type="text" class="icon-btn" aria-label="折叠菜单" @click="collapsed = !collapsed">
             <component :is="collapsed ? IconMenuUnfold : IconMenuFold" :size="18" />
           </a-button>
           <!-- 面包屑：根节点固定为门户，后续由当前模块与路由标题组成 -->
           <a-breadcrumb>
             <a-breadcrumb-item>
-              <span class="crumb-root" @click="router.push('/home')">万象智合</span>
+              <span class="crumb-root" @click="router.push('/home')">{{ settings.data.platformName }}</span>
             </a-breadcrumb-item>
             <a-breadcrumb-item v-for="c in crumbs" :key="c">{{ c }}</a-breadcrumb-item>
           </a-breadcrumb>
@@ -65,12 +68,29 @@
           <a-input
             v-model="keyword"
             class="global-search"
-            placeholder="全局搜索：智能体 / 工作流 / 知识库"
+            :placeholder="t('search')"
             allow-clear
             @press-enter="doSearch"
           >
             <template #prefix><icon-search /></template>
           </a-input>
+
+          <!-- 搜索与功能按钮之间的分隔线，让两块功能视觉分组 -->
+          <span class="header-divider" aria-hidden="true"></span>
+
+          <!-- 主题切换：浅色 / 深色 / 跟随系统，写入 Arco 的 arco-theme 属性 -->
+          <a-dropdown trigger="click" position="br">
+            <a-tooltip :content="t('theme')">
+              <a-button type="text" class="icon-btn" aria-label="切换主题">
+                <component :is="isDark ? IconSun : IconMoon" :size="17" />
+              </a-button>
+            </a-tooltip>
+            <template #content>
+              <a-doption @click="setThemeMode('light')">{{ t('themeLight') }}</a-doption>
+              <a-doption @click="setThemeMode('dark')">{{ t('themeDark') }}</a-doption>
+              <a-doption @click="setThemeMode('auto')">{{ t('themeAuto') }}</a-doption>
+            </template>
+          </a-dropdown>
 
           <!-- 通知入口：汇总待人工确认、待审批与平台公告，支持未读数与标记已读 -->
           <a-popover
@@ -79,7 +99,7 @@
             position="br"
             :content-style="{ padding: 0 }"
           >
-            <a-badge :count="unreadCount" :offset="[-2, 2]">
+            <a-badge :count="unreadCount" :offset="[-4, 4]" :max-count="99">
               <a-button type="text" class="icon-btn" aria-label="消息通知">
                 <icon-notification :size="17" />
               </a-button>
@@ -87,13 +107,13 @@
             <template #content>
               <div class="notice-panel">
                 <div class="notice-head">
-                  <b>消息通知</b>
-                  <span class="small muted">{{ unreadCount }} 条未读</span>
-                  <a-button v-if="unreadCount" type="text" size="mini" @click="markAllRead">全部已读</a-button>
+                  <b>{{ t('notifications') }}</b>
+                  <span class="small muted">{{ unreadCount }} {{ t('unread') }}</span>
+                  <a-button v-if="unreadCount" type="text" size="mini" @click="markAllRead">{{ t('markAllRead') }}</a-button>
                 </div>
                 <div class="notice-list">
-                  <div v-if="noticeLoading" class="notice-empty">正在加载通知…</div>
-                  <div v-else-if="!notifications.length" class="notice-empty">暂无新的通知</div>
+                  <div v-if="noticeLoading" class="notice-empty">{{ t('noticeLoading') }}</div>
+                  <div v-else-if="!notifications.length" class="notice-empty">{{ t('noticeEmpty') }}</div>
                   <div
                     v-for="n in notifications"
                     :key="n.id"
@@ -109,26 +129,57 @@
                     <p class="notice-content">{{ n.content }}</p>
                   </div>
                 </div>
-                <div class="notice-foot" @click="goWork">查看我的待办 →</div>
+                <div class="notice-foot" @click="goWork">{{ t('viewTodo') }}</div>
               </div>
             </template>
           </a-popover>
 
-          <!-- 用户菜单：展示身份与部门，提供返回门户、我的工作、重置演示数据与退出登录 -->
-          <a-dropdown trigger="click">
+          <!-- 刷新：重新加载当前路由，toolbar 线性图标风格与主题/通知按钮一致 -->
+          <a-tooltip :content="t('refresh')">
+            <a-button type="text" class="icon-btn" aria-label="刷新页面" @click="refreshPage">
+              <icon-refresh :size="17" />
+            </a-button>
+          </a-tooltip>
+
+          <!-- 全屏：进入/退出浏览器全屏，图标随状态切换 -->
+          <a-tooltip :content="isFullscreen ? t('exitFullscreen') : t('fullscreen')">
+            <a-button type="text" class="icon-btn" aria-label="全屏" @click="toggleFullscreen">
+              <component :is="isFullscreen ? IconFullscreenExit : IconFullscreen" :size="17" />
+            </a-button>
+          </a-tooltip>
+
+          <!-- 返回门户：一键回到门户首页 -->
+          <a-tooltip :content="t('portal')">
+            <a-button type="text" class="icon-btn" aria-label="返回门户" @click="router.push('/portal')">
+              <icon-export :size="17" />
+            </a-button>
+          </a-tooltip>
+
+          <!-- 用户菜单：顶栏只显示头像与登录状态（绿色在线点），姓名/账号/角色等归入下拉 -->
+          <a-dropdown trigger="click" position="br">
             <div class="user-box">
-              <a-avatar :size="28" style="background: var(--brand)">{{ (user.name || '用').slice(0, 1) }}</a-avatar>
-              <div class="user-meta">
-                <b>{{ user.name || '未登录' }}</b>
-                <span>{{ user.roleName }} · {{ user.department }}</span>
-              </div>
+              <span class="user-status-dot" :title="t('online')"></span>
+              <a-avatar v-if="user.avatar" :size="30" class="user-avatar" :image-url="user.avatar" />
+              <a-avatar v-else :size="30" class="user-avatar">{{ (user.name || '用').slice(0, 1) }}</a-avatar>
               <icon-down :size="12" class="muted" />
             </div>
             <template #content>
-              <a-doption disabled>{{ user.account }}（{{ user.roleName }}）</a-doption>
-              <a-doption @click="router.push('/portal')">返回门户</a-doption>
-              <a-doption @click="router.push('/work')">我的工作</a-doption>
-              <a-doption divided @click="onLogout">退出登录</a-doption>
+              <div class="user-dropdown-head">
+                <a-avatar v-if="user.avatar" :size="44" :image-url="user.avatar" />
+                <a-avatar v-else :size="44">{{ (user.name || '用').slice(0, 1) }}</a-avatar>
+                <div class="user-dropdown-meta">
+                  <b>{{ user.name || '未登录' }}</b>
+                  <span class="small muted">{{ user.roleName }}</span>
+                </div>
+              </div>
+              <a-doption @click="openProfile">{{ t('userInfo') }}</a-doption>
+              <a-doption @click="router.push('/work')">{{ t('myWork') }}</a-doption>
+              <a-doption divided @click="setLocale(locale === 'zh-CN' ? 'en-US' : 'zh-CN')">
+                {{ t('language') }}：{{ locale === 'zh-CN' ? '中文' : 'English' }}
+              </a-doption>
+              <!-- 切换账号：清空当前会话并回到登录页，登录后经 redirect 仍回到控制台 -->
+              <a-doption @click="switchAccount">{{ t('switchAccount') }}</a-doption>
+              <a-doption divided @click="onLogout">{{ t('logout') }}</a-doption>
             </template>
           </a-dropdown>
         </div>
@@ -137,10 +188,53 @@
       <!-- 内容区：仅负责路由出口，页面级数据加载与业务逻辑下沉到各业务视图 -->
       <a-layout-content class="app-content">
         <router-view v-slot="{ Component }">
-          <component :is="Component" />
+          <component :is="Component" :key="routeKey" />
         </router-view>
       </a-layout-content>
     </a-layout>
+    <!-- 用户信息弹窗：头像上传 + 姓名/手机号自助维护，账号与角色只读 -->
+    <a-modal
+      v-model:visible="profileVisible"
+      :title="t('userInfo')"
+      :width="440"
+      unmount-on-close
+      :footer="false"
+    >
+      <div class="profile-body">
+        <!-- 点击头像触发隐藏文件选择器，选择后前端压缩再提交 -->
+        <div class="profile-avatar" @click="avatarInput?.click()">
+          <a-avatar v-if="user.avatar" :size="64" class="user-avatar" :image-url="user.avatar" />
+          <a-avatar v-else :size="64" class="user-avatar">{{ (user.name || '用').slice(0, 1) }}</a-avatar>
+          <span>{{ t('changeAvatar') }}</span>
+        </div>
+        <a-form :model="profileForm" layout="vertical">
+          <a-form-item label="姓名" required>
+            <a-input v-model="profileForm.name" :max-length="40" placeholder="请输入姓名" allow-clear />
+          </a-form-item>
+          <a-form-item label="手机号">
+            <a-input v-model="profileForm.phone" :max-length="11" placeholder="请输入 11 位手机号（选填）" allow-clear />
+          </a-form-item>
+          <a-form-item label="登录账号">
+            <a-input :model-value="user.account" disabled />
+          </a-form-item>
+          <a-form-item label="角色 / 部门">
+            <a-input :model-value="`${user.roleName}${user.department ? ' · ' + user.department : ''}`" disabled />
+          </a-form-item>
+        </a-form>
+        <div class="profile-foot">
+          <a-button @click="profileVisible = false">取消</a-button>
+          <a-button type="primary" :loading="profileSaving" @click="saveProfile">保存</a-button>
+        </div>
+      </div>
+    </a-modal>
+    <!-- 隐藏的文件选择器：供用户信息弹窗「更换头像」使用 -->
+    <input
+      ref="avatarInput"
+      type="file"
+      accept="image/*"
+      style="display: none"
+      @change="onAvatarChange"
+    />
   </a-layout>
 </template>
 
@@ -153,24 +247,34 @@
  * 关键交互：菜单折叠、一级/二级导航切换、全局搜索跳转智能体广场、用户菜单退出登录。
  * 一期边界：通知红点与页脚数据为静态展示；全局搜索仅按关键词跳转 /square，不聚合其他资源。
  */
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { Message } from '@arco-design/web-vue'
 import {
   IconApps, IconBarChart, IconBook, IconBranch, IconCloud, IconCode, IconCommand,
-  IconDown, IconFile, IconHome, IconLink, IconMenuFold, IconMenuUnfold, IconNotification,
-  IconRobot, IconSafe, IconSearch, IconSettings, IconTool
+  IconDown, IconExport, IconFile, IconFullscreen, IconFullscreenExit, IconHome, IconImport,
+  IconLink, IconMenu, IconMenuFold, IconMenuUnfold, IconMoon, IconNotification, IconRefresh,
+  IconRobot, IconSafe, IconSearch, IconSettings, IconSun, IconTool
 } from '@arco-design/web-vue/es/icon'
-import { MENUS, filterMenus, type MenuItem } from '@/router/menus'
+import { MENUS, filterMenus, applyMenuConfig, type MenuItem } from '@/router/menus'
 import { useUserStore } from '@/stores/user'
+import { useSettingsStore } from '@/stores/settings'
 import type { Announcement, ApprovalTask, HitlTask } from '@/types'
-import { api } from '@/api'
+import { api, type NotificationView } from '@/api'
+import { locale, setLocale, t } from '@/i18n'
+import { isDark, setThemeMode } from '@/composables/useTheme'
 
 const route = useRoute()
 const router = useRouter()
 const user = useUserStore()
+const settings = useSettingsStore()
 
-// 侧栏折叠状态：只影响展示，不持久化，刷新后恢复展开
-const collapsed = ref(false)
+// 侧栏折叠状态：持久化到本地，刷新后保持用户上次的选择
+const SIDER_COLLAPSED_KEY = 'omnisynth:sider-collapsed'
+const collapsed = ref(localStorage.getItem(SIDER_COLLAPSED_KEY) === '1')
+watch(collapsed, v => {
+  try { localStorage.setItem(SIDER_COLLAPSED_KEY, v ? '1' : '0') } catch { /* 隐私模式静默失败 */ }
+})
 // 全局搜索关键词：仅回车时消费，不触发实时请求
 const keyword = ref('')
 // 当前展开的一级分组；默认展开创建中心，这是业务使用频率最高的模块
@@ -187,7 +291,7 @@ watch(() => route.path, (path) => {
 /** 通知条目：由待确认、待审批与公告实时汇总，避免维护独立通知表导致状态不一致 */
 interface NoticeItem {
   id: string
-  category: '待确认' | '待审批' | '公告'
+  category: '待确认' | '待审批' | '公告' | '系统'
   title: string
   content: string
   time: string
@@ -203,6 +307,8 @@ const noticeSource = reactive<{ hitl: HitlTask[]; approvals: ApprovalTask[]; ann
   approvals: [],
   announcements: []
 })
+// 服务端站内通知：审批提交/通过/驳回、租户到期等事件由后端写入
+const serverNotices = ref<NotificationView[]>([])
 const readIds = ref<Set<string>>(loadReadIds())
 
 /** 读取本地已读记录，存储异常时降级为空集合 */
@@ -226,6 +332,16 @@ function persistReadIds() {
 /** 汇总通知：待处理事项优先，公告最多展示 3 条，按时间倒序 */
 const notifications = computed<NoticeItem[]>(() => {
   const list: NoticeItem[] = []
+  // 服务端通知优先展示，未读状态以服务端为准
+  serverNotices.value.forEach(n => list.push({
+    id: `server:${n.id}`,
+    category: '系统',
+    title: n.title,
+    content: n.content,
+    time: n.createdAt,
+    link: n.linkType === 'APPROVAL' ? '/work' : '/operate',
+    read: n.read || readIds.value.has(`server:${n.id}`)
+  }))
   noticeSource.hitl
     .filter(h => h.status === '待确认')
     .forEach(h => list.push({
@@ -266,14 +382,16 @@ const unreadCount = computed(() => notifications.value.filter(n => !n.read).leng
 async function loadNotifications() {
   noticeLoading.value = true
   try {
-    const [hitl, approvals, announcements] = await Promise.all([
+    const [hitl, approvals, announcements, server] = await Promise.all([
       api.listHitl(),
       api.listApprovals(),
-      api.listAnnouncements()
+      api.listAnnouncements(),
+      api.listNotifications().catch(() => [] as NotificationView[])
     ])
     noticeSource.hitl = hitl
     noticeSource.approvals = approvals
     noticeSource.announcements = announcements
+    serverNotices.value = server
   } catch {
     // 静默降级：保留旧数据
   } finally {
@@ -282,6 +400,16 @@ async function loadNotifications() {
 }
 
 function markRead(id: string) {
+  // 服务端通知同步已读，保证多端一致
+  if (id.startsWith('server:')) {
+    const serverId = id.slice(7)
+    const target = serverNotices.value.find(n => n.id === serverId)
+    if (target && !target.read) {
+      target.read = true
+      api.markNotificationRead(serverId).catch(() => undefined)
+    }
+    return
+  }
   if (readIds.value.has(id)) return
   readIds.value = new Set([...readIds.value, id])
   persistReadIds()
@@ -292,10 +420,16 @@ function markAllRead() {
   notifications.value.forEach(n => next.add(n.id))
   readIds.value = next
   persistReadIds()
+  if (serverNotices.value.some(n => !n.read)) {
+    serverNotices.value.forEach(n => { n.read = true })
+    api.markAllNotificationsRead().catch(() => undefined)
+  }
 }
 
 function noticeClass(category: NoticeItem['category']) {
-  return category === '待确认' ? 'danger' : category === '待审批' ? 'warning' : 'primary'
+  return category === '待确认' ? 'danger'
+    : category === '待审批' ? 'warning'
+      : category === '系统' ? 'cyan' : 'primary'
 }
 
 /** 点击通知：标记已读并跳转到对应处理页面 */
@@ -310,15 +444,58 @@ function goWork() {
   router.push('/work')
 }
 
+/* ============ 顶栏工具：刷新与全屏 ============ */
+// 刷新：递增 key 强制重建当前路由组件，触发其 onMounted 重新拉取数据（SPA 内完成，不整页重载）
+const routeKey = ref(0)
+function refreshPage() {
+  routeKey.value += 1
+}
+
+// 全屏：基于浏览器 Fullscreen API，图标随全屏状态切换；监听 fullscreenchange 兼容 Esc 退出
+const isFullscreen = ref(false)
+function syncFullscreen() {
+  isFullscreen.value = Boolean(document.fullscreenElement)
+}
+async function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen()
+    } else {
+      await document.documentElement.requestFullscreen()
+    }
+  } catch {
+    Message.warning('浏览器拒绝了全屏请求')
+  }
+}
+onMounted(() => document.addEventListener('fullscreenchange', syncFullscreen))
+onUnmounted(() => document.removeEventListener('fullscreenchange', syncFullscreen))
+
 // 页面切换或打开通知面板时刷新，保证处理完待办后未读数及时更新
 watch(() => route.path, loadNotifications)
 watch(noticeVisible, visible => {
   if (visible) loadNotifications()
 })
-onMounted(loadNotifications)
+onMounted(() => {
+  settings.load()
+  loadNotifications()
+  loadMenus()
+  window.addEventListener('omnisynth:menus-changed', loadMenus)
+})
+onUnmounted(() => window.removeEventListener('omnisynth:menus-changed', loadMenus))
+
+// 租户菜单配置：从后端读取覆盖项（排序/隐藏/删除/新增），与静态目录合并后再按权限裁剪
+const menuConfigs = ref<Awaited<ReturnType<typeof api.listMenus>>>([])
+async function loadMenus() {
+  try {
+    menuConfigs.value = await api.listMenus()
+  } catch {
+    // 菜单配置接口不可用时退回静态目录，保证导航始终可见
+    menuConfigs.value = []
+  }
+}
 
 // 按当前用户权限裁剪菜单：无权限模块不渲染，避免点击后才发现被拒绝
-const visibleMenus = computed(() => filterMenus(MENUS, user.canAccess))
+const visibleMenus = computed(() => filterMenus(applyMenuConfig(MENUS, menuConfigs.value), user.canAccess))
 
 /** 图标名到 Arco 图标组件的映射，避免动态字符串组件解析失败 */
 const ICON_MAP: Record<string, unknown> = {
@@ -334,7 +511,9 @@ const ICON_MAP: Record<string, unknown> = {
   'icon-safe': IconSafe,
   'icon-bar-chart': IconBarChart,
   'icon-code': IconCode,
+  'icon-import': IconImport,
   'icon-robot': IconRobot,
+  'icon-menu': IconMenu,
   'icon-settings': IconSettings
 }
 /** 按菜单配置的图标名取组件，未知图标回退到应用图标，避免渲染空白 */
@@ -396,87 +575,223 @@ function onLogout() {
   router.push('/login')
 }
 
+/** 切换账号：清空会话后回到登录页，登录成功仍回到当前控制台 */
+function switchAccount() {
+  user.logout()
+  router.push({ path: '/login', query: { redirect: '/home' } })
+}
+
+/* ============ 用户信息弹窗与头像 ============ */
+// 隐藏文件选择器引用，由弹窗中的头像区域触发
+const avatarInput = ref<HTMLInputElement>()
+
+const profileVisible = ref(false)
+const profileSaving = ref(false)
+const profileForm = reactive({ name: '', phone: '' })
+
+/** 打开弹窗时用当前值初始化表单，取消后不残留未保存内容 */
+function openProfile() {
+  profileForm.name = user.name
+  profileForm.phone = user.phone || ''
+  profileVisible.value = true
+}
+
+/** 保存资料：前端先做与后端一致的校验，减少一次无效往返 */
+async function saveProfile() {
+  const nameTrim = profileForm.name.trim()
+  if (nameTrim.length < 2 || nameTrim.length > 40) {
+    Message.warning('姓名需为 2-40 个字符')
+    return
+  }
+  const phoneTrim = profileForm.phone.trim()
+  if (phoneTrim && !/^1[3-9]\d{9}$/.test(phoneTrim)) {
+    Message.warning('手机号格式不正确')
+    return
+  }
+  profileSaving.value = true
+  try {
+    await user.updateProfile({ name: nameTrim, phone: phoneTrim })
+    Message.success(t('profileSaved'))
+    profileVisible.value = false
+  } catch (err: unknown) {
+    Message.error(err instanceof Error ? err.message : '保存失败')
+  } finally {
+    profileSaving.value = false
+  }
+}
+
+/** 选择头像后压缩为 96px JPEG data URI（约几十 KB），再提交后端 */
+function onAvatarChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if (!file.type.startsWith('image/')) {
+    Message.warning('请选择图片文件')
+    return
+  }
+  if (file.size > 8 * 1024 * 1024) {
+    Message.warning('图片过大，请选择 8MB 以内的图片')
+    return
+  }
+  const reader = new FileReader()
+  reader.onload = () => {
+    const img = new Image()
+    img.onload = () => {
+      // 等比缩放到最长边 96px，JPEG 质量降体积，便于直接存库
+      const scale = Math.min(1, 96 / Math.max(img.width, img.height))
+      const w = Math.max(1, Math.round(img.width * scale))
+      const h = Math.max(1, Math.round(img.height * scale))
+      const canvas = document.createElement('canvas')
+      canvas.width = w
+      canvas.height = h
+      const ctx = canvas.getContext('2d')
+      if (!ctx) { Message.error('图片处理失败'); return }
+      ctx.drawImage(img, 0, 0, w, h)
+      const dataUri = canvas.toDataURL('image/jpeg', 0.85)
+      user.setAvatar(dataUri)
+        .then(() => Message.success('头像已更新'))
+        .catch((err: unknown) => Message.error(err instanceof Error ? err.message : '头像保存失败'))
+    }
+    img.onerror = () => Message.error('图片解析失败')
+    img.src = String(reader.result)
+  }
+  reader.readAsDataURL(file)
+}
+
 </script>
 
 <style scoped>
 .app-shell { height: 100vh; }
 
+/* 侧栏：跟随主题取色（浅色=白，深色=Arco 深色 Token），与顶栏保持一体观感 */
 .app-sider {
-  background: #0d1b33;
+  background: var(--panel-bg);
+  border-right: 1px solid var(--line-2);
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
+/* 品牌区高度与顶栏对齐，视觉上连成一条水平线 */
 .brand {
-  height: 60px;
+  height: 50px;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 18px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  flex: 0 0 60px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line-2);
+  flex: 0 0 50px;
   cursor: pointer;
-  transition: background 0.15s;
+  transition: background 0.18s ease;
 }
-.brand:hover { background: rgba(255, 255, 255, 0.05); }
+.brand:hover { background: var(--fill-1); }
 .brand.mini { justify-content: center; padding: 0; }
 .logo {
-  width: 30px; height: 30px; border-radius: 8px;
+  width: 28px; height: 28px; border-radius: 8px;
   background: linear-gradient(135deg, #165dff, #4d8dff);
-  color: #fff; font-weight: 700; font-size: 15px;
+  color: #fff; font-weight: 700; font-size: 14px;
   display: flex; align-items: center; justify-content: center;
-  flex: 0 0 30px;
+  flex: 0 0 28px;
+}
+/* 自定义 LOGO 图片：占满品牌位并保持比例 */
+.logo-img {
+  object-fit: contain;
 }
 .brand-text { display: flex; flex-direction: column; line-height: 1.25; }
-.brand-text b { color: #fff; font-size: 14px; letter-spacing: 0.5px; }
-.brand-text span { color: #7a8ba8; font-size: 10px; letter-spacing: 1px; }
+.brand-text b { color: var(--ink-1); font-size: 14px; letter-spacing: 0.5px; }
+.brand-text span { color: var(--ink-3); font-size: 10px; letter-spacing: 1px; }
 
-.nav-scroll { flex: 1; overflow-y: auto; padding: 12px 10px 18px; }
+.nav-scroll { flex: 1; overflow-y: auto; padding: 10px 10px 18px; }
 .nav-scroll::-webkit-scrollbar { width: 4px; }
-.nav-scroll::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 2px; }
+.nav-scroll::-webkit-scrollbar-thumb { background: var(--color-fill-4, #d9dce2); border-radius: 2px; }
 .nav-item {
   display: flex; align-items: center; gap: 10px;
-  height: 42px; padding: 0 12px; margin-bottom: 6px;
-  border-radius: 8px; color: #a9b6cc; cursor: pointer;
-  font-size: 13.5px; transition: 0.15s;
+  height: 40px; padding: 0 12px; margin-bottom: 4px;
+  border-radius: 8px; color: var(--ink-2); cursor: pointer;
+  font-size: 14px; outline: none;
   border-left: 2px solid transparent;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease, transform 0.12s ease;
 }
-.nav-item:hover { background: rgba(255, 255, 255, 0.06); color: #fff; }
+.nav-item:hover { background: var(--fill-1); color: var(--ink-1); }
+/* 按压反馈：轻微下压再回弹，与参考站手感一致 */
+.nav-item:active { transform: scale(0.985); }
+.nav-item:focus-visible { box-shadow: 0 0 0 2px var(--brand-bg-hover); }
 .nav-item.active {
-  color: #fff;
-  background: linear-gradient(90deg, rgba(22, 93, 255, 0.34), rgba(22, 93, 255, 0.06));
-  border-left-color: #165dff;
+  color: var(--brand);
+  background: var(--brand-bg);
+  border-left-color: var(--brand);
+  font-weight: 500;
 }
-.nav-ic { width: 16px; height: 16px; flex: 0 0 16px; opacity: 0.9; }
+/* 菜单图标：hover 父项时放大并提亮，用 transform 不影响布局，过渡与参考站节奏一致 */
+.nav-ic {
+  width: 16px; height: 16px; flex: 0 0 16px; opacity: 0.9;
+  transition: transform 0.18s ease, opacity 0.18s ease, color 0.18s ease;
+}
+.nav-item:hover .nav-ic { transform: scale(1.22); opacity: 1; }
+.nav-item:active .nav-ic { transform: scale(1.1); }
+.nav-item.active .nav-ic { opacity: 1; }
 .nav-t { white-space: nowrap; }
+/* 二级菜单：展开时淡入下滑，收起由 v-if 直接卸载，避免高度抖动 */
 .sub-list {
   display: flex; flex-direction: column; gap: 2px;
-  padding: 0 0 8px 30px; margin-top: -2px;
+  padding: 0 0 8px 20px; margin-top: -2px;
+  animation: sub-expand 0.18s ease-out;
+}
+@keyframes sub-expand {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 .sub-item {
-  position: relative; display: flex; align-items: center;
+  position: relative; display: flex; align-items: center; gap: 8px;
   height: 32px; padding: 0 10px;
-  font-size: 12.5px; color: #93a2ba;
-  border-radius: 6px; cursor: pointer; transition: 0.15s;
+  font-size: 13px; color: var(--ink-3);
+  border-radius: 6px; cursor: pointer; outline: none;
+  transition: background 0.18s ease, color 0.18s ease, transform 0.12s ease;
 }
+/* 二级菜单图标：与一级一致，hover 放大 */
+.sub-ic {
+  width: 14px; height: 14px; flex: 0 0 14px; opacity: 0.85;
+  transition: transform 0.18s ease, opacity 0.18s ease;
+}
+.sub-item:hover .sub-ic { transform: scale(1.25); opacity: 1; }
+.sub-item:active .sub-ic { transform: scale(1.1); }
+.sub-item.active .sub-ic { opacity: 1; }
 .sub-item::before {
   content: ''; position: absolute; left: -14px; top: 50%;
-  width: 6px; height: 1px; background: rgba(255, 255, 255, 0.14);
+  width: 6px; height: 1px; background: var(--line);
 }
-.sub-item:hover { background: rgba(255, 255, 255, 0.05); color: #fff; }
-.sub-item.active { color: #fff; background: rgba(22, 93, 255, 0.16); }
-.sub-item.active::before { background: #4d8dff; }
+.sub-item:hover { background: var(--fill-1); color: var(--ink-1); }
+.sub-item:active { transform: scale(0.985); }
+.sub-item.active { color: var(--brand); background: var(--brand-bg); }
+.sub-item.active::before { background: var(--brand); }
 
+/* 顶栏：50px 高（对齐参考站），与侧栏同为面板色，底部 1px 分割线 */
 .app-header {
-  height: 60px; background: #fff; border-bottom: 1px solid var(--line);
+  height: 50px; background: var(--panel-bg); border-bottom: 1px solid var(--line);
   display: flex; align-items: center; justify-content: space-between;
-  padding: 0 18px 0 10px; gap: 16px;
+  padding: 0 16px 0 10px; gap: 16px;
 }
-.crumb-root { cursor: pointer; color: var(--ink-3); }
-.header-actions { display: flex; align-items: center; gap: 12px; }
+.crumb-root { cursor: pointer; color: var(--ink-3); transition: color 0.18s ease; }
+.crumb-root:hover { color: var(--brand); }
+.header-actions { display: flex; align-items: center; gap: 8px; }
+/* 搜索与功能图标之间的细分隔线，形成左右两组功能区 */
+.header-divider { width: 1px; height: 20px; background: var(--line); margin: 0 6px; flex: 0 0 1px; }
+/* 统一图标按钮：32px 方形、圆角、hover 提亮 + 按压缩放，保证搜索框/图标/用户区高度对齐 */
+.icon-btn {
+  width: 32px; height: 32px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--ink-2); border-radius: 8px; outline: none;
+  transition: background 0.18s ease, color 0.18s ease, transform 0.12s ease;
+}
+.icon-btn:hover { background: var(--fill-1); color: var(--ink-1); }
+.icon-btn:active { transform: scale(0.9); }
+.icon-btn:focus-visible { box-shadow: 0 0 0 2px var(--brand-bg-hover); }
 .global-search { width: 260px; }
-.global-search :deep(.arco-input-wrapper) { background: #f5f6f8; border-color: transparent; }
-.icon-btn { color: var(--ink-2); }
+.global-search :deep(.arco-input-wrapper) {
+  background: var(--fill-1); border-color: transparent; border-radius: 8px; height: 32px;
+  transition: background 0.18s ease;
+}
+.global-search :deep(.arco-input-wrapper:hover) { background: var(--fill-2); }
 
 /* 消息通知面板 */
 .notice-panel { width: 360px; display: flex; flex-direction: column; }
@@ -492,9 +807,9 @@ function onLogout() {
   padding: 10px 14px; border-bottom: 1px solid var(--line-2);
   cursor: pointer; transition: background 0.15s;
 }
-.notice-item:hover { background: #f7f8fa; }
-.notice-item.unread { background: #f2f7ff; }
-.notice-item.unread:hover { background: #e9f2ff; }
+.notice-item:hover { background: var(--fill-1); }
+.notice-item.unread { background: var(--brand-bg); }
+.notice-item.unread:hover { background: var(--brand-bg-hover); }
 .notice-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .notice-time { font-size: 10.5px; color: var(--ink-3); }
 .notice-title { display: block; font-size: 12.5px; margin: 6px 0 3px; }
@@ -506,17 +821,52 @@ function onLogout() {
   padding: 9px 14px; text-align: center; font-size: 12px;
   color: var(--brand); cursor: pointer; border-top: 1px solid var(--line-2);
 }
-.notice-foot:hover { background: #f7f8fa; }
+.notice-foot:hover { background: var(--fill-1); }
 
-.user-box { display: flex; align-items: center; gap: 8px; cursor: pointer; }
-.user-meta { display: flex; flex-direction: column; line-height: 1.25; }
-.user-meta b { font-size: 12.5px; }
-.user-meta span { font-size: 10.5px; color: var(--ink-3); }
+/* 用户区：只显示头像 + 在线绿点 + 下拉箭头，姓名/账号/角色等移入下拉面板 */
+.user-box {
+  position: relative; display: flex; align-items: center; gap: 4px; cursor: pointer;
+  padding: 4px 8px 4px 4px; border-radius: 999px;
+  border: 1px solid transparent; transition: background 0.18s ease, transform 0.12s ease;
+  margin-left: 4px;
+}
+.user-box:hover { background: var(--fill-1); }
+.user-box:active { background: var(--fill-2); transform: scale(0.96); }
+.user-avatar { background: var(--brand); color: #fff; font-weight: 600; flex: 0 0 30px; }
+/* 在线状态：头像右下角绿色圆点，放大到 12px 并加白色描边，更醒目 */
+.user-status-dot {
+  /* 头像 30px、胶囊左内边距 4px；绿点中心落在头像右下角边缘 */
+  position: absolute; left: 26px; bottom: 2px;
+  width: 12px; height: 12px; border-radius: 50%;
+  background: #00b42a; border: 2px solid var(--panel-bg);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+/* 下拉面板头部：头像 + 用户名/角色名两行，紧凑居中 */
+.user-dropdown-head {
+  display: flex; align-items: center; gap: 12px;
+  padding: 14px 16px; border-bottom: 1px solid var(--line-2); margin-bottom: 4px;
+}
+.user-dropdown-head .arco-avatar { background: var(--brand); color: #fff; font-weight: 600; flex: 0 0 44px; }
+.user-dropdown-meta { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.user-dropdown-meta b { font-size: 15px; font-weight: 600; color: var(--ink-1); line-height: 1.25; }
+.user-dropdown-meta .small { font-size: 12px; color: var(--ink-3); line-height: 1.25; }
 
-.app-content { padding: 20px 24px 32px; overflow-y: auto; height: calc(100vh - 60px); }
+.app-content { padding: 20px 24px 32px; overflow-y: auto; height: calc(100vh - 50px); }
+
+/* 用户信息弹窗 */
+.profile-body { padding: 4px 4px 0; }
+.profile-avatar {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  margin-bottom: 18px; cursor: pointer;
+}
+.profile-avatar span { font-size: 12px; color: var(--brand); transition: opacity 0.18s ease; }
+.profile-avatar:hover span { opacity: 0.7; }
+/* 复用顶栏头像底色样式，但解除 30px 固定宽，避免拉伸 64px 大头像 */
+.profile-avatar :deep(.user-avatar) { flex: none; }
+.profile-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 
 @media (max-width: 1280px) {
   .global-search { width: 190px; }
-  .user-meta { display: none; }
+  .header-divider { margin: 0 2px; }
 }
 </style>

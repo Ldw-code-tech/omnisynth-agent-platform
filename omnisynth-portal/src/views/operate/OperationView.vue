@@ -134,6 +134,9 @@
               <div class="an-head">
                 <b>{{ a.title }}</b>
                 <span class="chip" :class="announcementTypeClass(a.type)">{{ a.type }}</span>
+                <a-popconfirm content="确认删除这条公告？" ok-text="删除" cancel-text="取消" @ok="removeAnnouncement(a)">
+                  <a-link status="danger" class="an-del">删除</a-link>
+                </a-popconfirm>
               </div>
               <p>{{ a.content }}</p>
               <div class="small muted">{{ a.publishedAt }} · {{ a.publisher }}</div>
@@ -263,6 +266,16 @@ function openAnnouncementModal() {
   announcementVisible.value = true
 }
 
+/** 删除公告：后端级联清理，成功后刷新列表并留痕审计 */
+async function removeAnnouncement(item: Announcement) {
+  try {
+    announcements.value = await api.deleteAnnouncement(item.id)
+    Message.success('公告已删除')
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '删除失败')
+  }
+}
+
 /** 发布公告：标题与内容必填，成功后接口返回最新列表，新公告由服务端置顶 */
 async function submitAnnouncement() {
   const title = announcementForm.title.trim()
@@ -299,6 +312,7 @@ onMounted(async () => {
 .chart-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 
 /* 公告列表 */
+.an-del { margin-left: auto; font-size: 12px; }
 .an-item { padding: 12px 10px; border-bottom: 1px solid var(--line-2); }
 .an-item:last-child { border-bottom: none; }
 .an-head { display: flex; align-items: center; gap: 8px; }

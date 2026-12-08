@@ -73,9 +73,14 @@
                   <template #cell="{ record }"><span class="mono">{{ record.messages.length }}</span></template>
                 </a-table-column>
                 <a-table-column title="更新时间" data-index="updatedAt" :width="170" />
-                <a-table-column title="操作" :width="90">
+                <a-table-column title="操作" :width="180">
                   <template #cell="{ record }">
                     <a-button size="mini" type="text" @click.stop="openSession(record)">打开</a-button>
+                    <a-button
+                      v-if="record.status === '进行中'"
+                      size="mini" type="text" @click.stop="closeSession(record)"
+                    >结束</a-button>
+                    <a-button size="mini" type="text" status="danger" @click.stop="removeSession(record)">删除</a-button>
                   </template>
                 </a-table-column>
               </template>
@@ -121,11 +126,21 @@
           </template>
           <div class="tab-body">
             <div class="row between approval-toolbar">
-              <a-radio-group v-model="approvalScope" type="button" size="small" @change="loadApprovals">
+              <a-radio-group v-model="approvalScope" type="button" size="small" @change="onApprovalScopeChange">
                 <a-radio value="pending">待我审批</a-radio>
                 <a-radio value="processed">我已处理</a-radio>
                 <a-radio value="mine">我发起的</a-radio>
               </a-radio-group>
+              <a-input
+                v-model="approvalKeyword"
+                placeholder="搜索审批事项 / 申请人"
+                allow-clear
+                style="width: 240px"
+                @press-enter="searchApprovals"
+                @clear="searchApprovals"
+              >
+                <template #prefix><icon-search /></template>
+              </a-input>
               <span class="small muted">通过后进入灰度；驳回退回草稿；结果写入审计</span>
             </div>
 
@@ -170,6 +185,14 @@
                 </a-table-column>
               </template>
             </a-table>
+            <a-pagination
+              v-if="approvalTotal > approvalPageSize"
+              :total="approvalTotal"
+              :current="approvalPage"
+              :page-size="approvalPageSize"
+              style="margin-top: 12px; justify-content: flex-end"
+              @change="onApprovalPageChange"
+            />
           </div>
         </a-tab-pane>
 
@@ -198,14 +221,48 @@
           </div>
         </a-tab-pane>
 
-        <!-- 我的反馈：一期不做独立反馈中心，统一在会话内评价 -->
-        <a-tab-pane key="feedback" title="我的反馈">
-          <div class="tab-body feedback-box">
-            <a-empty description="一期暂不提供独立反馈列表" />
-            <p class="small muted mt8">
-              一期评价统一在会话内提交：打开「我的会话」，对智能体的回答进行评价即可；独立反馈中心与满意度报表将在二期开放。
-            </p>
-            <a-button class="mt12" @click="activeTab = 'sessions'">去我的会话提交评价</a-button>
+        <!-- 我的反馈：会话内评价沉淀为独立列表，并提供满意度统计 -->
+        <a-tab-pane key="feedback">
+          <template #title>
+            我的反馈 <span class="chip tab-count">{{ feedbacks.length }}</span>
+          </template>
+          <div class="tab-body">
+            <div class="feedback-stats">
+              <div class="fb-stat"><span>评价总数</span><b>{{ feedbackStats.total }}</b></div>
+              <div class="fb-stat"><span>平均评分</span><b>{{ feedbackStats.averageRating }}</b></div>
+              <div class="fb-stat"><span>好评率</span><b>{{ feedbackStats.positiveRate }}%</b></div>
+              <span class="small muted" style="margin-left: auto">
+                评价统一在会话内提交，可在「我的会话」抽屉底部评分
+              </span>
+            </div>
+            <div v-if="!feedbacks.length" class="empty-box">
+              暂无评价，打开「我的会话」在抽屉底部提交评分。
+            </div>
+            <a-table v-else :data="feedbacks" :pagination="{ pageSize: 8 }" row-key="id">
+              <template #columns>
+                <a-table-column title="智能体 / 会话" :width="220">
+                  <template #cell="{ record }">
+                    <b>{{ record.agentName || '通用助手' }}</b>
+                    <div class="tbl-sub mono">{{ record.sessionId }}</div>
+                  </template>
+                </a-table-column>
+                <a-table-column title="评分" :width="150">
+                  <template #cell="{ record }">
+                    <a-rate :model-value="record.rating" readonly />
+                  </template>
+                </a-table-column>
+                <a-table-column title="标签" :width="220">
+                  <template #cell="{ record }">
+                    <span v-for="t in record.tags" :key="t" class="chip">{{ t }}</span>
+                    <span v-if="!record.tags.length" class="muted">—</span>
+                  </template>
+                </a-table-column>
+                <a-table-column title="评价内容" data-index="comment">
+                  <template #cell="{ record }">{{ record.comment || '—' }}</template>
+                </a-table-column>
+                <a-table-column title="提交时间" data-index="createdAt" :width="160" />
+              </template>
+            </a-table>
           </div>
         </a-tab-pane>
       </a-tabs>
@@ -241,7 +298,13 @@
     <!-- 会话抽屉：消息流 + 输入框，发送后调用 api.sendMessage 并刷新列表与指标 -->
     <a-drawer v-model:visible="chatVisible" :width="520" :footer="false" unmount-on-close>
       <template #title>
-        <div class="row gap8"><icon-message /><b>{{ currentSession?.title || '会话' }}</b></div>
+        <div class="row gap8">
+          <icon-message /><b>{{ currentSession?.title || '会话' }}</b>
+          <a-button
+            v-if="currentSession && currentSession.status === '进行中'"
+            size="mini" style="margin-left: auto" @click="closeSession(currentSession)"
+          >结束会话</a-button>
+        </div>
       </template>
       <div v-if="currentSession" class="chat-wrap">
         <div class="chat-meta">
@@ -272,6 +335,17 @@
               <template #icon><icon-send /></template>发送
             </a-button>
           </div>
+        </div>
+        <!-- 会话评价：提交后进入我的反馈，并回写智能体满意度 -->
+        <div class="rate-box">
+          <div class="row between">
+            <b class="small">评价本次会话</b>
+            <a-rate v-model="ratingValue" />
+          </div>
+          <a-input v-model="ratingComment" placeholder="可选：补充对回答质量的意见" allow-clear />
+          <a-button size="small" type="primary" :loading="submittingFeedback" @click="submitFeedback">
+            提交评价
+          </a-button>
         </div>
       </div>
     </a-drawer>
@@ -329,7 +403,7 @@ import {
   IconMessage, IconRefresh, IconSend, IconThunderbolt
 } from '@arco-design/web-vue/es/icon'
 import type { ApprovalTask, ChatSession, HitlTask, WorkTask } from '@/types'
-import { api } from '@/api'
+import { api, type FeedbackStats, type FeedbackView } from '@/api'
 
 const activeTab = ref('sessions')
 const loading = ref(true)
@@ -338,6 +412,13 @@ const sessions = ref<ChatSession[]>([])
 const tasks = ref<WorkTask[]>([])
 const approvals = ref<ApprovalTask[]>([])
 const hitlTasks = ref<HitlTask[]>([])
+const feedbacks = ref<FeedbackView[]>([])
+const feedbackStats = ref<FeedbackStats>({ total: 0, averageRating: 0, positive: 0, negative: 0, positiveRate: 0 })
+
+// 会话评价：评分与意见，提交后刷新反馈列表
+const ratingValue = ref(5)
+const ratingComment = ref('')
+const submittingFeedback = ref(false)
 
 /** 指标卡：直接从列表计算，保证与下方表格一致 */
 const activeSessions = computed(() => sessions.value.filter(s => s.status === '进行中').length)
@@ -348,6 +429,11 @@ const pendingHitlCount = computed(() => pendingHitl.value.length)
 /* ============ 我的审批 ============ */
 const approvalScope = ref('pending')
 const pendingApprovalCount = ref(0)
+// 服务端分页与关键词检索
+const approvalKeyword = ref('')
+const approvalPage = ref(1)
+const approvalPageSize = 10
+const approvalTotal = ref(0)
 const approvalEmptyText = computed(() => {
   const map: Record<string, string> = {
     pending: '暂无待我审批的发布申请',
@@ -361,12 +447,30 @@ function approvalTypeText(type: ApprovalTask['targetType']) {
   return type === 'AGENT' ? '智能体' : '工作流'
 }
 
-/** 审批列表：按范围拉取；非待办范围额外刷新待办数量 */
+/** 审批列表：服务端分页 + 关键词检索；待办数量单独统计 */
 async function loadApprovals() {
-  approvals.value = await api.listApprovals(approvalScope.value as 'pending' | 'processed' | 'mine')
-  pendingApprovalCount.value = approvalScope.value === 'pending'
-    ? approvals.value.filter(a => a.status === '待审批').length
-    : (await api.listApprovals('pending')).length
+  const scope = approvalScope.value as 'pending' | 'processed' | 'mine'
+  const result = await api.listApprovalsPage(scope, approvalPage.value, approvalPageSize, approvalKeyword.value)
+  approvals.value = result.records
+  approvalTotal.value = result.total
+  pendingApprovalCount.value = scope === 'pending' && !approvalKeyword.value
+    ? result.total
+    : (await api.listApprovals('pending')).filter(a => a.status === '待审批').length
+}
+
+function onApprovalScopeChange() {
+  approvalPage.value = 1
+  loadApprovals()
+}
+
+function searchApprovals() {
+  approvalPage.value = 1
+  loadApprovals()
+}
+
+function onApprovalPageChange(page: number) {
+  approvalPage.value = page
+  loadApprovals()
 }
 
 /* ============ 会话抽屉 ============ */
@@ -415,6 +519,9 @@ async function loadAll(showTip = false) {
   sessions.value = s
   tasks.value = t
   hitlTasks.value = h
+  const [fb, fs] = await Promise.all([api.listFeedback(), api.feedbackStats()])
+  feedbacks.value = fb
+  feedbackStats.value = fs
   await loadApprovals()
 
   loading.value = false
@@ -434,6 +541,42 @@ function openSession(row: ChatSession) {
   chatVisible.value = true
   Message.info(`已打开会话：${row.title}`)
   nextTick(scrollChatToBottom)
+}
+
+/** 结束会话：保留消息记录，仅把状态置为已结束 */
+async function closeSession(row: ChatSession) {
+  try {
+    const updated = await api.closeSession(row.id)
+    sessions.value = await api.listSessions()
+    if (currentSession.value?.id === updated.id) currentSession.value = updated
+    Message.success('会话已结束')
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '结束会话失败')
+  }
+}
+
+/** 删除会话：二次确认后级联删除消息 */
+function removeSession(row: ChatSession) {
+  Modal.confirm({
+    title: '删除会话',
+    content: `确认删除「${row.title}」及其全部消息？删除后不可恢复。`,
+    okText: '删除',
+    okButtonProps: { status: 'danger' },
+    cancelText: '取消',
+    onOk: async () => {
+      try {
+        await api.deleteSession(row.id)
+        if (currentSession.value?.id === row.id) {
+          chatVisible.value = false
+          currentSession.value = null
+        }
+        sessions.value = await api.listSessions()
+        Message.success('会话已删除')
+      } catch (e) {
+        Message.error(e instanceof Error ? e.message : '删除会话失败')
+      }
+    }
+  })
 }
 
 async function send() {
@@ -457,6 +600,29 @@ async function send() {
   Message.success('消息已发送，智能体已回复')
   await nextTick()
   scrollChatToBottom()
+}
+
+/** 提交会话评价：写入反馈中心并回写智能体满意度 */
+async function submitFeedback() {
+  const session = currentSession.value
+  if (!session) return
+  submittingFeedback.value = true
+  try {
+    await api.createFeedback({
+      sessionId: session.id,
+      rating: ratingValue.value,
+      comment: ratingComment.value.trim() || undefined
+    })
+    ratingComment.value = ''
+    const [fb, fs] = await Promise.all([api.listFeedback(), api.feedbackStats()])
+    feedbacks.value = fb
+    feedbackStats.value = fs
+    Message.success('评价已提交，感谢反馈')
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '提交评价失败')
+  } finally {
+    submittingFeedback.value = false
+  }
 }
 
 /** Enter 发送，Shift+Enter 保留换行 */
@@ -568,7 +734,7 @@ onMounted(() => loadAll())
 .approval-toolbar { margin-bottom: 12px; }
 .decision-target {
   padding: 10px 12px; margin-bottom: 14px;
-  background: #f7f8fa; border-radius: 8px;
+  background: var(--fill-1); border-radius: 8px;
 }
 
 /* 会话抽屉 */
@@ -579,14 +745,14 @@ onMounted(() => loadAll())
 }
 .chat-body {
   flex: 1; min-height: 200px; overflow-y: auto;
-  margin-top: 12px; padding: 10px; border-radius: 8px; background: #f7f8fa;
+  margin-top: 12px; padding: 10px; border-radius: 8px; background: var(--fill-1);
 }
 .msg { display: flex; flex-direction: column; margin-bottom: 14px; }
 .msg.user { align-items: flex-end; }
 .msg-role { font-size: 11px; color: var(--ink-3); margin-bottom: 4px; }
 .msg-bubble {
   max-width: 88%; padding: 9px 12px; border-radius: 10px;
-  background: #fff; border: 1px solid var(--line);
+  background: var(--panel-bg); border: 1px solid var(--line);
   font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; word-break: break-word;
 }
 .msg.user .msg-bubble { background: var(--brand); border-color: transparent; color: #fff; }
@@ -597,7 +763,7 @@ onMounted(() => loadAll())
 .hitl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .hitl-card {
   border: 1px solid var(--line); border-radius: 10px;
-  padding: 14px; cursor: pointer; transition: 0.18s; background: #fff;
+  padding: 14px; cursor: pointer; transition: 0.18s; background: var(--panel-bg);
 }
 .hitl-card:hover { border-color: #f9b4a9; box-shadow: 0 6px 18px rgba(20, 32, 57, 0.07); }
 .hitl-title { display: block; font-size: 13.5px; margin: 10px 0 4px; }
@@ -616,12 +782,17 @@ onMounted(() => loadAll())
 .kv-row > span { color: var(--ink-3); flex: 0 0 auto; }
 .kv-row > b { font-weight: 500; text-align: right; word-break: break-all; }
 .payload-box {
-  margin: 12px 0; border: 1px solid var(--line); background: #fafbfc;
+  margin: 12px 0; border: 1px solid var(--line); background: var(--fill-1);
   border-radius: 8px; padding: 10px 12px;
 }
 .payload-box p { margin-top: 6px; font-size: 12.5px; line-height: 1.7; color: var(--ink-1); }
 .hitl-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
 
+.feedback-stats { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.fb-stat { background: var(--fill-1); border-radius: 8px; padding: 8px 16px; display: flex; flex-direction: column; gap: 2px; }
+.fb-stat span { font-size: 11px; color: var(--ink-3); }
+.fb-stat b { font-size: 18px; }
+.rate-box { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line-2); }
 .feedback-box { padding: 40px 0; text-align: center; }
 
 @media (max-width: 1100px) {
