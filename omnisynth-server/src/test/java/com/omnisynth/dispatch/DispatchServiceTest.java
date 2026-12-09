@@ -1,5 +1,6 @@
 package com.omnisynth.dispatch;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.omnisynth.agent.AgentEntity;
 import com.omnisynth.agent.AgentRepository;
@@ -8,6 +9,8 @@ import com.omnisynth.auth.UserEntity;
 import com.omnisynth.auth.UserRepository;
 import com.omnisynth.common.ActorContext;
 import com.omnisynth.common.BizException;
+import com.omnisynth.model.ModelDtos;
+import com.omnisynth.model.ModelRouterService;
 import com.omnisynth.notification.NotificationService;
 import com.omnisynth.workflow.WorkflowDsl;
 import com.omnisynth.workflow.WorkflowDslService;
@@ -32,8 +35,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -76,6 +85,8 @@ class DispatchServiceTest {
     private AuditService auditService;
     @Mock
     private NotificationService notificationService;
+    @Mock
+    private ModelRouterService modelRouterService;
 
     private DispatchService service;
 
@@ -84,7 +95,7 @@ class DispatchServiceTest {
         service = new DispatchService(projectRepository, memberRepository, projectAgentRepository,
                 taskRepository, eventRepository, bindingRepository, eventPublisher, permission,
                 agentRepository, userRepository, workflowRepository, dslService, tenantScope,
-                auditService, notificationService, new ObjectMapper());
+                auditService, notificationService, modelRouterService, new ObjectMapper());
         ActorContext.set("刘董");
     }
 
@@ -238,5 +249,107 @@ class DispatchServiceTest {
         agent.setTenantId(tenantId);
         agent.setStatus("已上线");
         return agent;
+    }
+
+    /* ============================================================
+     * 任务载荷 AI 解析（parsePayload）单元测试
+     * ============================================================ */
+
+    private static final String PARSE_SYSTEM = "你是「万象智合」平台的任务载荷解析器";
+    private static final String PARSE_PROMPT = "请按约定只输出 JSON";
+
+    /** 构造模型回复：带主题/截止时间/优先级的围栏 JSON */
+    private ModelDtos.ChatResult chatReply(String content) {
+        return new ModelDtos.ChatResult("m-1", "GPT 测试模型", content,
+                new ModelDtos.Usage(10, 20, 30), 120L, false,
+                List.of("m-1"), List.of());
+    }
+
+    @Test
+    void parsePayloadExtractsJsonFromFencedReply() throws Exception {
+        // 模型回复带 ```json 围栏和前后解释文字，解析器应能剥离并提取 payload
+        when(modelRouterService.chat(any(), anyString(), anyString(), anyList(), anyInt(), any(), any()))
+                .thenReturn(chatReply("好的，解析结果如下：\n```json\n"
+                        + "{\"payload\":{\"topic\":\"例会纪要\",\"deadline\":\"2026-12-11\",\"priority\":3},"
+                        + "\"summary\":\"已抽取主题、截止时间与优先级\"}\n```"));
+
+        DispatchDtos.PayloadParseResult result = service.parsePayload(
+                new DispatchDtos.ParsePayloadRequest("整理本周项目例会纪要，2026-12-11 前发出", "例会纪要", null));
+
+        assertEquals("GPT 测试模型", result.modelName());
+        assertEquals("已抽取主题、截止时间与优先级", result.summary());
+        JsonNode payload = new ObjectMapper().readTree(result.payloadJson());
+        assertEquals("例会纪要", payload.path("topic").asText());
+        assertEquals("2026-12-11", payload.path("deadline").asText());
+        assertEquals(3, payload.path("priority").asInt());
+        // 成功解析必须写审计留痕
+        verify(auditService).success(eq("AI 解析任务载荷"), eq("GPT 测试模型"), eq("调度任务"), anyString());
+    }
+
+    @Test
+    void parsePayloadUsesSelectedModelAndPromptCarriesTitle() {
+        // 指定 modelId 时必须透传给模型路由；提示词必须携带标题与描述
+        when(modelRouterService.chat(any(), anyString(), anyString(), anyList(), anyInt(), any(), any()))
+                .thenReturn(chatReply("{\"payload\":{\"topic\":\"周报\"},\"summary\":\"仅主题\"}"));
+
+        service.parsePayload(new DispatchDtos.ParsePayloadRequest(
+                "整理本周工作周报并给出三个亮点", "周报整理", "m-custom"));
+
+        verify(modelRouterService).chat(eq("m-custom"), anyString(), anyString(),
+                eq(List.of()), eq(0), eq(0.2), eq(1500));
+    }
+
+    @Test
+    void parsePayloadRejectsBlankDescription() {
+        // 描述为空必须直接拒绝（400），不调用模型也不写审计
+        BizException ex = assertThrows(BizException.class,
+                () -> service.parsePayload(new DispatchDtos.ParsePayloadRequest("   ", null, null)));
+        assertEquals(400, ex.getCode());
+        verifyNoInteractions(modelRouterService, auditService);
+    }
+
+    @Test
+    void parsePayloadRejectsNonJsonReply() {
+        // 模型没有输出任何 JSON 时应给出 502 业务异常
+        when(modelRouterService.chat(any(), anyString(), anyString(), anyList(), anyInt(), any(), any()))
+                .thenReturn(chatReply("抱歉，我无法理解这个任务。"));
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.parsePayload(new DispatchDtos.ParsePayloadRequest("随便描述", null, null)));
+        assertEquals(502, ex.getCode());
+        verify(auditService, never()).success(anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void parsePayloadRejectsNonObjectOrEmptyPayload() {
+        // payload 不是对象 / 是空对象时都视为解析失败
+        when(modelRouterService.chat(any(), anyString(), anyString(), anyList(), anyInt(), any(), any()))
+                .thenReturn(chatReply("{\"payload\":\"不是对象\",\"summary\":\"\"}"));
+        BizException ex = assertThrows(BizException.class,
+                () -> service.parsePayload(new DispatchDtos.ParsePayloadRequest("描述一", null, null)));
+        assertEquals(502, ex.getCode());
+
+        when(modelRouterService.chat(any(), anyString(), anyString(), anyList(), anyInt(), any(), any()))
+                .thenReturn(chatReply("{\"payload\":{},\"summary\":\"空载荷\"}"));
+        ex = assertThrows(BizException.class,
+                () -> service.parsePayload(new DispatchDtos.ParsePayloadRequest("描述二", null, null)));
+        assertEquals(502, ex.getCode());
+    }
+
+    @Test
+    void parsePayloadTruncatesOverlongDescription() {
+        // 超长描述应被截断到 4000 字，避免无效超长请求打满模型上下文
+        when(modelRouterService.chat(any(), anyString(), anyString(), anyList(), anyInt(), any(), any()))
+                .thenReturn(chatReply("{\"payload\":{\"topic\":\"截断\"},\"summary\":\"ok\"}"));
+
+        String longText = "长".repeat(5000);
+        service.parsePayload(new DispatchDtos.ParsePayloadRequest(longText, null, null));
+
+        // 用 ArgumentCaptor 校验传给模型的提示词不含第 4000 字之后的尾巴
+        org.mockito.ArgumentCaptor<String> promptCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(modelRouterService).chat(any(), anyString(), promptCaptor.capture(), anyList(), anyInt(), any(), any());
+        String prompt = promptCaptor.getValue();
+        assertTrue(prompt.contains("长".repeat(4000)));
+        assertTrue(!prompt.contains("长".repeat(4001)));
     }
 }

@@ -110,6 +110,13 @@ public class DispatchController {
 
     /* ---------------- 任务与沟通 ---------------- */
 
+    /** 任务载荷 AI 解析：自然语言描述 → 已接入大模型 → 结构化 JSON 载荷 */
+    @PostMapping("/tasks/parse-payload")
+    public ApiResult<DispatchDtos.PayloadParseResult> parsePayload(
+            @Valid @RequestBody DispatchDtos.ParsePayloadRequest request) {
+        return ApiResult.ok(dispatchService.parsePayload(request));
+    }
+
     @PostMapping("/projects/{projectId}/tasks")
     public ApiResult<DispatchDtos.TaskView> createTask(
             @PathVariable String projectId,

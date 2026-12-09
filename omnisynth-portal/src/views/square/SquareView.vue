@@ -224,6 +224,13 @@
         <a-form-item label="名称" required>
           <a-input v-model="form.name" placeholder="例如：会议通知提醒与回执催办" />
         </a-form-item>
+        <a-form-item label="智能体类型" required>
+          <a-select v-model="form.agentType">
+            <a-option value="通用智能体">通用智能体（职能类 / 日常辅助）</a-option>
+            <a-option value="专业智能体">专业智能体（细分行业领域）</a-option>
+          </a-select>
+          <div class="small muted">合同 / 会议 / 财务 / 人力资源等职能场景选通用；医疗、教育、制造等行业场景选专业</div>
+        </a-form-item>
         <div class="grid2">
           <a-form-item label="业务域">
             <a-select v-model="form.domain">
@@ -311,7 +318,8 @@ const pageSize = 8
 /** 创建表单的默认值工厂：每次重置都返回新对象，避免引用共享 */
 const createDefault = () => ({
   name: '', domain: '会议全流程智能保障', group: '会议管理',
-  form: '内容生成型' as AgentForm, priority: 'P1' as Agent['priority'],
+  form: '内容生成型' as AgentForm, agentType: '通用智能体' as Agent['agentType'],
+  priority: 'P1' as Agent['priority'],
   description: '', hitl: false
 })
 /** 创建智能体表单草稿，提交成功后重置 */

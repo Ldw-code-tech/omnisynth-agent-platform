@@ -6,6 +6,13 @@
 /** 六大形态标签（PRD 4.2.1） */
 export type AgentForm = '监测预警型' | '流程执行型' | '内容生成型' | '检索问答型' | '审核校验型' | '交互服务型'
 
+/**
+ * 智能体业务分类（与形态无关）：
+ * - 通用智能体：合同管理、会议管理、财务管理、人力资源等职能类，以及知识问答等日常辅助场景；
+ * - 专业智能体：细分行业领域场景，如医疗、教育、制造、金融、政务、电商等。
+ */
+export type AgentType = '通用智能体' | '专业智能体'
+
 /** 智能体/工作流统一生命周期状态（流程即智能体） */
 export type LifecycleStatus = '草稿' | '待审核' | '灰度中' | '已上线' | '已下线'
 
@@ -17,6 +24,8 @@ export interface Agent {
   domain: string
   group: string
   form: AgentForm
+  /** 业务分类：通用智能体（职能类）/ 专业智能体（细分行业领域） */
+  agentType: AgentType
   owner: string
   priority: Priority
   status: LifecycleStatus
@@ -388,6 +397,20 @@ export interface DispatchRunResult {
   executionId: string
   status: string
   message: string | null
+}
+
+/** 任务载荷 AI 解析请求：自然语言描述 + 可选标题与模型 */
+export interface DispatchParsePayloadRequest {
+  text: string
+  title?: string
+  modelId?: string
+}
+
+/** 任务载荷 AI 解析结果：结构化载荷 JSON、所用模型与解析摘要 */
+export interface DispatchPayloadParseResult {
+  payloadJson: string
+  modelName: string
+  summary: string
 }
 
 /** 目标阶段（goalJson.stages[] 的前端结构） */

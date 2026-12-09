@@ -5,6 +5,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -37,6 +38,13 @@ public class ModelController {
     @PostMapping
     public ApiResult<ModelDtos.ModelView> create(@RequestBody ModelDtos.ModelCreateRequest request) {
         return ApiResult.ok(routerService.create(request));
+    }
+
+    /** 修改已接入模型配置：字段级增量更新，apiKey 留空沿用原密钥 */
+    @PutMapping("/{id}")
+    public ApiResult<ModelDtos.ModelView> update(@PathVariable String id,
+                                                 @RequestBody ModelDtos.ModelUpdateRequest request) {
+        return ApiResult.ok(routerService.update(id, request));
     }
 
     /** 接入前连通性测试 */

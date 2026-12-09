@@ -12,6 +12,8 @@ import com.omnisynth.common.BizException;
 import com.omnisynth.common.Ids;
 import com.omnisynth.common.TenantScope;
 import com.omnisynth.notification.NotificationService;
+import com.omnisynth.model.ModelDtos;
+import com.omnisynth.model.ModelRouterService;
 import com.omnisynth.workflow.WorkflowDsl;
 import com.omnisynth.workflow.WorkflowDslService;
 import com.omnisynth.workflow.WorkflowEntity;
@@ -19,6 +21,7 @@ import com.omnisynth.workflow.WorkflowRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -27,9 +30,11 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * 智能体调度中心领域服务。
@@ -42,6 +47,7 @@ import java.util.Set;
 public class DispatchService {
 
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final DateTimeFormatter TASK_DATE_FMT = DateTimeFormatter.ofPattern("yyMMdd");
     private static final String[] AVATAR_SHAPES = {"penguin", "bear", "seal", "fox", "owl", "rabbit"};
     private static final String[] AVATAR_PALETTES = {"sky", "mint", "coral", "lilac", "sand"};
 
@@ -60,6 +66,7 @@ public class DispatchService {
     private final TenantScope tenantScope;
     private final AuditService auditService;
     private final NotificationService notificationService;
+    private final ModelRouterService modelRouterService;
     private final ObjectMapper objectMapper;
 
     public DispatchService(DispatchProjectRepository projectRepository,
@@ -77,6 +84,7 @@ public class DispatchService {
                            TenantScope tenantScope,
                            AuditService auditService,
                            NotificationService notificationService,
+                           ModelRouterService modelRouterService,
                            ObjectMapper objectMapper) {
         this.projectRepository = projectRepository;
         this.memberRepository = memberRepository;
@@ -93,6 +101,7 @@ public class DispatchService {
         this.tenantScope = tenantScope;
         this.auditService = auditService;
         this.notificationService = notificationService;
+        this.modelRouterService = modelRouterService;
         this.objectMapper = objectMapper;
     }
 
@@ -395,6 +404,84 @@ public class DispatchService {
      * 任务与事件流
      * ============================================================ */
 
+    /**
+     * 生成简短任务编号：T-YYMMDD-NNNN。
+     * 日期便于人工识别，4 位随机码降低冲突概率；落库前查重，极端冲突时回退到通用主键生成器。
+     */
+    private String nextTaskId() {
+        for (int attempt = 0; attempt < 20; attempt++) {
+            String candidate = String.format(Locale.ROOT, "T-%s-%04d",
+                    LocalDate.now().format(TASK_DATE_FMT), ThreadLocalRandom.current().nextInt(10000));
+            if (!taskRepository.existsById(candidate)) {
+                return candidate;
+            }
+        }
+        return Ids.next("T");
+    }
+
+    /**
+     * 任务载荷 AI 解析：把自然语言任务描述交给平台已接入的大模型，
+     * 抽取截止时间、负责人、交付物等关键信息，产出可直接落库的结构化载荷。
+     *
+     * <p>模型入口复用 {@link ModelRouterService#chat}（主备模型自动降级、
+     * 配额计量与审计留痕统一走平台既有链路）；解析失败给出明确提示，
+     * 不虚构字段，派单人可手动补充后仍用表单提交。</p>
+     */
+    public DispatchDtos.PayloadParseResult parsePayload(DispatchDtos.ParsePayloadRequest request) {
+        if (request == null || request.text() == null || request.text().isBlank()) {
+            throw BizException.badRequest("请先用自然语言描述任务内容");
+        }
+        String text = request.text().length() > 4000 ? request.text().substring(0, 4000) : request.text();
+        String title = request.title() == null ? "" : request.title().trim();
+
+        // 提示词：约束只输出 JSON、字段命名规范、不编造缺失信息
+        String system = """
+                你是「万象智合」平台的任务载荷解析器。派单人会用自然语言描述一个任务，
+                你需要抽取其中的关键业务信息，产出可直接交给智能体执行的结构化载荷。
+                只输出一个 JSON 对象，不要输出 Markdown 代码块或任何解释文字，格式：
+                {"payload":{"字段":"值"},"summary":"一句话说明载荷包含哪些关键信息"}
+                要求：
+                1. payload 必须是扁平 JSON 对象，字段名用简短英文小驼峰（如 topic、deadline、owner、priority、deliverable），值用字符串/数字/布尔/简单数组；
+                2. 截止时间、负责人、优先级、交付物、附件等描述中明确出现的信息务必抽取为独立字段，日期用 yyyy-MM-dd；
+                3. 无法从描述中推断的字段不要编造；summary 用中文说明已抽取的信息与仍缺失的信息。
+                """;
+        String prompt = "任务标题：" + (title.isBlank() ? "（未填写）" : title)
+                + "\n任务描述：" + text + "\n\n请按约定只输出 JSON。";
+
+        ModelDtos.ChatResult result = modelRouterService.chat(
+                request.modelId(), system, prompt, List.of(), 0, 0.2, 1500);
+
+        com.fasterxml.jackson.databind.JsonNode node = readPayloadJson(result.content());
+        if (node == null || !node.path("payload").isObject() || node.path("payload").isEmpty()) {
+            throw new BizException(502, "模型未能解析出结构化载荷，请补充任务描述细节或更换模型后重试");
+        }
+        String summary = node.path("summary").asText("").trim();
+        try {
+            String payloadJson = objectMapper.writeValueAsString(node.path("payload"));
+            auditService.success("AI 解析任务载荷", result.modelName(), "调度任务",
+                    "描述 " + text.length() + " 字 · 载荷 " + payloadJson.length() + " 字"
+                            + (summary.isBlank() ? "" : " · " + summary));
+            return new DispatchDtos.PayloadParseResult(payloadJson, result.modelName(), summary);
+        } catch (Exception e) {
+            throw new BizException(502, "载荷序列化失败：" + e.getMessage());
+        }
+    }
+
+    /** 从模型回复中提取 JSON 对象；容忍 ```json 围栏与前后解释文字 */
+    private com.fasterxml.jackson.databind.JsonNode readPayloadJson(String content) {
+        String trimmed = content == null ? "" : content.trim();
+        int start = trimmed.indexOf('{');
+        int end = trimmed.lastIndexOf('}');
+        if (start < 0 || end <= start) {
+            return null;
+        }
+        try {
+            return objectMapper.readTree(trimmed.substring(start, end + 1));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     @Transactional
     public DispatchDtos.TaskView createTask(String projectId, DispatchDtos.CreateTaskRequest request) {
         DispatchProjectEntity project = permission.requireProject(projectId);
@@ -423,7 +510,7 @@ public class DispatchService {
         validateDependencies(projectId, project.getTenantId(), null, dependsOn);
 
         DispatchTaskEntity task = new DispatchTaskEntity();
-        task.setId(Ids.next("dpt"));
+        task.setId(nextTaskId());
         task.setTenantId(project.getTenantId());
         task.setProjectId(projectId);
         task.setTitle(request.title().trim());

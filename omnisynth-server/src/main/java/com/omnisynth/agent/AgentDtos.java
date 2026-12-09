@@ -21,6 +21,8 @@ public final class AgentDtos {
             String domain,
             String group,
             String form,
+            /** 业务分类：通用智能体 / 专业智能体 */
+            String agentType,
             String owner,
             String priority,
             String status,
@@ -51,6 +53,8 @@ public final class AgentDtos {
             @Size(max = 80) String domain,
             @Size(max = 80) String group,
             @Size(max = 30) String form,
+            /** 业务分类：通用智能体 / 专业智能体，留空时由后端按业务域推断 */
+            @Size(max = 16) String agentType,
             @Size(max = 40) String owner,
             @Size(max = 4) String priority,
             @Size(max = 500) String description,
@@ -82,6 +86,8 @@ public final class AgentDtos {
             String domain,
             String group,
             String form,
+            /** 业务分类：通用智能体 / 专业智能体，留空时由后端按业务域推断 */
+            String agentType,
             String priority,
             String description,
             String prompt,

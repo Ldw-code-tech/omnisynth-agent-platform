@@ -74,6 +74,17 @@ public final class DispatchDtos {
             String nodeId) {
     }
 
+    /** 任务载荷解析请求：自然语言描述 + 可选标题与模型（为空时用平台默认模型） */
+    public record ParsePayloadRequest(
+            @NotBlank @Size(max = 4000) String text,
+            @Size(max = 200) String title,
+            String modelId) {
+    }
+
+    /** 任务载荷解析结果：结构化载荷 JSON、所用模型与解析摘要 */
+    public record PayloadParseResult(String payloadJson, String modelName, String summary) {
+    }
+
     /** 任务视图 */
     public record TaskView(
             String id, String projectId, String parentId, String title, String payloadJson,

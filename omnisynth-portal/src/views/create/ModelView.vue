@@ -75,7 +75,7 @@
         :loading="loading"
         :pagination="false"
         row-key="id"
-        :scroll="{ x: 1240 }"
+        :scroll="{ x: 1060 }"
         :row-selection="{ type: 'checkbox', showCheckedAll: true }"
         @selection-change="onSelectionChange"
       >
@@ -87,31 +87,15 @@
                 {{ record.name }}
                 <span v-if="record.baseUrl" class="chip primary custom-tag">自定义</span>
               </div>
-              <div class="tbl-sub">
-                {{ record.contextWindow || '未设置' }} 上下文
-                <template v-if="record.baseUrl"> · {{ record.apiKeyMasked || '密钥未配置' }}</template>
+              <div class="tbl-sub" v-if="record.baseUrl">
+                {{ record.apiKeyMasked || '密钥未配置' }}
               </div>
             </template>
           </a-table-column>
-          <a-table-column title="上下文" data-index="contextWindow" :width="80" />
           <a-table-column title="能力标签" :width="210">
             <template #cell="{ record }">
               <span v-for="cap in record.capabilities" :key="cap" class="chip primary cap-chip">{{
                 cap
-              }}</span>
-            </template>
-          </a-table-column>
-          <a-table-column title="私有化" :width="80">
-            <template #cell="{ record }">
-              <span class="chip" :class="record.privateDeploy ? 'purple' : ''">{{
-                record.privateDeploy ? '是' : '否'
-              }}</span>
-            </template>
-          </a-table-column>
-          <a-table-column title="合规标签" :width="120">
-            <template #cell="{ record }">
-              <span class="chip" :class="complianceClass(record.compliance)">{{
-                record.compliance
               }}</span>
             </template>
           </a-table-column>
@@ -132,10 +116,14 @@
               ><span class="mono">{{ record.avgLatency }} ms</span></template
             >
           </a-table-column>
-          <a-table-column title="操作" :width="240" fixed="right">
+          <a-table-column title="操作" :width="300" fixed="right">
             <template #cell="{ record }">
+              <a-button size="mini" @click="openEditModel(record)">
+                编辑
+              </a-button>
               <a-button
                 size="mini"
+                style="margin-left: 6px"
                 :loading="trialingId === record.id"
                 :disabled="record.status !== '启用'"
                 @click="runTrial(record)"
@@ -262,7 +250,7 @@
     <!-- 自定义模型接入：参照 Trae「添加模型」的信息结构，只采集地址、模型与密钥三要素 -->
     <a-modal
       v-model:visible="customVisible"
-      title="自定义模型"
+      :title="editingId ? '编辑模型配置' : '自定义模型'"
       :width="620"
       :footer="false"
       :mask-closable="false"
@@ -311,8 +299,12 @@
         </div>
 
         <div class="cm-row">
-          <div class="cm-label">API 密钥 <span class="req">*</span></div>
-          <a-input-password v-model="customForm.apiKey" placeholder="sk-..." allow-clear />
+          <div class="cm-label">API 密钥 <span v-if="!editingId" class="req">*</span></div>
+          <a-input-password
+            v-model="customForm.apiKey"
+            :placeholder="editingId ? '留空则保持原密钥不变' : 'sk-...'"
+            allow-clear
+          />
           <div class="field-hint">
             密钥使用 AES-256-GCM 加密存储，仅用于调用该模型，页面与接口均不回显明文。
           </div>
@@ -384,7 +376,7 @@
           <div class="cm-actions">
             <a-button @click="resetCustomForm">重置</a-button>
             <a-button :loading="testingCustom" @click="testCustomConnection">测试连通性</a-button>
-            <a-button type="primary" :loading="savingCustom" @click="submitCustomModel">添加模型</a-button>
+            <a-button type="primary" :loading="savingCustom" @click="submitCustomModel">{{ editingId ? '保存配置' : '添加模型' }}</a-button>
           </div>
         </div>
       </div>
@@ -403,7 +395,7 @@
  * 路由口径（P2-D）：内置模型统一经 LiteLLM 网关；自定义模型使用自身地址与密钥直连，
  *           即使平台网关处于 mock 模式也会真实调用该模型。
  */
-import { computed, h, onMounted, ref } from 'vue'
+import { computed, h, onMounted, onUnmounted, ref } from 'vue'
 import type { EChartsOption } from 'echarts'
 import { Message, Modal } from '@arco-design/web-vue'
 import {
@@ -471,6 +463,8 @@ const customForm = ref({
   contextWindowIn: '',
   contextWindowOut: '',
 })
+/** 编辑中的模型 ID：非空表示编辑模式（复用自定义接入弹窗），为空表示新增接入 */
+const editingId = ref('')
 
 /** 地址统一去掉尾部斜杠，与后端保存口径一致 */
 function normalizedBaseUrl() {
@@ -480,6 +474,20 @@ function normalizedBaseUrl() {
 /** 打开接入弹窗：清空上一次填写与测试结果 */
 function openCustomModel() {
   resetCustomForm()
+  customVisible.value = true
+}
+
+/** 打开编辑弹窗：回填模型当前配置，密钥不回显（仅掩码），留空表示沿用原密钥 */
+function openEditModel(record: ModelItem) {
+  resetCustomForm()
+  editingId.value = record.id
+  customForm.value.apiFormat = record.apiFormat || 'OpenAI'
+  customForm.value.baseUrl = record.baseUrl || ''
+  customForm.value.modelId = record.modelId || ''
+  customForm.value.name = record.name
+  customForm.value.modelSeries = record.modelSeries || ''
+  customForm.value.contextWindowIn = record.contextWindowIn || ''
+  customForm.value.contextWindowOut = record.contextWindowOut || ''
   customVisible.value = true
 }
 
@@ -494,6 +502,7 @@ function resetCustomForm() {
     contextWindowIn: '',
     contextWindowOut: '',
   })
+  editingId.value = ''
   advanced.value = false
   connectionResult.value = null
 }
@@ -512,7 +521,8 @@ function validateCustom(): boolean {
     Message.warning('请填写模型 ID')
     return false
   }
-  if (!customForm.value.apiKey.trim()) {
+  // API 密钥：新增接入必填；编辑模式留空表示沿用原密钥
+  if (!editingId.value && !customForm.value.apiKey.trim()) {
     Message.warning('请填写 API 密钥')
     return false
   }
@@ -522,6 +532,11 @@ function validateCustom(): boolean {
 /** 连通性测试：使用表单参数发起一次最小真实请求 */
 async function testCustomConnection() {
   if (!validateCustom()) return
+  // 编辑模式下原密钥不回显，测试需真实密钥，提示管理员填写后再测
+  if (editingId.value && !customForm.value.apiKey.trim()) {
+    Message.warning('编辑模式下请填写 API 密钥后再测试连通性')
+    return
+  }
   testingCustom.value = true
   connectionResult.value = null
   try {
@@ -543,11 +558,29 @@ async function testCustomConnection() {
   }
 }
 
-/** 提交接入：后端加密保存密钥并返回掩码 */
+/** 提交：新增接入后端加密保存密钥并返回掩码；编辑模式走增量更新，密钥留空沿用原密钥 */
 async function submitCustomModel() {
   if (!validateCustom()) return
   savingCustom.value = true
   try {
+    if (editingId.value) {
+      await runtime.updateModel(editingId.value, {
+        provider: '自定义',
+        name: customForm.value.name.trim() || undefined,
+        modelId: customForm.value.modelId.trim(),
+        apiFormat: customForm.value.apiFormat,
+        baseUrl: normalizedBaseUrl(),
+        // 密钥留空不传，后端沿用原密钥
+        apiKey: customForm.value.apiKey.trim() || undefined,
+        modelSeries: customForm.value.modelSeries || undefined,
+        contextWindowIn: customForm.value.contextWindowIn || undefined,
+        contextWindowOut: customForm.value.contextWindowOut || undefined,
+      })
+      models.value = await runtime.listModels()
+      customVisible.value = false
+      Message.success('模型配置已保存')
+      return
+    }
     await runtime.createModel({
       provider: '自定义',
       name: customForm.value.name.trim() || undefined,
@@ -564,7 +597,7 @@ async function submitCustomModel() {
     customVisible.value = false
     Message.success('自定义模型已接入')
   } catch (e) {
-    Message.error((e as Error).message || '接入失败')
+    Message.error((e as Error).message || (editingId.value ? '保存失败' : '接入失败'))
   } finally {
     savingCustom.value = false
   }
@@ -675,11 +708,6 @@ function statusClass(s: ModelItem['status']): string {
   return s === '启用' ? 'success' : s === '维护中' ? 'warning' : s === '已下线' ? 'danger' : ''
 }
 
-/** 合规标签配色：境内合规安全，需评估提示风险，境外模型标红提醒数据出境限制 */
-function complianceClass(c: ModelItem['compliance']): string {
-  return c === '境内' ? 'success' : c === '需评估' ? 'warning' : 'danger'
-}
-
 /** 图表：横向柱状图，按调用量升序排列，使最高值显示在顶部 */
 const callsOption = computed<EChartsOption>(() => {
   // 过滤零调用模型，避免空柱占位；升序后配合类目轴自下而上渲染，最高值落在顶部
@@ -760,6 +788,8 @@ async function runTrial(record: ModelItem) {
     Message.error((e as Error).message || '试跑失败')
   } finally {
     trialingId.value = ''
+    // 试跑本身就是一次真实调用，立即同步最新调用量与延迟
+    void refreshMetrics()
   }
 }
 
@@ -792,6 +822,20 @@ async function testConnection() {
 }
 
 // 首次进入拉取模型清单（含平台内置与自定义接入模型）
+// 今日调用与平均延迟来自后端 LlmModelEntity，每次真实模型调用由 recordOutcome 累计，
+// 页面通过轮询保持与后端实时同步；页面隐藏时暂停，回落前台立即刷新一次。
+let metricsTimer: number | undefined
+
+/** 静默刷新模型清单：只更新数据不触发表格 loading，避免轮询时闪烁 */
+async function refreshMetrics() {
+  if (document.visibilityState !== 'visible' || !serverMode.value) return
+  try {
+    models.value = await runtime.listModels()
+  } catch {
+    // 轮询失败不打断页面，等待下一轮重试
+  }
+}
+
 onMounted(async () => {
   try {
     serverMode.value = await runtimeAvailable()
@@ -808,6 +852,14 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
+  // 每 15 秒同步一次调用指标；标签页重新可见时立即刷新
+  metricsTimer = window.setInterval(refreshMetrics, 15000)
+  document.addEventListener('visibilitychange', refreshMetrics)
+})
+
+onUnmounted(() => {
+  if (metricsTimer) window.clearInterval(metricsTimer)
+  document.removeEventListener('visibilitychange', refreshMetrics)
 })
 </script>
 

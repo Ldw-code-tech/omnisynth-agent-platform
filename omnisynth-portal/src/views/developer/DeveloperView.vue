@@ -186,7 +186,11 @@
                     class="small muted" style="margin-left: 8px"
                   >待审批 · 我的工作 → 我的审批</span>
                   <template v-else-if="record.status === '灰度中'">
-                    <a-button size="mini" type="primary" style="margin-left: 6px" @click="changeAgentStatus(record, 'publish')">全量上线</a-button>
+                    <a-button
+                      size="mini" type="primary" style="margin-left: 6px"
+                      title="前置条件：审批通过进入灰度、灰度试运行无阻断问题、HITL 待确认事项已处理；与工作台「全量发布」等价"
+                      @click="changeAgentStatus(record, 'publish')"
+                    >全量上线</a-button>
                     <a-button size="mini" status="warning" style="margin-left: 6px" @click="changeAgentStatus(record, 'offline')">下线</a-button>
                   </template>
                   <a-button
@@ -416,6 +420,13 @@
       <a-form :model="agentForm" layout="vertical">
         <a-form-item label="智能体名称" required>
           <a-input v-model="agentForm.name" placeholder="例如：合同条款审查助手" allow-clear />
+        </a-form-item>
+        <a-form-item label="业务分类" required>
+          <a-select v-model="agentForm.agentType">
+            <a-option value="通用智能体">通用智能体（职能类 / 日常辅助）</a-option>
+            <a-option value="专业智能体">专业智能体（细分行业领域）</a-option>
+          </a-select>
+          <div class="small muted">合同 / 会议 / 财务 / 人力资源等职能场景选通用；细分行业领域选专业</div>
         </a-form-item>
         <div class="form-grid">
           <a-form-item label="业务域">
@@ -698,10 +709,10 @@ const MCP_STEPS = [
   { title: '发布上架', desc: '上架后工作流 tool 节点才可引用，网关持续限流、熔断与审计。' }
 ]
 const AGENT_STEPS = [
-  { title: '创建草稿', desc: '填写业务域、形态、负责人，绑定模型与工作流。' },
-  { title: '提交审核', desc: '草稿提交后进入待审核，由平台管理员复核能力与权限边界。' },
-  { title: '灰度发布', desc: '审核通过进入灰度，按流量观察成功率与人工确认情况。' },
-  { title: '全量上线', desc: '灰度指标达标后全量上线，出现在智能体广场供业务使用。' },
+  { title: '创建草稿', desc: '填写业务域、业务分类（通用/专业）、形态、负责人，绑定模型与工作流。' },
+  { title: '提交审核', desc: '草稿提交后进入待审核，由平台管理员在「我的工作 → 我的审批」复核能力与权限边界。' },
+  { title: '灰度发布', desc: '审批通过后自动进入灰度，按流量观察成功率与人工确认情况；灰度中仅支持全量上线或下线。' },
+  { title: '全量上线', desc: '灰度试运行无阻断问题后，点击本页「全量上线」或工作台「全量发布」转为已上线；转态后门户与控制台数量同步更新。' },
   { title: '下线治理', desc: '版本迭代或风险处置时可下线，重新编辑后再次走审核流程。' }
 ]
 const MCP_SECURITY = [
@@ -1148,6 +1159,7 @@ function removeTool(tool: McpToolView) {
 const agentVisible = ref(false)
 const agentForm = ref({
   name: '', domain: '会议全流程智能保障', group: '会议管理', form: '内容生成型' as AgentForm,
+  agentType: '通用智能体' as Agent['agentType'],
   owner: user.name || '', priority: 'P1' as Priority, modelId: '', workflowId: '',
   description: '', hitl: false
 })
@@ -1155,6 +1167,7 @@ const agentForm = ref({
 function openAgentCreate() {
   Object.assign(agentForm.value, {
     name: '', domain: '会议全流程智能保障', group: '会议管理', form: '内容生成型',
+    agentType: '通用智能体',
     owner: user.name || '', priority: 'P1', modelId: '', workflowId: '', description: '', hitl: false
   })
   agentVisible.value = true
@@ -1172,6 +1185,7 @@ async function submitAgent(): Promise<boolean> {
       domain: agentForm.value.domain.trim() || '其他',
       group: agentForm.value.group.trim() || '默认',
       form: agentForm.value.form,
+      agentType: agentForm.value.agentType,
       owner: agentForm.value.owner.trim() || user.name || '开发者',
       priority: agentForm.value.priority,
       description: agentForm.value.description.trim() || '第三方接入智能体',
@@ -1190,6 +1204,22 @@ async function submitAgent(): Promise<boolean> {
 }
 
 async function changeAgentStatus(agent: Agent, action: 'submit' | 'publish' | 'offline') {
+  // 全量上线与工作台「全量发布」等价：发布前显式确认条件，避免灰度验证未完成就放量
+  if (action === 'publish') {
+    Modal.confirm({
+      title: '全量上线',
+      content: `确认将「${agent.name}」从灰度中转为已上线？前置条件：审批已通过并进入灰度；灰度试运行无阻断问题；HITL 待确认事项已处理。发布后门户与控制台上线数量同步更新。`,
+      okText: '全量上线',
+      cancelText: '取消',
+      onOk: () => applyAgentStatus(agent, action)
+    })
+    return
+  }
+  await applyAgentStatus(agent, action)
+}
+
+/** 实际调用状态流转接口并更新本地列表 */
+async function applyAgentStatus(agent: Agent, action: 'submit' | 'publish' | 'offline') {
   try {
     const updated = await api.changeAgentStatus(agent.id, action)
     const index = agents.value.findIndex(a => a.id === agent.id)

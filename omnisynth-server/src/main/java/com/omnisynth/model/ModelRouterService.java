@@ -159,6 +159,104 @@ public class ModelRouterService {
         return toView(model);
     }
 
+    /**
+     * 修改已接入模型的配置。
+     *
+     * <p>字段级增量更新：请求中为 null / 空白的字段保持原配置不变；
+     * API 密钥留空表示沿用原密钥，重新填写则覆盖加密存储；
+     * 修改模型 ID 时校验全局唯一（排除自身）。每次修改写审计留痕。</p>
+     */
+    @Transactional
+    public ModelDtos.ModelView update(String id, ModelDtos.ModelUpdateRequest request) {
+        if (request == null) {
+            throw BizException.badRequest("修改参数不能为空");
+        }
+        LlmModelEntity model = modelRepository.findById(id)
+                .orElseThrow(() -> BizException.notFound("模型不存在：" + id));
+
+        // 模型 ID：非空才更新，且不得与其他模型重复
+        String modelId = trim(request.modelId());
+        if (!modelId.isBlank() && !modelId.equals(model.getModelId())
+                && modelRepository.findByModelId(modelId).isPresent()) {
+            throw BizException.badRequest("模型 ID「" + modelId + "」已存在");
+        }
+        if (!modelId.isBlank()) {
+            model.setModelId(modelId);
+        }
+        // 请求地址：非空才更新（统一去尾部斜杠）
+        String baseUrl = normalizeBaseUrl(request.baseUrl());
+        if (!baseUrl.isBlank()) {
+            model.setBaseUrl(baseUrl);
+        }
+        // API 密钥：留空沿用原密钥，填写则重新加密落库
+        String apiKey = trim(request.apiKey());
+        if (!apiKey.isBlank()) {
+            model.setApiKeyCipher(apiKeyCipher.encrypt(apiKey));
+        }
+        // 展示名称：非空才更新，超长直接拒绝（与接入口径一致）
+        String name = trim(request.name());
+        if (!name.isBlank()) {
+            if (name.length() > 64) {
+                throw BizException.badRequest("模型展示名称不能超过 64 个字符");
+            }
+            model.setName(name);
+        }
+        // 其余配置：非空才更新
+        String apiFormat = trim(request.apiFormat());
+        if (!apiFormat.isBlank()) {
+            model.setApiFormat(apiFormat);
+        }
+        String provider = trim(request.provider());
+        if (!provider.isBlank()) {
+            model.setProvider(provider);
+        }
+        String modelSeries = trim(request.modelSeries());
+        if (!modelSeries.isBlank()) {
+            model.setModelSeries(modelSeries);
+        }
+        String ctxIn = trim(request.contextWindowIn());
+        if (!ctxIn.isBlank()) {
+            model.setContextWindowIn(ctxIn);
+        }
+        String ctxOut = trim(request.contextWindowOut());
+        if (!ctxOut.isBlank()) {
+            model.setContextWindowOut(ctxOut);
+        }
+        if (request.capabilities() != null && !request.capabilities().isEmpty()) {
+            model.setCapabilities(String.join(",", request.capabilities()));
+        }
+        if (request.priceIn() != null) {
+            model.setPriceIn(Math.max(0, request.priceIn()));
+        }
+        if (request.priceOut() != null) {
+            model.setPriceOut(Math.max(0, request.priceOut()));
+        }
+        if (request.privateDeploy() != null) {
+            model.setPrivateDeploy(request.privateDeploy());
+        }
+        String compliance = trim(request.compliance());
+        if (!compliance.isBlank()) {
+            model.setCompliance(compliance);
+        }
+        if (request.priority() != null) {
+            model.setPriority(request.priority());
+        }
+        if (request.fallbackModelId() != null) {
+            model.setFallbackModelId(trim(request.fallbackModelId()).isBlank()
+                    ? null : request.fallbackModelId().trim());
+        }
+        if (request.tokenQuota() != null) {
+            model.setTokenQuota(Math.max(0, request.tokenQuota()));
+        }
+        // 上下文展示串随入/出窗口联动重算
+        model.setContextWindow(displayContext(model.getContextWindowIn(), model.getContextWindowOut()));
+        model.setUpdatedAt(LocalDateTime.now());
+        modelRepository.save(model);
+        auditService.success("修改模型配置", model.getName(), "模型",
+                model.getProvider() + " · " + model.getModelId());
+        return toView(model);
+    }
+
     /** 删除模型：平台内置与自定义模型均可移除，删除后不再参与路由 */
     @Transactional
     public List<ModelDtos.ModelView> delete(String id) {

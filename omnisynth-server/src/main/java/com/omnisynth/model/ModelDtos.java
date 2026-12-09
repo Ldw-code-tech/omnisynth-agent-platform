@@ -92,6 +92,31 @@ public final class ModelDtos {
     ) {
     }
 
+    /**
+     * 已接入模型的配置修改请求：全部字段可选，空值表示保持原配置不变；
+     * apiKey 留空表示沿用原密钥（密钥明文仍不回传、不回显）。
+     */
+    public record ModelUpdateRequest(
+            String provider,
+            String name,
+            String modelId,
+            String apiFormat,
+            String baseUrl,
+            String apiKey,
+            String modelSeries,
+            String contextWindowIn,
+            String contextWindowOut,
+            List<String> capabilities,
+            Double priceIn,
+            Double priceOut,
+            Boolean privateDeploy,
+            String compliance,
+            Integer priority,
+            String fallbackModelId,
+            Long tokenQuota
+    ) {
+    }
+
     /** 接入前连通性测试请求 */
     public record ModelConnectionRequest(
             String baseUrl,

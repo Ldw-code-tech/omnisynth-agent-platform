@@ -13,7 +13,7 @@ import { api, dispatchApi } from '@/api'
 import AgentAvatar from '@/components/avatar/AgentAvatar.vue'
 import type {
   DispatchAgentOption, DispatchEventView, DispatchGoalStage, DispatchMemberView,
-  DispatchProjectAgentView, DispatchProjectView, DispatchTaskView, User, Workflow
+  DispatchProjectAgentView, DispatchProjectView, DispatchTaskView, ModelItem, User, Workflow
 } from '@/types'
 
 const route = useRoute()
@@ -26,6 +26,7 @@ const projectAgents = ref<DispatchProjectAgentView[]>([])
 const tasks = ref<DispatchTaskView[]>([])
 const users = ref<User[]>([])
 const workflows = ref<Workflow[]>([])
+const models = ref<ModelItem[]>([])
 const squareAgents = ref<DispatchAgentOption[]>([])
 const recentEvents = ref<DispatchEventView[]>([])
 const loading = ref(false)
@@ -45,9 +46,9 @@ const agentPickId = ref('')
 const agentForm = reactive({ roleName: '', responsibility: '' })
 /** 目标阶段验收表单 */
 const stageForm = reactive({ stage: '', evidence: '', opinion: '' })
-/** 创建任务表单 */
+/** 创建任务表单（taskDesc 为任务描述，点击确定后自动经大模型解析生成载荷） */
 const taskForm = reactive({
-  title: '', payloadJson: '', mode: 'ROLE' as 'ROLE' | 'DAG',
+  title: '', taskDesc: '', modelId: '', mode: 'ROLE' as 'ROLE' | 'DAG',
   assigneeType: 'USER' as 'USER' | 'AGENT', assigneeId: '', roleCode: '',
   dependsOn: [] as string[], workflowId: '', nodeId: ''
 })
@@ -95,14 +96,15 @@ function statusColor(status: string): string {
 async function loadAll() {
   if (!projectId.value) return
   loading.value = true
-  const [p, m, a, t, u, w, s] = await Promise.allSettled([
+  const [p, m, a, t, u, w, s, md] = await Promise.allSettled([
     dispatchApi.getProject(projectId.value),
     dispatchApi.listMembers(projectId.value),
     dispatchApi.listProjectAgents(projectId.value),
     dispatchApi.listTasks(projectId.value),
     api.listUsers(),
     api.listWorkflows(),
-    dispatchApi.agents()
+    dispatchApi.agents(),
+    api.listModels()
   ])
   if (p.status === 'fulfilled') project.value = p.value
   else Message.error(`项目详情加载失败：${errorText(p.reason)}`)
@@ -113,6 +115,8 @@ async function loadAll() {
   if (w.status === 'fulfilled') workflows.value = w.value || []
   if (s.status === 'fulfilled') squareAgents.value = s.value || []
   else Message.error(`广场智能体加载失败：${errorText(s.reason)}`)
+  // 模型列表加载失败不阻塞页面，仅影响 AI 解析时的可选模型（为空走后端默认模型）
+  if (md.status === 'fulfilled') models.value = (md.value || []).filter(mo => mo.status === '启用')
   loading.value = false
   await loadRecentEvents()
 }
@@ -256,7 +260,8 @@ const nodeOptions = computed(() => {
 })
 function openTaskModal() {
   taskForm.title = ''
-  taskForm.payloadJson = ''
+  taskForm.taskDesc = ''
+  taskForm.modelId = ''
   taskForm.mode = 'ROLE'
   taskForm.assigneeType = 'USER'
   taskForm.assigneeId = ''
@@ -267,19 +272,36 @@ function openTaskModal() {
   taskVisible.value = true
 }
 
-/** 创建 ROLE / DAG 任务，payloadJson 必须是合法 JSON */
+/**
+ * 创建 ROLE / DAG 任务：点击确定后自动调用大模型解析任务描述生成结构化载荷
+ * （前端不展示、不手动编辑载荷）；解析失败中止创建并提示原因；
+ * 描述留空时以空载荷创建。
+ */
 async function submitTask() {
   if (!taskForm.title.trim()) { Message.warning('请填写任务标题'); return }
   if (!taskForm.assigneeId) { Message.warning('请选择任务负责人'); return }
   if (taskForm.mode === 'DAG' && !taskForm.workflowId) { Message.warning('DAG 任务必须选择工作流'); return }
-  if (taskForm.payloadJson.trim()) {
-    try { JSON.parse(taskForm.payloadJson) } catch { Message.error('任务载荷必须是合法 JSON'); return }
-  }
   saving.value = true
+  // 自动解析：任务描述 → 已接入模型 → 结构化载荷
+  let payloadJson = '{}'
+  if (taskForm.taskDesc.trim()) {
+    try {
+      const parsed = await dispatchApi.parseTaskPayload({
+        text: taskForm.taskDesc.trim(),
+        title: taskForm.title.trim(),
+        modelId: taskForm.modelId || undefined
+      })
+      payloadJson = parsed.payloadJson
+    } catch (error) {
+      Message.error(`任务解析失败：${errorText(error)}`)
+      saving.value = false
+      return
+    }
+  }
   try {
     await dispatchApi.createTask(projectId.value, {
       title: taskForm.title.trim(),
-      payloadJson: taskForm.payloadJson.trim() || '{}',
+      payloadJson,
       mode: taskForm.mode,
       assigneeType: taskForm.assigneeType,
       assigneeId: taskForm.assigneeId,
@@ -315,11 +337,11 @@ onMounted(loadAll)
   <div class="dispatch-project page">
     <header class="page-head">
       <div class="head-left">
-        <a-button size="small" type="text" @click="router.push('/dispatch')"><template #icon><IconArrowLeft /></template>返回列表</a-button>
         <h1>{{ project?.name || '项目台' }}</h1>
         <p class="muted">{{ project?.description || '暂无项目描述' }}</p>
       </div>
       <div class="head-actions">
+        <a-button size="small" @click="router.push('/dispatch')"><template #icon><IconArrowLeft /></template>返回列表</a-button>
         <a-button size="small" @click="loadAll"><template #icon><IconRefresh /></template>刷新</a-button>
         <a-button size="small" @click="openMemberModal">邀请同事</a-button>
         <a-button size="small" @click="openAgentModal"><template #icon><IconPlus /></template>加入智能体</a-button>
@@ -396,10 +418,10 @@ onMounted(loadAll)
           <div class="section-h"><b>任务板</b><span class="muted small">共 {{ tasks.length }} 个任务</span></div>
           <div v-if="tasks.length" class="task-table">
             <div v-for="t in tasks" :key="t.id" class="task-row" @click="openTask(t.id)">
-              <span class="task-id">{{ t.id }}</span>
+              <span class="task-id" :title="t.id">{{ t.id }}</span>
               <div class="task-main">
-                <b>{{ t.title }}</b>
-                <p class="muted small">{{ t.mode }} · {{ t.assigneeType }} · {{ t.assigneeName || t.assigneeId }} · {{ t.roleCode || '未设角色' }}</p>
+                <b :title="t.title">{{ t.title }}</b>
+                <p class="muted small" :title="`${t.mode} · ${t.assigneeType} · ${t.assigneeName || t.assigneeId} · ${t.roleCode || '未设角色'}`">{{ t.mode }} · {{ t.assigneeType }} · {{ t.assigneeName || t.assigneeId }} · {{ t.roleCode || '未设角色' }}</p>
               </div>
               <div class="task-deps">
                 <span v-if="t.dependsOn?.length" class="muted small">依赖 {{ t.dependsOn.length }}</span>
@@ -476,7 +498,7 @@ onMounted(loadAll)
     <!-- 创建任务 -->
     <a-modal v-model:visible="taskVisible" title="创建调度任务" :width="620" :confirm-loading="saving" @ok="submitTask">
       <a-form layout="vertical" :model="taskForm">
-        <a-form-item label="任务标题" required><a-input v-model="taskForm.title" placeholder="例如：整理竞品资料并生成摘要" /></a-form-item>
+        <a-form-item label="任务标题" required><a-input v-model="taskForm.title" placeholder="任务标题" /></a-form-item>
         <a-form-item label="任务模式">
           <a-radio-group v-model="taskForm.mode">
             <a-radio value="ROLE">ROLE · 角色分工</a-radio>
@@ -494,7 +516,7 @@ onMounted(loadAll)
             <a-option v-for="opt in assigneeOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</a-option>
           </a-select>
         </a-form-item>
-        <a-form-item label="角色编码"><a-input v-model="taskForm.roleCode" placeholder="如：researcher" /></a-form-item>
+        <a-form-item label="角色编码"><a-input v-model="taskForm.roleCode" placeholder="角色编码" /></a-form-item>
         <template v-if="taskForm.mode === 'DAG'">
           <a-form-item label="工作流" required>
             <a-select v-model="taskForm.workflowId" placeholder="选择工作流" style="width: 100%" @change="taskForm.nodeId = ''">
@@ -512,7 +534,14 @@ onMounted(loadAll)
             <a-option v-for="t in tasks" :key="t.id" :value="t.id">{{ t.title }}</a-option>
           </a-select>
         </a-form-item>
-        <a-form-item label="任务载荷 JSON"><a-textarea v-model="taskForm.payloadJson" placeholder='{"topic":"..."}' :auto-size="{ minRows: 2, maxRows: 4 }" /></a-form-item>
+        <a-form-item label="任务描述">
+          <a-textarea v-model="taskForm.taskDesc" :auto-size="{ minRows: 3, maxRows: 6 }" />
+        </a-form-item>
+        <a-form-item label="AI 解析模型">
+          <a-select v-model="taskForm.modelId" placeholder="平台默认模型" allow-clear>
+            <a-option v-for="mo in models" :key="mo.id" :value="mo.id">{{ mo.name }}</a-option>
+          </a-select>
+        </a-form-item>
       </a-form>
     </a-modal>
   </div>
@@ -547,12 +576,15 @@ onMounted(loadAll)
 .agent-title { display: flex; align-items: center; gap: 8px; }
 .agent-info p { margin: 5px 0; line-height: 1.5; }
 .tags { display: flex; flex-wrap: wrap; gap: 4px; }
-.task-row { display: flex; align-items: center; gap: 12px; padding: 11px 4px; border-bottom: 1px dashed #eef1f6; cursor: pointer; }
+.task-row { display: flex; align-items: center; gap: 12px; padding: 11px 8px; border-bottom: 1px dashed #eef1f6; cursor: pointer; }
 .task-row:hover { background: #fafcff; }
 .task-row:last-child { border-bottom: none; }
-.task-id { font-size: 11px; color: #96a0b0; width: 72px; flex: none; }
-.task-main { flex: 1; min-width: 0; }
-.task-main p { margin: 4px 0 0; }
+.task-id { flex: 0 0 136px; max-width: 136px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: #96a0b0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.task-main { flex: 1 1 auto; min-width: 0; }
+.task-main b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-main p { margin: 4px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-deps { flex: none; }
+.task-row > .arco-tag, .task-row > .arco-btn, .task-row > svg { flex: none; }
 .event-list { max-height: 320px; overflow: auto; }
 .event-row { display: flex; align-items: flex-start; gap: 10px; padding: 9px 0; border-bottom: 1px dashed #eef1f6; cursor: pointer; }
 .event-row:last-child { border-bottom: none; }

@@ -177,18 +177,18 @@ onMounted(loadAll)
   <div class="dispatch-bind page">
     <header class="page-head">
       <div>
-        <a-button
-          size="small" type="text"
-          @click="dispatchTaskId ? router.push(`/dispatch/${projectId}/task/${dispatchTaskId}`) : router.push(`/dispatch/${projectId}`)"
-        >
-          <template #icon><IconArrowLeft /></template>返回{{ dispatchTaskId ? '任务详情' : '项目台' }}
-        </a-button>
         <h1>工作流节点绑定</h1>
         <p class="muted small">
           项目 {{ projectId }} · 工作流 {{ workflowId }}<template v-if="dispatchTaskId"> · 调度任务 {{ dispatchTaskId }}</template>
         </p>
       </div>
       <div class="head-actions">
+        <a-button
+          size="small"
+          @click="dispatchTaskId ? router.push(`/dispatch/${projectId}/task/${dispatchTaskId}`) : router.push(`/dispatch/${projectId}`)"
+        >
+          <template #icon><IconArrowLeft /></template>返回{{ dispatchTaskId ? '任务详情' : '项目台' }}
+        </a-button>
         <a-button size="small" @click="loadAll"><template #icon><IconRefresh /></template>刷新</a-button>
         <a-button size="small" @click="router.push({ path: `/create/workflows/${workflowId}`, query: { dispatchTaskId, projectId, workflowId } })">
           打开完整编辑器

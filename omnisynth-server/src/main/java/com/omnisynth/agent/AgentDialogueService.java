@@ -138,8 +138,11 @@ public class AgentDialogueService {
         }
         String description = cut(text(node.path("description"), ""), 500);
         String prompt = text(node.path("prompt"), "");
+        // 对话草稿未显式选择分类时，按业务域/场景组/名称推断，与表单创建使用同一口径
+        String agentType = AgentCategory.resolve(
+                text(node.path("agentType"), ""), domain, group, name);
         return new AgentDtos.DialogueDraft(
-                name, domain, group, form, priority, description, prompt,
+                name, domain, group, form, agentType, priority, description, prompt,
                 strings(node.path("capabilities"), 6),
                 strings(node.path("tools"), 8),
                 node.path("hitl").asBoolean(false));

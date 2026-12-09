@@ -162,7 +162,7 @@
  * 数据来源：api.metrics / listHitl / listApprovals / listAnnouncements / topAgents。
  * 说明：指标与公告来自后端接口，组件只做聚合与展示，不承担统计计算。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   IconApps, IconBook, IconBranch, IconCheckCircle, IconCloud, IconLink,
@@ -233,6 +233,9 @@ const quickLinks = computed(() => {
   return user.canAccess('create') ? list : list.slice(0, 2)
 })
 
+/** 统计轮询句柄：与门户共用 /v1/agents/stats，保证上线数量同步 */
+let metricsTimer: number | undefined
+
 /** 首屏加载：指标、待办、公告与高价值智能体并行拉取 */
 onMounted(async () => {
   const [aggregate, pendingHitl, pendingApprovals, notices, top] = await Promise.all([
@@ -247,6 +250,18 @@ onMounted(async () => {
   approvals.value = pendingApprovals
   announcements.value = notices.slice(0, 3)
   topAgents.value = top
+  // 控制台发布/下线智能体后，每 30 秒与门户同步一次统计数字
+  metricsTimer = window.setInterval(async () => {
+    try {
+      metrics.value = await api.metrics()
+    } catch {
+      // 轮询失败保留上一帧数据
+    }
+  }, 30_000)
+})
+
+onBeforeUnmount(() => {
+  if (metricsTimer !== undefined) window.clearInterval(metricsTimer)
 })
 </script>
 

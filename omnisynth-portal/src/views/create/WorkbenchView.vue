@@ -46,6 +46,15 @@
         已提交审核，等待平台管理员在「我的工作 → 我的审批」处理；审核通过后进入灰度，驳回则退回草稿。
       </div>
 
+      <!-- 灰度状态提示：明确全量发布的条件与操作入口 -->
+      <div v-if="agent.status === '灰度中'" class="notice info">
+        <icon-info-circle />
+        <div>
+          <b>灰度中 → 已上线</b>：需先由审批中心审核通过进入灰度；灰度试运行期间请确认调用成功率、HITL 人工确认事项无阻断问题。
+          操作入口：本页右上角「全量发布」，或「开发者中心 → 智能体接入 → 全量上线」。发布后门户与控制台上线数量同步更新；如需回退可点击「下线」。
+        </div>
+      </div>
+
       <!-- 高风险提示：含高风险动作的智能体在运行链路中强制插入 HITL -->
       <div v-if="agent.hitl" class="notice warn">
         <icon-safe />
@@ -371,7 +380,7 @@
  * 后续接口：getAgent 替换为 GET /api/v1/agents/:id；模型/工具/知识库/工作流为只读资源；
  *          保存草稿 → PUT /api/v1/agents/:id/draft；试运行 → POST /api/v1/agents/:id/debug。
  */
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, h, onMounted, reactive, ref } from 'vue'
 import type { Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Message, Modal } from '@arco-design/web-vue'
@@ -596,14 +605,29 @@ async function submitReview() {
 }
 
 /** 全量发布：仅审批通过进入灰度后可操作 */
-async function publishAgent() {
+/** 全量发布：仅审批通过进入灰度后可操作，发布前明确告知上线条件 */
+function publishAgent() {
   if (!agent.value) return
-  try {
-    agent.value = await api.changeAgentStatus(agent.value.id, 'publish')
-    Message.success('已全量发布上线')
-  } catch (error) {
-    Message.error((error as Error).message || '发布失败')
-  }
+  const current = agent.value
+  Modal.confirm({
+    title: '全量发布上线',
+    content: () =>
+      h('div', { style: 'line-height:1.8' }, [
+        h('div', `确认将「${current.name}」从灰度中转为已上线？`),
+        h('div', '前置条件：①审批中心已审核通过并进入灰度；②灰度试运行无阻断问题；③HITL 待确认事项已处理。'),
+        h('div', '发布后门户与控制台的上线数量将同步更新，后续可在工作台下线。')
+      ]),
+    okText: '全量发布',
+    cancelText: '取消',
+    onOk: async () => {
+      try {
+        agent.value = await api.changeAgentStatus(current.id, 'publish')
+        Message.success('已全量发布上线，门户与控制台数量已同步')
+      } catch (error) {
+        Message.error((error as Error).message || '发布失败')
+      }
+    }
+  })
 }
 
 /** 下线：灰度中 / 已上线可操作，下线后才能继续编辑 */

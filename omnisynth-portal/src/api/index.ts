@@ -15,7 +15,8 @@ import type {
   MenuConfigItem,
   DispatchAgentOption, DispatchProjectView, DispatchMemberView, DispatchProjectAgentView,
   DispatchTaskView, DispatchEventView, DispatchNodeBindingView, DispatchNodeBindingItem,
-  DispatchSaveProjectRequest, DispatchAddAgentRequest, DispatchCreateTaskRequest, DispatchRunResult
+  DispatchSaveProjectRequest, DispatchAddAgentRequest, DispatchCreateTaskRequest, DispatchRunResult,
+  DispatchParsePayloadRequest, DispatchPayloadParseResult
 } from '@/types'
 import { ApiError, request, setToken } from './http'
 
@@ -40,6 +41,7 @@ interface BackendAgent {
   domain: string
   group: string
   form: string
+  agentType?: string
   owner: string
   priority: string
   status: string
@@ -296,6 +298,7 @@ export interface AgentDialogueDraft {
   domain: string
   group: string
   form: string
+  agentType: string
   priority: string
   description: string
   prompt: string
@@ -532,6 +535,7 @@ function toAgent(row: BackendAgent): Agent {
     domain: row.domain,
     group: row.group,
     form: row.form as Agent['form'],
+    agentType: (row.agentType as Agent['agentType']) || '通用智能体',
     owner: row.owner,
     priority: row.priority as Priority,
     status: row.status as LifecycleStatus,
@@ -563,6 +567,7 @@ function toAgentRequest(payload: Partial<Agent> & {
     domain: payload.domain,
     group: payload.group,
     form: payload.form,
+    agentType: payload.agentType,
     owner: payload.owner,
     priority: payload.priority,
     description: payload.description,
@@ -1807,14 +1812,14 @@ export const dispatchApi = {
     return request<DispatchProjectView[]>('/v1/dispatch/projects')
   },
   createProject(body: DispatchSaveProjectRequest) {
-    return request<DispatchProjectView>('/v1/dispatch/projects', { method: 'POST', body: JSON.stringify(body) })
+    return request<DispatchProjectView>('/v1/dispatch/projects', { method: 'POST', body })
   },
   getProject(id: string) {
     return request<DispatchProjectView>(`/v1/dispatch/projects/${encodeURIComponent(id)}`)
   },
   updateProject(id: string, body: DispatchSaveProjectRequest) {
     return request<DispatchProjectView>(`/v1/dispatch/projects/${encodeURIComponent(id)}`, {
-      method: 'PUT', body: JSON.stringify(body)
+      method: 'PUT', body
     })
   },
 
@@ -1824,7 +1829,7 @@ export const dispatchApi = {
   },
   saveMembers(projectId: string, body: { userIds: string[]; role: 'member' | 'observer' }) {
     return request<DispatchMemberView[]>(`/v1/dispatch/projects/${encodeURIComponent(projectId)}/members`, {
-      method: 'PUT', body: JSON.stringify(body)
+      method: 'PUT', body
     })
   },
 
@@ -1834,7 +1839,7 @@ export const dispatchApi = {
   },
   addProjectAgent(projectId: string, body: DispatchAddAgentRequest) {
     return request<DispatchProjectAgentView[]>(`/v1/dispatch/projects/${encodeURIComponent(projectId)}/agents`, {
-      method: 'POST', body: JSON.stringify(body)
+      method: 'POST', body
     })
   },
   removeProjectAgent(projectId: string, agentId: string) {
@@ -1848,7 +1853,7 @@ export const dispatchApi = {
   acceptStage(projectId: string, body: { stage: string; evidence: string; opinion?: string }) {
     return request<DispatchProjectView>(
       `/v1/dispatch/projects/${encodeURIComponent(projectId)}/goals/stages/accept`,
-      { method: 'POST', body: JSON.stringify(body) }
+      { method: 'POST', body }
     )
   },
 
@@ -1856,9 +1861,13 @@ export const dispatchApi = {
   listTasks(projectId: string) {
     return request<DispatchTaskView[]>(`/v1/dispatch/projects/${encodeURIComponent(projectId)}/tasks`)
   },
+  /** 任务载荷 AI 解析：自然语言描述交给已接入大模型，产出结构化 JSON 载荷 */
+  parseTaskPayload(body: DispatchParsePayloadRequest) {
+    return request<DispatchPayloadParseResult>('/v1/dispatch/tasks/parse-payload', { method: 'POST', body })
+  },
   createTask(projectId: string, body: DispatchCreateTaskRequest) {
     return request<DispatchTaskView>(`/v1/dispatch/projects/${encodeURIComponent(projectId)}/tasks`, {
-      method: 'POST', body: JSON.stringify(body)
+      method: 'POST', body
     })
   },
   getTask(taskId: string) {
@@ -1866,17 +1875,17 @@ export const dispatchApi = {
   },
   transition(taskId: string, body: { status: string; opinion?: string }) {
     return request<DispatchTaskView>(`/v1/dispatch/tasks/${encodeURIComponent(taskId)}/transition`, {
-      method: 'PUT', body: JSON.stringify(body)
+      method: 'PUT', body
     })
   },
   delegate(taskId: string, body: { assigneeType: 'USER' | 'AGENT'; assigneeId: string; content?: string }) {
     return request<DispatchTaskView>(`/v1/dispatch/tasks/${encodeURIComponent(taskId)}/delegate`, {
-      method: 'POST', body: JSON.stringify(body)
+      method: 'POST', body
     })
   },
   comment(taskId: string, body: { content: string; visibility: 'GROUP' | 'DIRECT'; mentions: string[] }) {
     return request<DispatchEventView>(`/v1/dispatch/tasks/${encodeURIComponent(taskId)}/comment`, {
-      method: 'POST', body: JSON.stringify(body)
+      method: 'POST', body
     })
   },
   events(taskId: string) {
@@ -1884,7 +1893,7 @@ export const dispatchApi = {
   },
   acceptTask(taskId: string, body: { evidence: string; opinion?: string }) {
     return request<DispatchTaskView>(`/v1/dispatch/tasks/${encodeURIComponent(taskId)}/accept`, {
-      method: 'POST', body: JSON.stringify(body)
+      method: 'POST', body
     })
   },
   runTask(taskId: string) {
@@ -1901,7 +1910,7 @@ export const dispatchApi = {
   saveNodeBindings(projectId: string, workflowId: string, bindings: DispatchNodeBindingItem[]) {
     return request<DispatchNodeBindingView[]>(
       `/v1/dispatch/projects/${encodeURIComponent(projectId)}/node-bindings`,
-      { method: 'PUT', body: JSON.stringify({ workflowId, bindings }) }
+      { method: 'PUT', body: { workflowId, bindings } }
     )
   }
 }

@@ -316,6 +316,10 @@ export const runtime = {
   createModel(payload: CustomModelPayload) {
     return request<ModelItem>('/v1/models', { method: 'POST', body: payload })
   },
+  /** 修改已接入模型配置：字段级增量更新，apiKey 留空沿用原密钥 */
+  updateModel(id: string, payload: Partial<CustomModelPayload>) {
+    return request<ModelItem>(`/v1/models/${encodeURIComponent(id)}`, { method: 'PUT', body: payload })
+  },
 
   /** 删除自定义接入模型 */
   deleteModel(id: string) {

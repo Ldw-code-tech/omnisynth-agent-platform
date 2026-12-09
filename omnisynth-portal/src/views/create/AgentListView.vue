@@ -52,6 +52,9 @@
         <a-select v-model="filter.form" placeholder="全部形态" allow-clear style="width: 150px">
           <a-option v-for="f in FORMS" :key="f" :value="f">{{ f }}</a-option>
         </a-select>
+        <a-select v-model="filter.type" placeholder="全部类型" allow-clear style="width: 150px">
+          <a-option v-for="t in AGENT_TYPES" :key="t" :value="t">{{ t }}</a-option>
+        </a-select>
         <a-select v-model="filter.status" placeholder="全部状态" allow-clear style="width: 130px">
           <a-option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</a-option>
         </a-select>
@@ -81,6 +84,7 @@
         <p class="desc">{{ a.description }}</p>
         <div class="tags">
           <span class="chip primary">{{ a.form }}</span>
+          <span class="chip success">{{ a.agentType }}</span>
           <span class="chip" :class="a.priority === 'P0' ? 'danger' : ''">{{ a.priority }}</span>
           <span v-if="a.hitl" class="chip danger">强制 HITL</span>
           <span class="chip">{{ a.version }}</span>
@@ -96,7 +100,7 @@
 
     <!-- 表格视图 -->
     <div v-else class="panel mt16">
-      <a-table :data="paged" :pagination="false" :loading="loading" row-key="id" :scroll="{ x: 1180 }">
+      <a-table :data="paged" :pagination="false" :loading="loading" row-key="id" :scroll="{ x: 1280 }">
         <template #columns>
           <a-table-column title="名称 / 简介" :width="280">
             <template #cell="{ record }">
@@ -113,6 +117,11 @@
           <a-table-column title="形态" :width="110">
             <template #cell="{ record }">
               <span class="chip primary">{{ record.form }}</span>
+            </template>
+          </a-table-column>
+          <a-table-column title="类型" :width="110">
+            <template #cell="{ record }">
+              <span class="chip success">{{ record.agentType }}</span>
             </template>
           </a-table-column>
           <a-table-column title="优先级" :width="80">
@@ -168,6 +177,12 @@
           <a-form :model="form" layout="vertical">
             <a-form-item label="智能体名称" required>
               <a-input v-model="form.name" placeholder="例如：会议通知提醒与回执催办" />
+            </a-form-item>
+            <a-form-item label="智能体类型" required>
+              <a-select v-model="form.agentType">
+                <a-option v-for="t in AGENT_TYPES" :key="t" :value="t">{{ t }}</a-option>
+              </a-select>
+              <div class="small muted">职能类（合同管理 / 会议管理 / 财务管理 / 人力资源等）选「通用智能体」；细分行业领域选「专业智能体」</div>
             </a-form-item>
             <div class="grid2">
               <a-form-item label="业务域" required>
@@ -279,7 +294,7 @@ import {
   IconCheckCircle, IconEdit, IconExperiment, IconPlus,
   IconRobot, IconSearch, IconSend
 } from '@arco-design/web-vue/es/icon'
-import type { Agent, AgentForm, LifecycleStatus, ModelItem, Priority } from '@/types'
+import type { Agent, AgentForm, AgentType, LifecycleStatus, ModelItem, Priority } from '@/types'
 import { api, type AgentDialogueDraft } from '@/api'
 import { useUserStore } from '@/stores/user'
 
@@ -288,6 +303,8 @@ const user = useUserStore()
 
 // 形态与生命周期枚举与智能体工作台共用同一套口径，避免列表与详情出现状态名称不一致
 const FORMS: AgentForm[] = ['监测预警型', '流程执行型', '内容生成型', '检索问答型', '审核校验型', '交互服务型']
+// 业务分类口径：职能类（合同/会议/财务/人力等）为通用智能体，细分行业领域为专业智能体
+const AGENT_TYPES: AgentType[] = ['通用智能体', '专业智能体']
 const STATUSES: LifecycleStatus[] = ['草稿', '待审核', '灰度中', '已上线', '已下线']
 // 智能体全量列表：筛选、分页与指标卡均以这一份数据为唯一来源
 const agents = ref<Agent[]>([])
@@ -303,10 +320,11 @@ const page = ref(1)
 const pageSize = 8
 
 // 筛选条件集中管理，空字符串表示不限制该维度
-const filter = reactive<{ kw: string; domain: string; form: AgentForm | ''; status: LifecycleStatus | '' }>({
+const filter = reactive<{ kw: string; domain: string; form: AgentForm | ''; type: AgentType | ''; status: LifecycleStatus | '' }>({
   kw: '',
   domain: '',
   form: '',
+  type: '',
   status: ''
 })
 
@@ -324,6 +342,7 @@ const filtered = computed(() => {
   return agents.value.filter(a => {
     if (filter.domain && a.domain !== filter.domain) return false
     if (filter.form && a.form !== filter.form) return false
+    if (filter.type && a.agentType !== filter.type) return false
     if (filter.status && a.status !== filter.status) return false
     if (kw && !`${a.name}${a.description}${a.owner}${a.group}`.includes(kw)) return false
     return true
@@ -333,7 +352,7 @@ const filtered = computed(() => {
 const paged = computed(() => filtered.value.slice((page.value - 1) * pageSize, page.value * pageSize))
 
 // 筛选条件变化回到第一页，避免停留在不存在的页码
-watch(() => [filter.kw, filter.domain, filter.form, filter.status], () => { page.value = 1 })
+watch(() => [filter.kw, filter.domain, filter.form, filter.type, filter.status], () => { page.value = 1 })
 
 /* ---------------- 新建智能体 ---------------- */
 // 新建弹窗可见性
@@ -346,17 +365,19 @@ interface CreateForm {
   domain: string
   group: string
   form: AgentForm
+  agentType: AgentType
   priority: Priority
   description: string
   hitl: boolean
 }
 
-/** 新建表单默认值：默认落在会议保障域与内容生成型，降低填写成本 */
+/** 新建表单默认值：默认落在会议保障域与内容生成型，分类默认通用（职能类最常见） */
 const createDefault = (): CreateForm => ({
   name: '',
   domain: '会议全流程智能保障',
   group: '会议管理',
   form: '内容生成型',
+  agentType: '通用智能体',
   priority: 'P1',
   description: '',
   hitl: false
@@ -442,6 +463,7 @@ function fillFromDraft(value: AgentDialogueDraft) {
     domain: value.domain || form.domain,
     group: value.group || form.group,
     form: (FORMS.includes(value.form as AgentForm) ? value.form : form.form) as AgentForm,
+    agentType: (AGENT_TYPES.includes(value.agentType as AgentType) ? value.agentType : form.agentType) as AgentType,
     priority: (['P0', 'P1', 'P2'].includes(value.priority) ? value.priority : form.priority) as Priority,
     description: value.description || form.description,
     hitl: Boolean(value.hitl)

@@ -1,5 +1,6 @@
 package com.omnisynth.seed;
 
+import com.omnisynth.agent.AgentCategory;
 import com.omnisynth.agent.AgentEntity;
 import com.omnisynth.agent.AgentRepository;
 import com.omnisynth.approval.ApprovalRepository;
@@ -618,6 +619,8 @@ public class DataInitializer implements CommandLineRunner {
             agent.setDomain(wf.getDomain());
             agent.setGroup(wf.getDomain());
             agent.setForm("流程执行型");
+            // 种子数据同样按统一分类口径落库：职能类为通用智能体，细分行业领域为专业智能体
+            agent.setAgentType(AgentCategory.infer(wf.getDomain(), wf.getDomain(), wf.getName()));
             agent.setOwner(wf.getOwner());
             agent.setPriority(wf.getPriority());
             agent.setStatus(wf.getStatus());

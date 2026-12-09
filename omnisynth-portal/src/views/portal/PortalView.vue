@@ -173,7 +173,7 @@
             <div class="crumb"><a @click="scrollTo('top')">首页</a> / 智能体超市</div>
             <h2>智能体超市</h2>
             <p>
-              已上架多款企业级智能体，按「通用智能体」与「专用智能体」分类：
+              已上架多款企业级智能体，按「通用智能体」与「专业智能体」分类：
               通用即点即用、自动跳转；专业按用量计费、支持规模生产。
             </p>
           </div>
@@ -195,7 +195,7 @@
             <em>{{ genCount }}</em>
           </button>
           <button :class="{ on: mallTab === 'pro' }" @click="mallTab = 'pro'">
-            专用智能体
+            专业智能体
             <em>{{ proCount }}</em>
           </button>
         </div>
@@ -246,7 +246,7 @@
                     <b>{{ a.name }}</b>
                     <span>{{ a.group }} · {{ a.form }}</span>
                   </div>
-                  <span class="ah-badge" :class="isPro(a) ? 'pro' : 'gen'">{{ isPro(a) ? '专用' : '通用' }}</span>
+                  <span class="ah-badge" :class="isPro(a) ? 'pro' : 'gen'">{{ isPro(a) ? '专业' : '通用' }}</span>
                 </div>
                 <p class="ad">{{ a.description }}</p>
                 <div class="tags">
@@ -278,7 +278,7 @@
                 </ul>
               </div>
               <div class="cmp pro reveal" style="--d: 90ms">
-                <div class="ct"><span class="cmp-ic pro"><icon-apps :size="16" /></span><b>专用智能体 · 按量开通</b></div>
+                <div class="ct"><span class="cmp-ic pro"><icon-apps :size="16" /></span><b>专业智能体 · 按量开通</b></div>
                 <p>面向专业任务与规模化生产，支持流程执行与系统集成。</p>
                 <ul>
                   <li><icon-check :size="14" />使用方式：按用量开通、API 集成</li>
@@ -415,7 +415,7 @@
         </div>
         <p class="dlg-desc">{{ detail.description }}</p>
         <div class="dlist">
-          <div class="kv"><span>分类</span><b>{{ isPro(detail) ? '专用智能体 · 按量开通' : '通用智能体 · 即点即用' }}</b></div>
+          <div class="kv"><span>分类</span><b>{{ isPro(detail) ? '专业智能体 · 按量开通' : '通用智能体 · 即点即用' }}</b></div>
           <div class="kv"><span>业务域</span><b>{{ detail.domain }}</b></div>
           <div class="kv"><span>成功率</span><b>{{ detail.successRate }}%</b></div>
           <div class="kv"><span>累计调用</span><b>{{ formatCalls(detail.calls) }} 次</b></div>
@@ -439,7 +439,7 @@
 /**
  * 门户页逻辑
  * - 数据：智能体列表与平台指标均来自后端接口，与控制台同源；
- * - 分类：专业/通用由「智能体形态」推导，检索问答型与交互服务型归为通用；
+ * - 分类：以智能体创建时落库的业务分类为准，职能类为通用智能体，细分行业领域为专业智能体；
  * - 动效：IntersectionObserver 驱动滚动渐入，requestAnimationFrame 驱动数字增长；
  * - 链路：未登录点击「进入控制台」跳到登录页并携带 redirect，登录后直达控制台首页。
  */
@@ -522,14 +522,13 @@ const detail = ref<Agent | null>(null)
 const mallSearchRef = ref<HTMLInputElement | null>(null)
 
 const stats = reactive({ online: 0, calls: 0, rate: 0, pendingHitl: 0 })
-
-/** 已上线智能体数量：按当前智能体库实时统计，不使用规划总量 */
-const onlineCount = computed(() => agents.value.filter(a => a.status === '已上线').length)
+/** 门户统计轮询句柄：与控制台共用同一统计接口，卸载时释放 */
+let statsTimer: number | undefined
 
 /* ============ 分类与筛选 ============ */
-/** 通用智能体：检索问答型、交互服务型；其余形态归为专业智能体 */
+/** 分类以落库的业务分类为准，而不是按形态临时推断：职能类为通用，细分行业领域为专业 */
 function isPro(a: Agent) {
-  return !(a.form === '检索问答型' || a.form === '交互服务型')
+  return a.agentType === '专业智能体'
 }
 
 const proCount = computed(() => agents.value.filter(isPro).length)
@@ -666,11 +665,24 @@ onMounted(async () => {
   try {
     const [agentList, aggregate] = await Promise.all([api.listAgents(), api.metrics()])
     agents.value = agentList
-    // 首屏数字全部来自后端实时统计
-    countUp('online', onlineCount.value)
+    // 首屏数字全部来自后端实时统计：online 与控制台首页使用同一个 /v1/agents/stats 口径
+    countUp('online', aggregate.agentsOnline)
     countUp('calls', aggregate.totalRuns / 10000)
     countUp('rate', aggregate.successRate)
     countUp('pendingHitl', aggregate.pendingHitl)
+    // 控制台发布/下线后，门户每 30 秒同步一次，避免数量长期不一致
+    statsTimer = window.setInterval(async () => {
+      try {
+        const [list, metrics] = await Promise.all([api.listAgents(), api.metrics()])
+        agents.value = list
+        stats.online = metrics.agentsOnline
+        stats.calls = metrics.totalRuns / 10000
+        stats.rate = metrics.successRate
+        stats.pendingHitl = metrics.pendingHitl
+      } catch {
+        // 轮询失败时保留上一帧数据，不打断用户浏览
+      }
+    }, 30_000)
   } finally {
     loading.value = false
   }
@@ -680,6 +692,7 @@ onBeforeUnmount(() => {
   revealObserver?.disconnect()
   window.removeEventListener('scroll', onScroll)
   rafIds.forEach(id => cancelAnimationFrame(id))
+  if (statsTimer !== undefined) window.clearInterval(statsTimer)
 })
 </script>
 

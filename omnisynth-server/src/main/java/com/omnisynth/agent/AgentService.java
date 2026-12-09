@@ -82,7 +82,10 @@ public class AgentService {
 
     @Transactional(readOnly = true)
     public AgentDtos.StatsView stats() {
-        List<AgentEntity> all = agentRepository.findAll();
+        // 与列表接口使用同一租户口径，保证控制台与门户展示的「已上线」数量始终一致
+        List<AgentEntity> all = agentRepository.findAll().stream()
+                .filter(a -> tenantScope.canAccess(a.getTenantId()))
+                .toList();
         long online = all.stream().filter(a -> "已上线".equals(a.getStatus())).count();
         long gray = all.stream().filter(a -> "灰度中".equals(a.getStatus())).count();
         long pending = all.stream().filter(a -> "待审核".equals(a.getStatus())).count();
@@ -176,7 +179,7 @@ public class AgentService {
     @Transactional
     public AgentDtos.AgentView goLive(String id) {
         AgentEntity entity = require(id);
-        requireStatus(entity, Set.of("灰度中"), "正式上线");
+        requireStatus(entity, Set.of("灰度中"), "正式上线（需先由审批中心审核通过进入灰度）");
         entity.setStatus("已上线");
         entity.setUpdatedAt(LocalDateTime.now());
         agentRepository.save(entity);
@@ -331,6 +334,7 @@ public class AgentService {
         config.put("domain", entity.getDomain());
         config.put("group", entity.getGroup());
         config.put("form", entity.getForm());
+        config.put("agentType", entity.getAgentType());
         config.put("owner", entity.getOwner());
         config.put("priority", entity.getPriority());
         config.put("description", entity.getDescription());
@@ -354,6 +358,10 @@ public class AgentService {
         entity.setDomain(str(config.get("domain"), entity.getDomain()));
         entity.setGroup(str(config.get("group"), entity.getGroup()));
         entity.setForm(str(config.get("form"), entity.getForm()));
+        // 历史快照可能没有分类字段，回滚时保留当前分类，避免把专业智能体错误降级
+        entity.setAgentType(AgentCategory.resolve(
+                str(config.get("agentType"), entity.getAgentType()),
+                entity.getDomain(), entity.getGroup(), entity.getName()));
         entity.setOwner(str(config.get("owner"), entity.getOwner()));
         entity.setPriority(str(config.get("priority"), entity.getPriority()));
         entity.setDescription(str(config.get("description"), entity.getDescription()));
@@ -434,6 +442,11 @@ public class AgentService {
         entity.setDomain(defaultIfBlank(request.domain(), entity.getDomain()));
         entity.setGroup(defaultIfBlank(request.group(), entity.getGroup()));
         entity.setForm(defaultIfBlank(request.form(), "流程执行型"));
+        // 分类显式选择优先；未选择则按业务域/场景组/名称推断，兼容历史数据与对话创建
+        entity.setAgentType(AgentCategory.resolve(
+                request.agentType() == null || request.agentType().isBlank()
+                        ? entity.getAgentType() : request.agentType(),
+                entity.getDomain(), entity.getGroup(), entity.getName()));
         entity.setOwner(defaultIfBlank(request.owner(), entity.getOwner()));
         entity.setPriority(defaultIfBlank(request.priority(), "P1"));
         entity.setDescription(request.description());
@@ -458,6 +471,7 @@ public class AgentService {
                 entity.getDomain(),
                 entity.getGroup(),
                 entity.getForm(),
+                entity.getAgentType(),
                 entity.getOwner(),
                 entity.getPriority(),
                 entity.getStatus(),

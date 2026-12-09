@@ -41,6 +41,10 @@ public class AgentEntity {
     @Column(length = 30)
     private String form = "流程执行型";
 
+    /** 业务分类：通用智能体（职能类/日常辅助） / 专业智能体（细分行业领域） */
+    @Column(name = "agent_type", length = 16)
+    private String agentType = AgentCategory.GENERAL;
+
     @Column(length = 40)
     private String owner;
 

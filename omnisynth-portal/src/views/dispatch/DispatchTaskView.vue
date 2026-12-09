@@ -252,9 +252,6 @@ onBeforeUnmount(disconnectStream)
   <div class="dispatch-task page">
     <header class="page-head">
       <div>
-        <a-button size="small" type="text" @click="router.push(`/dispatch/${projectId}`)">
-          <template #icon><IconArrowLeft /></template>返回项目台
-        </a-button>
         <h1>{{ task?.title || '任务详情' }}</h1>
         <p class="muted">
           <a-tag size="small" :color="statusColor(task?.status || '')">{{ task?.status || '-' }}</a-tag>
@@ -262,6 +259,7 @@ onBeforeUnmount(disconnectStream)
         </p>
       </div>
       <div class="head-actions">
+        <a-button size="small" @click="router.push(`/dispatch/${projectId}`)"><template #icon><IconArrowLeft /></template>返回项目台</a-button>
         <span class="stream-hint small" :class="{ alive: streamAlive }">{{ streamAlive ? '事件流已连接' : '事件流未连接' }}</span>
         <a-button size="small" @click="loadAll"><template #icon><IconRefresh /></template>刷新</a-button>
         <a-button v-if="task?.workflowId" size="small" @click="openBinding">节点绑定</a-button>
@@ -286,7 +284,6 @@ onBeforeUnmount(disconnectStream)
               <span class="muted small">前置任务：</span>
               <a-tag v-for="d in task.dependsOn" :key="d" size="small" color="blue">{{ d }}</a-tag>
             </div>
-            <div class="json-block"><span class="muted small">任务载荷</span><pre>{{ prettyJson(task?.payloadJson || null) }}</pre></div>
             <div v-if="task?.acceptJson" class="json-block"><span class="muted small">验收记录</span><pre>{{ prettyJson(task.acceptJson) }}</pre></div>
           </section>
 
@@ -371,7 +368,7 @@ onBeforeUnmount(disconnectStream)
 .page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 16px; }
 .page-head h1 { margin: 4px 0; font-size: 22px; }
 .page-head p { margin: 0; }
-.head-actions { display: flex; gap: 8px; align-items: center; }
+.head-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .stream-hint { color: #9aa4b2; }
 .stream-hint.alive { color: #52a838; }
 .panel { background: #fff; border: 1px solid #e8edf4; border-radius: 12px; padding: 16px; box-shadow: 0 2px 10px rgba(31,56,88,.04); margin-bottom: 16px; }

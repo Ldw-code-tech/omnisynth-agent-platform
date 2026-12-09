@@ -24,7 +24,7 @@
 
     <groupId>com.omnisynth</groupId>
     <artifactId>omnisynth-server</artifactId>
-    <version>2.0.0-SNAPSHOT</version>
+    <version>2.0.0</version>
     <name>omnisynth-server</name>
     <description>万象智合 OmniSynth 智能体研发应用管理平台服务端</description>
 

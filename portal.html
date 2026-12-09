@@ -286,7 +286,7 @@ input,select{font-family:inherit;font-size:14px;color:var(--ink);outline:none}
           <path d="M45 38h8M38 45v8M60 45v8M45 60h8" stroke="#D6E2FF" stroke-width="2"/>
         </svg>
       </div>
-      <div class="kv"><span>已上线智能体</span><span><b>46</b><span class="up"> /57</span></span></div>
+      <div class="kv"><span>已上线智能体</span><span><b id="stat-online">—</b><span class="up" id="stat-total"></span></span></div>
       <div class="kv"><span>本月调用总量</span><span><b>128.4</b><span class="up"> 万次 ▲12.6%</span></span></div>
       <div class="kv"><span>平均成功率</span><span><b>96.8%</b></span></div>
       <div class="kv"><span>高风险人工确认率</span><span><b>100%</b><span class="up"> 合规达标</span></span></div>
@@ -553,6 +553,24 @@ function toast(msg){
 }
 renderScenes();
 renderMall();
+
+/* 已上线数量与控制台共用后端统计接口，不再使用写死数字；接口不可用时显示占位符 */
+async function syncAgentStats(){
+  try{
+    const res = await fetch('/api/v1/agents/stats');
+    if(!res.ok) return;
+    const body = await res.json();
+    const data = body && body.data ? body.data : body;
+    const onlineEl = document.getElementById('stat-online');
+    const totalEl = document.getElementById('stat-total');
+    if(typeof data.online === 'number' && onlineEl) onlineEl.textContent = String(data.online);
+    if(typeof data.total === 'number' && totalEl) totalEl.textContent = ' /' + data.total;
+  }catch(e){
+    /* 静态预览场景下接口不可用，保留占位符，不展示模拟数据 */
+  }
+}
+syncAgentStats();
+setInterval(syncAgentStats, 30000);
 </script>
 </body>
 </html>
