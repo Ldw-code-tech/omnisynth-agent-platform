@@ -272,6 +272,24 @@ public class ChatService {
         }
     }
 
+    /**
+     * 供智能体调度中心读取智能体运行配置。
+     *
+     * <p>只返回提示词、模型别名与知识库 ID 摘要，不返回任何密钥字段，
+     * 避免敏感信息流出服务端。调度侧仍通过会话接口执行真实调用。</p>
+     */
+    public AgentConfig loadAgentConfig(String agentId) {
+        AgentEntity agent = agentRepository.findById(agentId)
+                .orElseThrow(() -> BizException.notFound("智能体不存在：" + agentId));
+        return new AgentConfig(agent.getId(), agent.getName(), agent.getPrompt(),
+                agent.getModelId(), readList(agent.getKnowledgeIdsJson()));
+    }
+
+    /** 智能体运行配置摘要（不含密钥） */
+    public record AgentConfig(String agentId, String name, String prompt, String modelId,
+                              List<String> knowledgeIds) {
+    }
+
     private String systemPromptOf(ChatSessionEntity session) {
         if (session.getAgentId() == null || session.getAgentId().isBlank()) {
             return DEFAULT_SYSTEM_PROMPT;

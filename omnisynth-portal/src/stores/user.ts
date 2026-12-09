@@ -159,8 +159,9 @@ export const useUserStore = defineStore('user', () => {
   function canAccess(module: string) {
     if (role.value === 'admin') return true
     if (module === 'system') return false
-    // 文档中心为公共参考内容，不纳入角色模块裁剪
+    // 文档中心与调度中心为公共工作入口，不纳入角色模块裁剪
     if (module === 'docs') return true
+    if (module === 'dispatch') return true
     // 菜单可见性以角色模块列表为准，模块由权限管理页的 menu:* 权限点同步生成
     return !!currentRole.value?.modules.includes(module)
   }

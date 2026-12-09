@@ -228,6 +228,176 @@ export interface ModelChatResult {
   contextHits: ModelContextHit[]
 }
 
+/* ==========================================================================
+ * 智能体调度中心 DTO（与后端 DispatchDtos.java 一一对应）
+ * ========================================================================== */
+
+/** 广场可调度智能体：仅已上架，携带极地小队 IP 形象编码 */
+export interface DispatchAgentOption {
+  id: string
+  name: string
+  domain: string | null
+  groupName: string | null
+  form: string | null
+  description: string | null
+  capabilities: string[]
+  workflowId: string | null
+  avatarSeries: string | null
+  avatarShape: string | null
+  avatarPalette: string | null
+  avatarSeed: number
+  avatarHash: string | null
+}
+
+/** 调度项目视图 */
+export interface DispatchProjectView {
+  id: string
+  name: string
+  description: string | null
+  ownerId: string
+  goalJson: string | null
+  goalVersion: number
+  status: string
+  memberCount: number
+  agentCount: number
+  taskCount: number
+  myRole: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** 项目成员：后端以用户姓名作为 userId */
+export interface DispatchMemberView {
+  id: string
+  projectId: string
+  userId: string
+  role: string
+  createdAt: string
+}
+
+/** 项目智能体池成员，含项目内分工与形象快照 */
+export interface DispatchProjectAgentView {
+  id: string
+  projectId: string
+  agentId: string
+  agentName: string
+  domain: string | null
+  description: string | null
+  capabilities: string[]
+  roleName: string
+  responsibility: string | null
+  status: string
+  avatarSeries: string | null
+  avatarShape: string | null
+  avatarPalette: string | null
+  avatarSeed: number
+  avatarHash: string | null
+}
+
+/** 调度任务视图 */
+export interface DispatchTaskView {
+  id: string
+  projectId: string
+  parentId: string | null
+  title: string
+  payloadJson: string | null
+  mode: 'ROLE' | 'DAG'
+  assigneeType: 'USER' | 'AGENT'
+  assigneeId: string
+  assigneeName: string | null
+  roleCode: string | null
+  dependsOn: string[]
+  status: string
+  workflowId: string | null
+  executionId: string | null
+  nodeId: string | null
+  acceptJson: string | null
+  createdBy: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** 任务沟通/委派/流转事件 */
+export interface DispatchEventView {
+  id: string
+  taskId: string
+  type: string
+  actorType: string
+  actorId: string
+  actorName: string | null
+  content: string | null
+  evidenceJson: string | null
+  visibility: string
+  createdAt: string
+}
+
+/** 工作流节点绑定视图 */
+export interface DispatchNodeBindingView {
+  id: string
+  workflowId: string
+  nodeId: string
+  agentId: string
+  roleCode: string | null
+  inputMap: Record<string, unknown>
+  outputMap: Record<string, unknown>
+  orderNo: number
+}
+
+/** 节点绑定保存项 */
+export interface DispatchNodeBindingItem {
+  nodeId: string
+  agentId: string
+  roleCode: string
+  inputMap: Record<string, unknown>
+  outputMap: Record<string, unknown>
+}
+
+/** 创建/更新项目请求 */
+export interface DispatchSaveProjectRequest {
+  name: string
+  description?: string | null
+  goalJson?: string | null
+}
+
+/** 选入项目智能体请求 */
+export interface DispatchAddAgentRequest {
+  agentId: string
+  roleName: string
+  responsibility?: string | null
+  avatarSeries?: string
+  avatarShape?: string
+  avatarPalette?: string
+  avatarSeed?: number
+}
+
+/** 创建调度任务请求 */
+export interface DispatchCreateTaskRequest {
+  title: string
+  payloadJson?: string | null
+  mode: 'ROLE' | 'DAG'
+  assigneeType: 'USER' | 'AGENT'
+  assigneeId: string
+  roleCode?: string | null
+  dependsOn?: string[]
+  workflowId?: string | null
+  nodeId?: string | null
+}
+
+/** 任务运行返回结果 */
+export interface DispatchRunResult {
+  executionId: string
+  status: string
+  message: string | null
+}
+
+/** 目标阶段（goalJson.stages[] 的前端结构） */
+export interface DispatchGoalStage {
+  name: string
+  detail?: string
+  status?: string
+  accept?: Record<string, unknown>
+}
+
 /** LiteLLM 连通性检查结果 */
 export interface ModelPingResult {
   ok: boolean

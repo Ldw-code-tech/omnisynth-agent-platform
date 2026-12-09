@@ -5,11 +5,15 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
+import java.util.Optional;
 
 /**
  * 工作流仓储。
  */
 public interface WorkflowRepository extends JpaRepository<WorkflowEntity, String> {
+
+    /** 调度中心等跨模块能力必须按租户读取工作流，避免跨租户引用 DSL */
+    Optional<WorkflowEntity> findByIdAndTenantId(String id, String tenantId);
 
     /** 广场检索：按状态、业务域、关键词组合查询（关键词对名称/责任人/描述做模糊匹配） */
     @Query("""

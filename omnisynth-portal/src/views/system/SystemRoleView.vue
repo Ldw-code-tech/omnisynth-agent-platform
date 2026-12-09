@@ -159,6 +159,7 @@ const MODULE_OPTIONS = [
   { key: 'home', label: '首页' },
   { key: 'square', label: '智能体广场' },
   { key: 'work', label: '我的工作' },
+  { key: 'dispatch', label: '智能体调度中心' },
   { key: 'create', label: '创建中心' },
   { key: 'govern', label: '治理中心' },
   { key: 'operate', label: '运营中心' },

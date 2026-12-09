@@ -12,7 +12,10 @@ import type {
   Agent, Announcement, ApprovalTask, AtomComponent, AuditLog, ChatSession, ComponentItem,
   HitlTask, KnowledgeBase, McpService, ModelItem, PermissionItem, Role, RoleKey,
   Tenant, User, WorkTask, Workflow, FlowNode, FlowEdge, FlowNodeKind, LifecycleStatus, Priority,
-  MenuConfigItem
+  MenuConfigItem,
+  DispatchAgentOption, DispatchProjectView, DispatchMemberView, DispatchProjectAgentView,
+  DispatchTaskView, DispatchEventView, DispatchNodeBindingView, DispatchNodeBindingItem,
+  DispatchSaveProjectRequest, DispatchAddAgentRequest, DispatchCreateTaskRequest, DispatchRunResult
 } from '@/types'
 import { ApiError, request, setToken } from './http'
 
@@ -1786,3 +1789,119 @@ export const api = {
 }
 
 export type Api = typeof api
+
+/* ==========================================================================
+ * 智能体调度中心接口分组
+ * --------------------------------------------------------------------------
+ * 后端统一前缀 /api/v1/dispatch，http.ts 已带 /api，因此这里只写 /v1/dispatch。
+ * 全部为真实 REST 调用；SSE 地址由 http.ts 的 sseUrl 生成。
+ * ========================================================================== */
+export const dispatchApi = {
+  /** 广场：已上架且可参与调度的智能体 */
+  agents() {
+    return request<DispatchAgentOption[]>('/v1/dispatch/agents')
+  },
+
+  /** 项目列表 / 详情 / 新建 / 更新 */
+  listProjects() {
+    return request<DispatchProjectView[]>('/v1/dispatch/projects')
+  },
+  createProject(body: DispatchSaveProjectRequest) {
+    return request<DispatchProjectView>('/v1/dispatch/projects', { method: 'POST', body: JSON.stringify(body) })
+  },
+  getProject(id: string) {
+    return request<DispatchProjectView>(`/v1/dispatch/projects/${encodeURIComponent(id)}`)
+  },
+  updateProject(id: string, body: DispatchSaveProjectRequest) {
+    return request<DispatchProjectView>(`/v1/dispatch/projects/${encodeURIComponent(id)}`, {
+      method: 'PUT', body: JSON.stringify(body)
+    })
+  },
+
+  /** 项目组成员（后端以用户姓名作为 userId，整体替换） */
+  listMembers(projectId: string) {
+    return request<DispatchMemberView[]>(`/v1/dispatch/projects/${encodeURIComponent(projectId)}/members`)
+  },
+  saveMembers(projectId: string, body: { userIds: string[]; role: 'member' | 'observer' }) {
+    return request<DispatchMemberView[]>(`/v1/dispatch/projects/${encodeURIComponent(projectId)}/members`, {
+      method: 'PUT', body: JSON.stringify(body)
+    })
+  },
+
+  /** 项目智能体池 */
+  listProjectAgents(projectId: string) {
+    return request<DispatchProjectAgentView[]>(`/v1/dispatch/projects/${encodeURIComponent(projectId)}/agents`)
+  },
+  addProjectAgent(projectId: string, body: DispatchAddAgentRequest) {
+    return request<DispatchProjectAgentView[]>(`/v1/dispatch/projects/${encodeURIComponent(projectId)}/agents`, {
+      method: 'POST', body: JSON.stringify(body)
+    })
+  },
+  removeProjectAgent(projectId: string, agentId: string) {
+    return request<DispatchProjectAgentView[]>(
+      `/v1/dispatch/projects/${encodeURIComponent(projectId)}/agents/${encodeURIComponent(agentId)}`,
+      { method: 'DELETE' }
+    )
+  },
+
+  /** 目标阶段验收（evidence 必填） */
+  acceptStage(projectId: string, body: { stage: string; evidence: string; opinion?: string }) {
+    return request<DispatchProjectView>(
+      `/v1/dispatch/projects/${encodeURIComponent(projectId)}/goals/stages/accept`,
+      { method: 'POST', body: JSON.stringify(body) }
+    )
+  },
+
+  /** 任务：创建、列表、详情、流转、委派、评论、验收、执行 */
+  listTasks(projectId: string) {
+    return request<DispatchTaskView[]>(`/v1/dispatch/projects/${encodeURIComponent(projectId)}/tasks`)
+  },
+  createTask(projectId: string, body: DispatchCreateTaskRequest) {
+    return request<DispatchTaskView>(`/v1/dispatch/projects/${encodeURIComponent(projectId)}/tasks`, {
+      method: 'POST', body: JSON.stringify(body)
+    })
+  },
+  getTask(taskId: string) {
+    return request<DispatchTaskView>(`/v1/dispatch/tasks/${encodeURIComponent(taskId)}`)
+  },
+  transition(taskId: string, body: { status: string; opinion?: string }) {
+    return request<DispatchTaskView>(`/v1/dispatch/tasks/${encodeURIComponent(taskId)}/transition`, {
+      method: 'PUT', body: JSON.stringify(body)
+    })
+  },
+  delegate(taskId: string, body: { assigneeType: 'USER' | 'AGENT'; assigneeId: string; content?: string }) {
+    return request<DispatchTaskView>(`/v1/dispatch/tasks/${encodeURIComponent(taskId)}/delegate`, {
+      method: 'POST', body: JSON.stringify(body)
+    })
+  },
+  comment(taskId: string, body: { content: string; visibility: 'GROUP' | 'DIRECT'; mentions: string[] }) {
+    return request<DispatchEventView>(`/v1/dispatch/tasks/${encodeURIComponent(taskId)}/comment`, {
+      method: 'POST', body: JSON.stringify(body)
+    })
+  },
+  events(taskId: string) {
+    return request<DispatchEventView[]>(`/v1/dispatch/tasks/${encodeURIComponent(taskId)}/events`)
+  },
+  acceptTask(taskId: string, body: { evidence: string; opinion?: string }) {
+    return request<DispatchTaskView>(`/v1/dispatch/tasks/${encodeURIComponent(taskId)}/accept`, {
+      method: 'POST', body: JSON.stringify(body)
+    })
+  },
+  runTask(taskId: string) {
+    return request<DispatchRunResult>(`/v1/dispatch/tasks/${encodeURIComponent(taskId)}/run`, { method: 'POST' })
+  },
+
+  /** DAG 节点级智能体绑定 */
+  getNodeBindings(projectId: string, workflowId: string) {
+    const query = new URLSearchParams({ workflowId })
+    return request<DispatchNodeBindingView[]>(
+      `/v1/dispatch/projects/${encodeURIComponent(projectId)}/node-bindings?${query.toString()}`
+    )
+  },
+  saveNodeBindings(projectId: string, workflowId: string, bindings: DispatchNodeBindingItem[]) {
+    return request<DispatchNodeBindingView[]>(
+      `/v1/dispatch/projects/${encodeURIComponent(projectId)}/node-bindings`,
+      { method: 'PUT', body: JSON.stringify({ workflowId, bindings }) }
+    )
+  }
+}

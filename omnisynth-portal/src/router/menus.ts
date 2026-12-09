@@ -19,6 +19,8 @@ export const MENUS: MenuItem[] = [
   { key: 'home', title: '首页', path: '/home', icon: 'icon-home', module: 'home' },
   { key: 'square', title: '智能体广场', path: '/square', icon: 'icon-apps', module: 'square' },
   { key: 'work', title: '我的工作', path: '/work', icon: 'icon-file', module: 'work' },
+  // 调度中心是独立一级入口，不设 children：避免 /dispatch/:id 被子路径前缀自动展开
+  { key: 'dispatch', title: '智能体调度中心', path: '/dispatch', icon: 'icon-robot', module: 'dispatch' },
   {
     key: 'create', title: '创建中心', path: '/create', icon: 'icon-tool', module: 'create',
     children: [

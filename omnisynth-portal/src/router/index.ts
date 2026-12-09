@@ -34,6 +34,12 @@ const routes: RouteRecordRaw[] = [
       { path: 'square/workflows/:id', name: 'workflow-detail', component: () => import('@/views/square/WorkflowSquareDetailView.vue'), meta: { title: '工作流详情', module: 'square' } },
       { path: 'work', name: 'work', component: () => import('@/views/work/MyWorkView.vue'), meta: { title: '我的工作', module: 'work' } },
 
+      // 智能体调度中心：广场选人 → 项目协作 → 任务流转 → 工作流节点绑定
+      { path: 'dispatch', name: 'dispatch', component: () => import('@/views/dispatch/DispatchListView.vue'), meta: { title: '智能体调度中心', module: 'dispatch' } },
+      { path: 'dispatch/:id', name: 'dispatch-project', component: () => import('@/views/dispatch/DispatchProjectView.vue'), meta: { title: '调度项目台', module: 'dispatch' } },
+      { path: 'dispatch/:id/task/:taskId', name: 'dispatch-task', component: () => import('@/views/dispatch/DispatchTaskView.vue'), meta: { title: '调度任务详情', module: 'dispatch' } },
+      { path: 'dispatch/:id/workflow/:workflowId', name: 'dispatch-workflow-bind', component: () => import('@/views/dispatch/DispatchWorkflowBindView.vue'), meta: { title: '工作流节点绑定', module: 'dispatch' } },
+
       { path: 'create', redirect: '/create/agents' },
       { path: 'create/agents', name: 'create-agents', component: () => import('@/views/create/AgentListView.vue'), meta: { title: '智能体创建', module: 'create' } },
       { path: 'create/workbench/:id', name: 'workbench', component: () => import('@/views/create/WorkbenchView.vue'), meta: { title: '智能体工作台', module: 'create' } },
