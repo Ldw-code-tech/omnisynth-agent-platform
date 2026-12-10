@@ -382,7 +382,7 @@ public class ModelRouterService {
                         "耗时 " + completion.latencyMs() + "ms · tokens "
                                 + (completion.promptTokens() + completion.completionTokens()));
                 return new ModelDtos.ChatResult(
-                        modelRefOf(model), model.getName(), completion.content(),
+                        modelRefOf(model), model.getName(), completion.content(), completion.thinking(),
                         new ModelDtos.Usage(completion.promptTokens(), completion.completionTokens(),
                                 completion.promptTokens() + completion.completionTokens()),
                         completion.latencyMs(), i > 0, attempted, toContextHits(hits));

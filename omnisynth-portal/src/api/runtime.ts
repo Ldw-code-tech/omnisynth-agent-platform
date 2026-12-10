@@ -5,7 +5,7 @@
  * 调用方通过 runtimeAvailable() 判断后端连通性，不可用时展示空态或操作提示，不伪造数据。
  */
 import type {
-  ExecutionView, FlowEdge, FlowNode, HitlView, KnowledgeBase, KnowledgeDocView,
+  ExecutionReplayView, ExecutionView, FlowEdge, FlowNode, HitlView, KnowledgeBase, KnowledgeDocView,
   KnowledgeRetrieveResult, McpHealthResult, McpInvokeResult, McpService, McpStats, McpToolView,
   CustomModelPayload, ModelChatResult, ModelConnectionResult, ModelItem, ModelPingResult, ModelStats,
   RankingItem, RuntimeLoginResult, WorkflowCard, WorkflowDetail
@@ -63,6 +63,11 @@ export const runtime = {
   /** 执行详情（轮询兜底） */
   getExecution(id: string) {
     return request<ExecutionView>(`/v1/executions/${encodeURIComponent(id)}`)
+  },
+
+  /** 执行回放：按序节点轨迹与节点输出物，用于结果留存与复盘 */
+  replayExecution(id: string) {
+    return request<ExecutionReplayView>(`/v1/executions/${encodeURIComponent(id)}/replay`)
   },
 
   /** 执行列表 */

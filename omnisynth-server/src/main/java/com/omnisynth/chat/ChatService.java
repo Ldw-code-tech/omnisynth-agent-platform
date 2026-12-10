@@ -179,9 +179,10 @@ public class ChatService {
             appendMessage(updated.getId(), "assistant", result.content(),
                     result.usage() == null ? 0 : result.usage().totalTokens(), result.latencyMs());
 
-            Map<String, Object> chunk = new LinkedHashMap<>();
-            chunk.put("content", result.content());
-            emitter.send(SseEmitter.event().name("delta").data(chunk, MediaType.APPLICATION_JSON));
+            // 思考过程：按打字机节奏逐片推送，前端以可折叠块展示
+            emitTyped(emitter, "thinking", result.thinking());
+            // 正文：同样逐片推送，实现打字机输出
+            emitTyped(emitter, "delta", result.content());
 
             Map<String, Object> done = new LinkedHashMap<>();
             done.put("sessionId", updated.getId());
@@ -203,8 +204,21 @@ public class ChatService {
         }
     }
 
-    private ChatSessionEntity resolveStreamSession(String actor, ChatDtos.StreamRequest request) {
-        if (request.sessionId() != null && !request.sessionId().isBlank()) {
+    /** 打字机推送：把文本按固定长度分片并逐片以 SSE 事件发送，营造逐字输出效果 */
+    private void emitTyped(SseEmitter emitter, String event, String text) throws Exception {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        int step = 4;
+        for (int i = 0; i < text.length(); i += step) {
+            String piece = text.substring(i, Math.min(text.length(), i + step));
+            emitter.send(SseEmitter.event().name(event)
+                    .data(Map.of("text", piece), MediaType.APPLICATION_JSON));
+            Thread.sleep(24);
+        }
+    }
+
+    private ChatSessionEntity resolveStreamSession(String actor, ChatDtos.StreamRequest request) {        if (request.sessionId() != null && !request.sessionId().isBlank()) {
             return require(request.sessionId());
         }
         ChatSessionEntity entity = new ChatSessionEntity();

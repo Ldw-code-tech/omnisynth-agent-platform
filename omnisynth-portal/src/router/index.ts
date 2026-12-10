@@ -18,6 +18,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '智能体应用门户', public: true }
   },
   {
+    path: '/portal/agent/:id',
+    name: 'portal-agent',
+    component: () => import('@/views/portal/PortalAgentView.vue'),
+    meta: { title: '智能体在线使用' }
+  },
+  {
     path: '/login',
     name: 'login',
     component: () => import('@/views/login/LoginView.vue'),

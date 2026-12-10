@@ -43,7 +43,19 @@
               @keyup.enter="goMall"
             />
           </div>
-          <button class="pbtn ghost" @click="goLogin">登录</button>
+          <!-- 登录态感知：已登录展示用户信息（头像 + 姓名 + 下拉），未登录展示登录按钮 -->
+          <a-dropdown v-if="user.isLoggedIn" trigger="hover" position="br">
+            <button class="pbtn ghost user-chip" @click="enterConsole">
+              <img v-if="user.avatar" :src="user.avatar" class="user-avatar" alt="" />
+              <span v-else class="user-avatar user-avatar-fallback">{{ user.name.slice(0, 1) }}</span>
+              <span class="user-name">{{ user.name }}</span>
+              <icon-down :size="13" />
+            </button>
+            <template #content>
+              <a-doption @click="logout">退出登录</a-doption>
+            </template>
+          </a-dropdown>
+          <button v-else class="pbtn ghost" @click="goLogin">登录</button>
           <button class="pbtn primary" @click="enterConsole">
             <icon-export :size="15" />
             进入控制台
@@ -256,7 +268,7 @@
                 </div>
                 <div class="afoot">
                   <span class="calls"><b>{{ formatCalls(a.calls) }}</b> 次调用</span>
-                  <button class="pbtn primary sm" @click.stop="openDetail(a)">
+                  <button class="pbtn primary sm" @click.stop="useAgent(a)">
                     {{ isPro(a) ? '按用量开通' : '立即使用' }}
                   </button>
                 </div>
@@ -425,7 +437,7 @@
         </div>
         <div class="dlg-foot">
           <button class="pbtn ghost" @click="detail = null">取消</button>
-          <button class="pbtn primary" @click="useAgent">
+          <button class="pbtn primary" @click="useAgent(detail)">
             {{ isPro(detail) ? '按用量开通' : '立即使用' }}
             <icon-arrow-right :size="14" />
           </button>
@@ -445,9 +457,10 @@
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { Message } from '@arco-design/web-vue'
 import {
   IconApps, IconArrowRight, IconBarChart, IconBook, IconBranch, IconCheck,
-  IconClose, IconCommand, IconExport, IconRobot, IconSafe, IconSearch,
+  IconClose, IconCommand, IconDown, IconExport, IconRobot, IconSafe, IconSearch,
   IconThunderbolt
 } from '@arco-design/web-vue/es/icon'
 import { api } from '@/api'
@@ -594,6 +607,12 @@ function goLogin() {
   router.push({ path: '/login', query: { redirect: '/home' } })
 }
 
+/** 退出登录：清空会话并停留在门户（页面随登录态自动切回「登录」按钮） */
+async function logout() {
+  user.logout()
+  Message.success('已退出登录')
+}
+
 /** 已登录直接进控制台，未登录跳登录页并回跳控制台首页 */
 function enterConsole() {
   if (user.isLoggedIn) router.push('/home')
@@ -606,9 +625,21 @@ function goModule(path: string) {
   else router.push({ path: '/login', query: { redirect: path } })
 }
 
-function useAgent() {
+/**
+ * 「立即使用」：先校验登录态，未登录跳登录页并带回跳地址；
+ * 已登录直接进入该智能体的在线使用页（对话问答 / 流程执行由智能体形态自动判定）。
+ */
+function useAgent(a?: Agent | null) {
+  const target = a || detail.value
   detail.value = null
-  enterConsole()
+  if (!target) { enterConsole(); return }
+  const path = `/portal/agent/${encodeURIComponent(target.id)}`
+  if (!user.isLoggedIn) {
+    Message.info('请先登录，登录后即可在线使用该智能体')
+    router.push({ path: '/login', query: { redirect: path } })
+    return
+  }
+  router.push(path)
 }
 
 function openDetail(a: Agent) {
@@ -664,7 +695,8 @@ onMounted(async () => {
 
   try {
     const [agentList, aggregate] = await Promise.all([api.listAgents(), api.metrics()])
-    agents.value = agentList
+    // 公共门户只展示已上线智能体：草稿/待审核/灰度中不应对外露出
+    agents.value = agentList.filter(a => a.status === '已上线')
     // 首屏数字全部来自后端实时统计：online 与控制台首页使用同一个 /v1/agents/stats 口径
     countUp('online', aggregate.agentsOnline)
     countUp('calls', aggregate.totalRuns / 10000)
@@ -912,6 +944,31 @@ html[data-theme='dark'] .portal .pic {
 .pbtn.ghost {
   background: transparent;
   color: var(--p-sub);
+}
+/* 登录态用户信息条：头像 + 姓名 + 下拉指示 */
+.user-chip {
+  gap: 8px;
+}
+.user-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.user-avatar-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--p-grad);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.user-name {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .pbtn.ghost:hover {
   color: var(--p-ink);

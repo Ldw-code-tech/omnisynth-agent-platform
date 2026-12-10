@@ -11,6 +11,7 @@ import { Message } from '@arco-design/web-vue'
 import { IconArrowLeft, IconRefresh } from '@arco-design/web-vue/es/icon'
 import { sseUrl } from '@/api/http'
 import { dispatchApi } from '@/api'
+import { ensureAutoBindings } from '@/utils/dispatchAutoBind'
 import AgentAvatar from '@/components/avatar/AgentAvatar.vue'
 import type {
   DispatchEventView, DispatchMemberView, DispatchProjectAgentView, DispatchTaskView
@@ -228,6 +229,11 @@ async function submitAccept() {
 async function runTask() {
   saving.value = true
   try {
+    // DAG 任务：绑定为空时按工作流节点自动匹配负责人智能体，避免执行被“必须绑定节点”拦住
+    if (task.value?.mode === 'DAG' && task.value.workflowId && task.value.assigneeType === 'AGENT') {
+      const bound = await ensureAutoBindings(projectId.value, task.value.workflowId, task.value.assigneeId)
+      if (bound.created) Message.info(`已自动为 ${bound.created} 个节点匹配执行智能体`)
+    }
     const result = await dispatchApi.runTask(taskId.value)
     Message.success(`执行已启动：${result.status}${result.message ? ' · ' + result.message : ''}`)
     await refreshTask()

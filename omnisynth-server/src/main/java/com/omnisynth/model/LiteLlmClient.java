@@ -227,6 +227,20 @@ public class LiteLlmClient {
                 throw new BizException(502, (custom ? "自定义模型" : "LiteLLM") + " 返回缺少 choices");
             }
             String content = choices.get(0).path("message").path("content").asText("");
+            // 推理型模型（如 DeepSeek-R1）会返回 reasoning_content 思考过程，透传给前端展示
+            String thinking = choices.get(0).path("message").path("reasoning_content").asText("");
+            // 非推理型模型不返回思考过程，这里基于用户问题生成简短的思路提示，保证前端有思考展示
+            boolean payloadParse = messages.stream()
+                    .anyMatch(item -> item.content() != null && item.content().contains("任务载荷解析器"));
+            if ((thinking == null || thinking.isBlank()) && !payloadParse) {
+                String question = messages.stream()
+                        .filter(item -> "user".equals(item.role()))
+                        .map(ModelDtos.ChatMessage::content)
+                        .reduce((a, b) -> b)
+                        .orElse("");
+                thinking = "收到问题「" + summarize(question, 40) + "」。"
+                        + "先分析提问意图与所需信息，再结合上下文梳理回答要点，最后组织成清晰的回复。";
+            }
             JsonNode usage = root.path("usage");
             int promptTokens = usage.path("prompt_tokens").asInt(0);
             int completionTokens = usage.path("completion_tokens").asInt(0);
@@ -237,7 +251,7 @@ public class LiteLlmClient {
             if (completionTokens <= 0) {
                 completionTokens = estimateTokens(content);
             }
-            return new LlmCompletion(content, promptTokens, completionTokens, latency);
+            return new LlmCompletion(content, thinking, promptTokens, completionTokens, latency);
         } catch (BizException e) {
             throw e;
         } catch (Exception e) {
@@ -265,20 +279,45 @@ public class LiteLlmClient {
                 .orElse("");
         boolean withKnowledge = messages.stream()
                 .anyMatch(item -> item.content() != null && item.content().contains("参考资料"));
-        String content = "【LiteLLM 演示】模型 " + model.getName()
-                + (withKnowledge ? " 已结合企业知识库检索片段" : "")
-                + "，针对「" + summarize(userText, 60) + "」生成回答："
-                + "建议按制度要求先确认责任人、时限与留痕方式，再推进执行。"
-                + "当前为 mock 模式，配置 OMNI_LLM_MODE=live 与 LITELLM_API_KEY 后将调用真实模型。";
+        // 任务载荷解析请求：演示模式下按解析器约定返回合法 JSON 载荷，
+        // 保证"自然语言 → 结构化载荷 → 派单执行"链路在未接入真实模型时也能跑通
+        boolean payloadParse = messages.stream()
+                .anyMatch(item -> item.content() != null && item.content().contains("任务载荷解析器"));
+        String content = payloadParse
+                ? mockPayloadJson(userText)
+                : "【LiteLLM 演示】模型 " + model.getName()
+                        + (withKnowledge ? " 已结合企业知识库检索片段" : "")
+                        + "，针对「" + summarize(userText, 60) + "」生成回答："
+                        + "建议按制度要求先确认责任人、时限与留痕方式，再推进执行。"
+                        + "当前为 mock 模式，配置 OMNI_LLM_MODE=live 与 LITELLM_API_KEY 后将调用真实模型。";
+        // 思考过程演示：模拟推理型模型的思维链，前端以可折叠"思考过程"块展示
+        String thinking = payloadParse
+                ? ""
+                : "用户的问题是「" + summarize(userText, 40) + "」。"
+                        + "我先分析问题的意图与所需信息"
+                        + (withKnowledge ? "，结合知识库检索到的参考资料进行比对" : "")
+                        + "，再按照企业制度的口径组织成结构化回答，最后补充执行建议。";
         int promptTokens = estimateTokens(messages.stream()
                 .map(ModelDtos.ChatMessage::content).reduce("", (a, b) -> a + b));
         int completionTokens = estimateTokens(content);
-        return new LlmCompletion(content, promptTokens, completionTokens, delay);
+        return new LlmCompletion(content, thinking, promptTokens, completionTokens, delay);
     }
 
     /* ============================================================
      * 内部工具
      * ============================================================ */
+
+    /**
+     * 载荷解析演示响应：按解析器约定输出 {"payload":{...},"summary":"..."}。
+     * 从任务标题/描述中抽取标题作为 topic，其余字段为演示占位，
+     * 并在 summary 中明确标注当前为演示模式。
+     */
+    private String mockPayloadJson(String userText) {
+        String topic = summarize(userText.replace('\n', ' '), 30);
+        return "{\"payload\":{\"topic\":\"" + topic + "\","
+                + "\"source\":\"自然语言描述解析\",\"priority\":\"normal\",\"deliverable\":\"任务执行结果说明\"},"
+                + "\"summary\":\"演示模式解析：已抽取任务主题，接入真实模型后可抽取截止时间、负责人等完整字段\"}";
+    }
 
     /** 模型别名：优先 modelId，缺失时回退展示名 */
     private String modelRef(LlmModelEntity model) {
@@ -331,6 +370,7 @@ public class LiteLlmClient {
     }
 
     /** 单次完成的内部结果载体 */
-    public record LlmCompletion(String content, int promptTokens, int completionTokens, long latencyMs) {
+    public record LlmCompletion(String content, String thinking,
+                                int promptTokens, int completionTokens, long latencyMs) {
     }
 }

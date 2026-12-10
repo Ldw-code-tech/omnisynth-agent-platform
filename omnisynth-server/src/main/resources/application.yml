@@ -130,7 +130,7 @@ omnisynth:
     base-url: ${OMNI_LLM_BASE_URL:http://127.0.0.1:4000}
     api-key-ref: ${OMNI_LLM_KEY_REF:env:LITELLM_API_KEY}
     default-model: ${OMNI_LLM_DEFAULT_MODEL:deepseek-v3}
-    timeout-ms: ${OMNI_LLM_TIMEOUT:20000}
+    timeout-ms: ${OMNI_LLM_TIMEOUT:60000}
     max-tokens: ${OMNI_LLM_MAX_TOKENS:1024}
     temperature: ${OMNI_LLM_TEMPERATURE:0.3}
     mock-latency-ms: ${OMNI_LLM_MOCK_LATENCY:180}

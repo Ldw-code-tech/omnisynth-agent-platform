@@ -56,6 +56,12 @@ const nodeOptions = computed(() => nodes.value.map(n => ({
   value: String(n.id),
   label: String((n.data as Record<string, unknown> | undefined)?.label || n.id)
 })))
+/** 首选执行智能体：优先调度任务负责人，其次项目池第一个 */
+const preferredAgentId = computed(() => {
+  const t = dispatchTask.value
+  if (t?.assigneeType === 'AGENT' && t.assigneeId) return t.assigneeId
+  return projectAgents.value[0]?.agentId || ''
+})
 
 /** 并发加载工作流详情、项目智能体池、已有绑定以及（可选）调度任务 */
 async function loadAll() {
@@ -96,6 +102,17 @@ async function loadAll() {
     id: e.id, source: e.source, target: e.target, type: 'smoothstep', label: e.label || '',
     markerEnd: MarkerType.ArrowClosed, style: { stroke: '#c9cdd4' }
   }))
+  // 绑定为空时按节点自动带出首选智能体，省去逐个手工配置；用户确认后保存即可生效
+  if (!bindings.value.length && nodes.value.length && preferredAgentId.value) {
+    bindings.value = nodes.value.map(n => ({
+      nodeId: String(n.id),
+      agentId: preferredAgentId.value,
+      roleCode: '',
+      inputMap: {},
+      outputMap: {}
+    }))
+    Message.info(`已自动为 ${nodes.value.length} 个节点带出执行智能体，确认后点击「保存节点绑定」`)
+  }
   selectedNodeId.value = nodes.value[0]?.id ? String(nodes.value[0].id) : ''
   syncFormFromBinding()
   loading.value = false
@@ -118,7 +135,7 @@ function syncFormFromBinding() {
       inputMap: JSON.stringify(current.inputMap || {}, null, 2),
       outputMap: JSON.stringify(current.outputMap || {}, null, 2)
     }
-    : { agentId: '', roleCode: '', inputMap: '{}', outputMap: '{}' }
+    : { agentId: preferredAgentId.value, roleCode: '', inputMap: '{}', outputMap: '{}' }
 }
 
 /** 编辑区内容写入本地 binding 列表（还未保存） */
@@ -145,6 +162,22 @@ function upsertBinding() {
   if (index >= 0) bindings.value.splice(index, 1, item)
   else bindings.value.push(item)
   Message.success('节点绑定已暂存，点击右上角保存生效')
+}
+
+/** 一键按节点匹配：给尚未配置的节点填入当前智能体，保存后生效 */
+function autoMatchAll() {
+  const agentId = form.value.agentId || preferredAgentId.value
+  if (!agentId) { Message.warning('项目尚未选入智能体，无法自动匹配'); return }
+  let filled = 0
+  for (const n of nodes.value) {
+    const nodeId = String(n.id)
+    if (bindings.value.some(b => b.nodeId === nodeId)) continue
+    bindings.value.push({ nodeId, agentId, roleCode: '', inputMap: {}, outputMap: {} })
+    filled++
+  }
+  if (!filled) { Message.info('所有节点均已配置执行智能体'); return }
+  syncFormFromBinding()
+  Message.success(`已自动匹配 ${filled} 个节点，点击右上角保存生效`)
 }
 
 function removeBinding(nodeId: string) {
@@ -233,7 +266,7 @@ onMounted(loadAll)
         <div class="bind-right">
           <!-- 节点级绑定编辑 -->
           <section class="panel">
-            <div class="section-h"><b>节点分工</b><span class="muted small">点击画布节点或下拉选择</span></div>
+            <div class="section-h"><b>节点分工</b><span class="muted small">已自动预填智能体，点击节点可微调</span></div>
             <a-select v-model="selectedNodeId" placeholder="选择节点" style="width: 100%" @change="syncFormFromBinding">
               <a-option v-for="n in nodeOptions" :key="n.value" :value="n.value">{{ n.label }}</a-option>
             </a-select>
@@ -256,6 +289,7 @@ onMounted(loadAll)
               <a-textarea v-model="form.outputMap" :auto-size="{ minRows: 2, maxRows: 4 }" />
             </div>
             <a-button type="primary" size="small" style="margin-top: 12px" @click="upsertBinding">暂存该节点绑定</a-button>
+            <a-button size="small" style="margin-top: 12px; margin-left: 8px" @click="autoMatchAll">按节点自动匹配</a-button>
           </section>
 
           <!-- 已绑定列表 -->

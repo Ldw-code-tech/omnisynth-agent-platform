@@ -96,3 +96,70 @@ export async function request<T>(path: string, init: Omit<RequestInit, 'body'> &
     clearTimeout(timer)
   }
 }
+
+/**
+ * SSE 流式请求（POST + fetch 流式读取）。
+ * ------------------------------------------------------------------
+ * EventSource 不支持 POST 与自定义请求头，这里用 fetch 手动读取响应流，
+ * 按标准 SSE 帧格式（event:/data: 行）逐帧解析后回调，适用于对话打字机输出。
+ */
+export async function openStream(
+  path: string,
+  body: unknown,
+  onEvent: (event: string, data: Record<string, unknown>) => void
+): Promise<void> {
+  const headers: Record<string, string> = {
+    Accept: 'text/event-stream',
+    'Content-Type': 'application/json'
+  }
+  const token = getToken()
+  if (token) headers.Authorization = `Bearer ${token}`
+  const actor = actorHeader()
+  if (actor) headers['X-Actor'] = encodeURIComponent(actor)
+
+  const response = await fetch(apiUrl(path), { method: 'POST', headers, body: JSON.stringify(body) })
+  if (!response.ok || !response.body) {
+    let message = `请求失败（${response.status}）`
+    try {
+      const text = await response.text()
+      const payload = text ? (JSON.parse(text) as { message?: string }) : null
+      if (payload?.message) message = payload.message
+    } catch {
+      // 保留默认错误信息
+    }
+    throw new ApiError(response.status, message)
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder('utf-8')
+  let buffer = ''
+  let eventName = ''
+  let dataLines: string[] = []
+  const flush = () => {
+    if (!eventName && !dataLines.length) return
+    const raw = dataLines.join('\n')
+    let data: Record<string, unknown>
+    try {
+      data = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
+    } catch {
+      data = { text: raw }
+    }
+    onEvent(eventName || 'message', data)
+    eventName = ''
+    dataLines = []
+  }
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    let idx: number
+    while ((idx = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, idx).replace(/\r$/, '')
+      buffer = buffer.slice(idx + 1)
+      if (line === '') { flush(); continue }
+      if (line.startsWith('event:')) eventName = line.slice(6).trim()
+      else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
+    }
+  }
+  flush()
+}

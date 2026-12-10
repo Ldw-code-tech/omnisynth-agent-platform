@@ -512,7 +512,17 @@ export interface ChatSession {
   agentName: string
   title: string
   updatedAt: string
-  messages: { role: 'user' | 'assistant'; content: string; time: string }[]
+  messages: {
+    role: 'user' | 'assistant'
+    content: string
+    time: string
+    /** 模型思考过程（流式输出时由 SSE 填充，历史会话无此字段） */
+    thinking?: string
+    /** 思考过程折叠状态：undefined = 展开；仅流式会话内使用 */
+    thinkOpen?: boolean
+    /** 标记当前正在打字机流式输出的消息 */
+    streaming?: boolean
+  }[]
   status: '进行中' | '已结束'
 }
 
@@ -706,6 +716,35 @@ export interface ExecutionView {
   errorMessage?: string
   nodes: ExecutionNodeView[]
   hitl: HitlView | null
+}
+
+/** 回放节点：节点运行态 + 节点输出，用于执行结果留存与复盘 */
+export interface ExecutionReplayNode {
+  nodeId: string
+  nodeType: FlowNodeKind
+  label: string
+  seq: number
+  status: NodeRunStatus
+  startedAt: string
+  finishedAt: string
+  durationMs: number
+  retryCount: number
+  errorMessage?: string
+  /** 节点输出（模型回答、工具结果等），随执行记录持久化 */
+  output?: unknown
+}
+
+/** 执行回放：冻结的 DSL 快照 + 按序节点轨迹与输出物 */
+export interface ExecutionReplayView {
+  executionId: string
+  workflowId: string
+  workflowName: string
+  status: ExecutionStatus
+  initiator: string
+  startedAt: string
+  finishedAt: string
+  durationMs: number
+  nodes: ExecutionReplayNode[]
 }
 
 /** 工作流详情（广场与编辑器共用） */

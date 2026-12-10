@@ -166,11 +166,12 @@ public final class ModelDtos {
     ) {
     }
 
-    /** 聊天结果 */
+    /** 聊天结果（thinking 为模型思考过程，可能为空） */
     public record ChatResult(
             String modelId,
             String modelName,
             String content,
+            String thinking,
             Usage usage,
             long latencyMs,
             boolean fallback,
