@@ -15,5 +15,5 @@ CREATE TABLE IF NOT EXISTS os_mcp_project (
     updatedAt           TIMESTAMP    NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_mcp_project_tenant ON os_mcp_project (tenantId);
-CREATE INDEX IF NOT EXISTS idx_mcp_project_status ON os_mcp_project (status);
+CREATE INDEX idx_mcp_project_tenant ON os_mcp_project (tenantId);
+CREATE INDEX idx_mcp_project_status ON os_mcp_project (status);

@@ -49,6 +49,8 @@ jobs:
             type=ref,event=branch
             type=sha,format=short
             type=raw,value=latest,enable={{is_default_branch}}
+            # main 分支推送时同步刷新 v2.1.0 镜像别名，确保测试服务器拉取到最新修复
+            type=raw,value=v2.1.0,enable={{is_default_branch}}
 
       - name: 构建并推送
         uses: docker/build-push-action@v6

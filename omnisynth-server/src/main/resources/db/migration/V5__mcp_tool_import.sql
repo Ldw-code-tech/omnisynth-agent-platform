@@ -20,5 +20,5 @@ CREATE TABLE IF NOT EXISTS os_mcp_import_job (
     updatedAt          TIMESTAMP    NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_mcp_import_tenant ON os_mcp_import_job (tenantId);
-CREATE INDEX IF NOT EXISTS idx_mcp_import_status ON os_mcp_import_job (status);
+CREATE INDEX idx_mcp_import_tenant ON os_mcp_import_job (tenantId);
+CREATE INDEX idx_mcp_import_status ON os_mcp_import_job (status);

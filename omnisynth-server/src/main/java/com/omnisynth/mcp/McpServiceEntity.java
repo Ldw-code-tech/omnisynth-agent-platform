@@ -34,7 +34,7 @@ public class McpServiceEntity {
     private String code;
 
     /** 所属企业系统 */
-    @Column(length = 60)
+    @Column(name = "system_name", length = 60)
     private String system;
 
     /** 传输协议：Streamable HTTP / SSE / stdio */
