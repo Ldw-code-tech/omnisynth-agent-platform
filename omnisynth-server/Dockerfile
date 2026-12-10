@@ -13,11 +13,12 @@ COPY src ./src
 # 用 maven.test.skip（而非 skipTests）跳过测试源码编译：仓库内单测存在未适配的构造器调用
 RUN --mount=type=cache,target=/root/.m2 \
     mvn -B -Dmaven.test.skip=true package
+# 统一产物名，避免跨阶段 COPY 使用通配符
+RUN cp target/omnisynth-server-*.jar /build/app.jar
 
 FROM eclipse-temurin:17-jre-jammy
-ARG JAR_FILE=target/omnisynth-server-*.jar
 WORKDIR /app
-COPY --from=build ${JAR_FILE} app.jar
+COPY --from=build /build/app.jar /app/app.jar
 
 ENV SPRING_PROFILES_ACTIVE=prod \
     JAVA_OPTS="-Xms512m -Xmx1024m -Duser.timezone=Asia/Shanghai" \
