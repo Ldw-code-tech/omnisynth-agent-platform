@@ -247,7 +247,7 @@ CREATE TABLE IF NOT EXISTS os_mcp_service (
     id              VARCHAR(64)  NOT NULL,
     name            VARCHAR(120) NOT NULL,
     code            VARCHAR(60)  NOT NULL,
-    system          VARCHAR(60),
+    system_name     VARCHAR(60),
     transport       VARCHAR(20)  NOT NULL DEFAULT 'Streamable HTTP',
     endpoint        VARCHAR(300),
     auth            VARCHAR(12)  NOT NULL DEFAULT 'API Key',

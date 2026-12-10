@@ -46,7 +46,8 @@ public class NotificationEntity {
     @Column(length = 64)
     private String linkId;
 
-    @Column(nullable = false)
+    /** MySQL 8 保留字，显式加反引号避免 Hibernate 生成未转义的 read 列。 */
+    @Column(name = "`read`", nullable = false)
     private boolean read;
 
     @Column(length = 40)

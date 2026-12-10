@@ -15,5 +15,5 @@ CREATE TABLE IF NOT EXISTS os_approval (
     tenantId       VARCHAR(40)
 );
 
-CREATE INDEX IF NOT EXISTS idx_approval_target ON os_approval (targetType, targetId);
-CREATE INDEX IF NOT EXISTS idx_approval_status ON os_approval (status);
+CREATE INDEX idx_approval_target ON os_approval (targetType, targetId);
+CREATE INDEX idx_approval_status ON os_approval (status);
