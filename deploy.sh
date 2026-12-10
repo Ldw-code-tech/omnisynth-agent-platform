@@ -19,9 +19,9 @@ VERSION="${VERSION:-v2.1.0}"
 # 1. 同步源码（若目录是 git 仓库）
 if [ -d .git ]; then
   echo "[1/5] 同步源码到 main ..."
-  git fetch origin main --prune
-  git checkout -f main
-  git pull --ff-only origin main
+  git fetch origin main --prune || echo "警告：git fetch 失败，继续使用现有代码"
+  git checkout -f main || true
+  git pull --ff-only origin main || echo "警告：git pull 失败，继续使用现有代码"
 else
   echo "[1/5] 当前目录非 git 仓库，跳过源码同步"
 fi
