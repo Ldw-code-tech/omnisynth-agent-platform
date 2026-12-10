@@ -10,5 +10,9 @@ coverage/
 .screenshots/
 .trae-html-share-packages/
 .trae/attachments/
+.trae/deploy/
+.env
+.env.*
+!.env.example
 *.log
 .DS_Store

@@ -1,0 +1,94 @@
+# =============================================================================
+# 万象智合 OmniSynth · 单机部署编排（v2.1.0+）
+# -----------------------------------------------------------------------------
+# 设计要点：
+#   1. MySQL/Redis 仅走内部网络，不占用宿主机 3306/6379（1Panel 已占用）；
+#   2. 前端 8080、后端 8081 与 1Panel 的 80/443/10197 完全错开；
+#   3. image + build 并存：既能从 GHCR 拉取发布镜像，也能在服务器上本地构建；
+#   4. 版本由 VERSION 统一控制，后续升级只改 VERSION 后执行 deploy.sh。
+# =============================================================================
+name: omnisynth
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: omnisynth-mysql
+    restart: unless-stopped
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci --default-time-zone=+08:00
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请在 .env 设置 MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-omnisynth}
+      MYSQL_USER: ${MYSQL_USER:-omnisynth}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?请在 .env 设置 MYSQL_PASSWORD}
+      TZ: Asia/Shanghai
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks: [omnisynth]
+
+  redis:
+    image: redis:7-alpine
+    container_name: omnisynth-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    networks: [omnisynth]
+
+  backend:
+    image: ghcr.io/ldw-code-tech/omnisynth-agent-platform/server:${VERSION:-v2.1.0}
+    build:
+      context: ./omnisynth-server
+    container_name: omnisynth-server
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-omnisynth}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: ${MYSQL_USER:-omnisynth}
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:?请设置 MYSQL_PASSWORD}
+      OMNI_AUTH_ENABLED: ${OMNI_AUTH_ENABLED:-true}
+      OMNI_CORS_ORIGINS: ${OMNI_CORS_ORIGINS:-http://127.0.0.1:8080}
+      OMNI_JWT_SECRET: ${OMNI_JWT_SECRET:?请设置 OMNI_JWT_SECRET}
+      OMNI_SEED_ENABLED: ${OMNI_SEED_ENABLED:-true}
+      OMNI_MCP_ALLOW_PRIVATE_HOSTS: ${OMNI_MCP_ALLOW_PRIVATE_HOSTS:-false}
+      JAVA_OPTS: ${JAVA_OPTS:--Xms512m -Xmx1024m -Duser.timezone=Asia/Shanghai}
+      TZ: Asia/Shanghai
+    ports:
+      - "${BACKEND_PORT:-8081}:8080"
+    volumes:
+      - server-logs:/app/logs
+    networks: [omnisynth]
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/8080'"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+
+  portal:
+    image: ghcr.io/ldw-code-tech/omnisynth-agent-platform/portal:${VERSION:-v2.1.0}
+    build:
+      context: ./omnisynth-portal
+    container_name: omnisynth-portal
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${PORTAL_PORT:-8080}:80"
+    networks: [omnisynth]
+
+volumes:
+  mysql-data:
+  redis-data:
+  server-logs:
+
+networks:
+  omnisynth:
+    driver: bridge
