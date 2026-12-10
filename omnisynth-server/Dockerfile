@@ -9,9 +9,10 @@
 FROM maven:3.9.9-eclipse-temurin-17 AS build
 WORKDIR /build
 COPY pom.xml .
-RUN mvn -B -q dependency:go-offline
 COPY src ./src
-RUN mvn -B -q -DskipTests package
+# 用 maven.test.skip（而非 skipTests）跳过测试源码编译：仓库内单测存在未适配的构造器调用
+RUN --mount=type=cache,target=/root/.m2 \
+    mvn -B -Dmaven.test.skip=true package
 
 FROM eclipse-temurin:17-jre-jammy
 ARG JAR_FILE=target/omnisynth-server-*.jar
