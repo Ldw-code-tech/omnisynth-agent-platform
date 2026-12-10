@@ -64,16 +64,39 @@
         </div>
 
         <div class="header-actions">
-          <!-- 全局搜索：回车后带关键词跳转智能体广场，由广场页完成实际检索 -->
-          <a-input
-            v-model="keyword"
-            class="global-search"
-            :placeholder="t('search')"
-            allow-clear
-            @press-enter="doSearch"
-          >
-            <template #prefix><icon-search /></template>
-          </a-input>
+          <!-- 全局搜索：输入关键词防抖调用后端全局搜索接口，下拉展示命中（类型/标题/副标题），
+               点击命中直达对应详情页；回车保留原行为跳转智能体广场 -->
+          <div class="global-search" @click.stop>
+            <a-input
+              v-model="keyword"
+              :placeholder="t('search')"
+              allow-clear
+              @input="onSearchInput"
+              @focus="onSearchFocus"
+              @press-enter="doSearch"
+            >
+              <template #prefix><icon-search /></template>
+            </a-input>
+            <!-- 命中下拉：样式与顶栏一致（浅色面板），点击项跳转对应详情页 -->
+            <div v-if="searchPopVisible" class="search-pop">
+              <div v-if="searching" class="search-pop-item small muted">搜索中…</div>
+              <template v-else-if="searchHits.length">
+                <div
+                  v-for="hit in searchHits"
+                  :key="`${hit.type}-${hit.id}`"
+                  class="search-pop-item"
+                  @click="goSearchHit(hit)"
+                >
+                  <span class="search-pop-type">{{ hit.type }}</span>
+                  <div class="search-pop-main">
+                    <b>{{ hit.title }}</b>
+                    <span v-if="hit.subtitle" class="small muted">{{ hit.subtitle }}</span>
+                  </div>
+                </div>
+              </template>
+              <div v-else class="search-pop-item small muted">未找到相关结果</div>
+            </div>
+          </div>
 
           <!-- 搜索与功能按钮之间的分隔线，让两块功能视觉分组 -->
           <span class="header-divider" aria-hidden="true"></span>
@@ -244,8 +267,8 @@
  * 页面职责：提供全局导航骨架——左侧模块菜单、顶部面包屑/搜索/通知/用户入口、中间路由出口。
  * 数据来源：菜单与角色裁剪来自 @/router/menus 的 MENUS/filterMenus，用户与角色来自 Pinia 用户仓库，
  *           通知与公告来自后端 /api/v1。
- * 关键交互：菜单折叠、一级/二级导航切换、全局搜索跳转智能体广场、用户菜单退出登录。
- * 一期边界：通知红点与页脚数据为静态展示；全局搜索仅按关键词跳转 /square，不聚合其他资源。
+ * 关键交互：菜单折叠、一级/二级导航切换、全局搜索（下拉命中直达详情页）/回车跳转智能体广场、用户菜单退出登录。
+ * 一期边界：通知红点与页脚数据为静态展示；全局搜索命中类型到路由的映射覆盖智能体/工作流/知识库/MCP/用户/公告。
  */
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -260,7 +283,7 @@ import { MENUS, filterMenus, applyMenuConfig, type MenuItem } from '@/router/men
 import { useUserStore } from '@/stores/user'
 import { useSettingsStore } from '@/stores/settings'
 import type { Announcement, ApprovalTask, HitlTask } from '@/types'
-import { api, type NotificationView } from '@/api'
+import { api, type ApiSearchHit, type NotificationView } from '@/api'
 import { locale, setLocale, t } from '@/i18n'
 import { isDark, setThemeMode } from '@/composables/useTheme'
 
@@ -275,7 +298,7 @@ const collapsed = ref(localStorage.getItem(SIDER_COLLAPSED_KEY) === '1')
 watch(collapsed, v => {
   try { localStorage.setItem(SIDER_COLLAPSED_KEY, v ? '1' : '0') } catch { /* 隐私模式静默失败 */ }
 })
-// 全局搜索关键词：仅回车时消费，不触发实时请求
+// 全局搜索关键词：输入时防抖调用后端全局搜索接口，回车仍跳转智能体广场
 const keyword = ref('')
 // 当前展开的一级分组；默认展开创建中心，这是业务使用频率最高的模块
 const openGroups = ref<string[]>(['create'])
@@ -562,12 +585,82 @@ const crumbs = computed(() => {
   return list.filter(Boolean)
 })
 
-/** 全局搜索：空关键词不跳转，非空则携带 kw 进入智能体广场 */
+/** 全局搜索（回车）：空关键词不跳转，非空则携带 kw 进入智能体广场 */
 function doSearch() {
   const kw = keyword.value.trim()
   if (!kw) return
+  searchPopVisible.value = false
   router.push({ path: '/square', query: { kw } })
 }
+
+/* ===== 全局搜索命中下拉（接线后端 /api/v1/search） ===== */
+const searchHits = ref<ApiSearchHit[]>([])
+const searching = ref(false)
+const searchPopVisible = ref(false)
+// 输入防抖定时器：避免每个按键都打后端搜索接口
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+
+/** 输入关键词防抖 300ms 调用全局搜索，下拉展示命中结果 */
+function onSearchInput() {
+  clearTimeout(searchTimer)
+  const kw = keyword.value.trim()
+  if (!kw) {
+    searchHits.value = []
+    searchPopVisible.value = false
+    return
+  }
+  searchTimer = setTimeout(async () => {
+    searching.value = true
+    searchPopVisible.value = true
+    try {
+      // 接口返回 { keyword, total, hits }，下拉只消费命中列表
+      searchHits.value = (await api.search(kw)).hits
+    } catch {
+      searchHits.value = []
+    } finally {
+      searching.value = false
+    }
+  }, 300)
+}
+
+/** 重新聚焦时若已有命中结果则再次展开下拉，便于继续选择 */
+function onSearchFocus() {
+  if (searchHits.value.length || searching.value) searchPopVisible.value = true
+}
+
+/** 命中类型 → 现有路由：智能体/工作流进详情页，知识库/MCP/用户/公告进对应管理页 */
+function searchHitRoute(hit: ApiSearchHit) {
+  switch (hit.type) {
+    case '智能体':
+      return { name: 'agent-detail', params: { id: hit.id } }
+    case '工作流':
+      return { name: 'workflow-detail', params: { id: hit.id } }
+    case '知识库':
+    case '知识片段':
+      return { path: '/create/knowledge' }
+    case 'MCP 服务':
+      return { path: '/developer/mcp' }
+    case '用户':
+      return { path: '/system/users' }
+    case '公告':
+      return { path: '/operate' }
+    default:
+      return { path: '/square', query: { kw: keyword.value.trim() } }
+  }
+}
+
+/** 点击命中项：收起下拉并跳转对应详情页 */
+function goSearchHit(hit: ApiSearchHit) {
+  searchPopVisible.value = false
+  router.push(searchHitRoute(hit))
+}
+
+// 点击搜索区域外部时收起命中下拉（搜索容器已 @click.stop 阻止冒泡）
+function onDocClick() {
+  searchPopVisible.value = false
+}
+onMounted(() => document.addEventListener('click', onDocClick))
+onUnmounted(() => document.removeEventListener('click', onDocClick))
 
 /** 退出登录：清空用户会话并回到登录页 */
 function onLogout() {
@@ -786,12 +879,32 @@ function onAvatarChange(event: Event) {
 .icon-btn:hover { background: var(--fill-1); color: var(--ink-1); }
 .icon-btn:active { transform: scale(0.9); }
 .icon-btn:focus-visible { box-shadow: 0 0 0 2px var(--brand-bg-hover); }
-.global-search { width: 260px; }
+.global-search { position: relative; width: 260px; }
 .global-search :deep(.arco-input-wrapper) {
   background: var(--fill-1); border-color: transparent; border-radius: 8px; height: 32px;
   transition: background 0.18s ease;
 }
 .global-search :deep(.arco-input-wrapper:hover) { background: var(--fill-2); }
+
+/* 全局搜索命中下拉：与顶栏一致的浅色面板 */
+.search-pop {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 60;
+  width: 320px; max-height: 360px; overflow-y: auto;
+  background: var(--panel-bg); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: var(--shadow); padding: 6px;
+}
+.search-pop-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px; border-radius: 8px; cursor: pointer;
+}
+.search-pop-item:hover { background: var(--fill-1); }
+.search-pop-main { display: flex; flex-direction: column; min-width: 0; }
+.search-pop-main b,
+.search-pop-main .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-pop-type {
+  flex: none; font-size: 11px; padding: 1px 6px; border-radius: 6px;
+  background: var(--fill-2); color: var(--ink-2);
+}
 
 /* 消息通知面板 */
 .notice-panel { width: 360px; display: flex; flex-direction: column; }

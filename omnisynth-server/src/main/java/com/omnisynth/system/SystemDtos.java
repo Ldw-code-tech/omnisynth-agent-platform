@@ -21,7 +21,9 @@ public final class SystemDtos {
             String role,
             String status,
             String lastLogin,
-            String tenantId
+            String tenantId,
+            String avatar,
+            String phone
     ) {
     }
 
@@ -32,7 +34,9 @@ public final class SystemDtos {
             @Size(max = 60) String department,
             @NotBlank String role,
             @Size(max = 10) String status,
-            @Size(max = 40) String tenantId
+            @Size(max = 40) String tenantId,
+            String avatar,
+            @Size(max = 20) String phone
     ) {
     }
 

@@ -93,6 +93,8 @@ public class SystemService {
         entity.setDepartment(request.department());
         entity.setStatus(defaultIfBlank(request.status(), "启用"));
         entity.setTenantId(request.tenantId());
+        entity.setAvatar(request.avatar());
+        entity.setPhone(request.phone() == null ? null : request.phone().trim());
         entity.setCreatedAt(LocalDateTime.now());
         userRepository.save(entity);
         auditService.success("新建用户", entity.getName(), "用户", "账号 " + account);
@@ -115,6 +117,8 @@ public class SystemService {
         entity.setDepartment(request.department());
         entity.setStatus(defaultIfBlank(request.status(), entity.getStatus()));
         entity.setTenantId(request.tenantId());
+        entity.setAvatar(request.avatar());
+        entity.setPhone(request.phone() == null ? null : request.phone().trim());
         if (request.password() != null && !request.password().isBlank()) {
             entity.setSalt("");
             entity.setPasswordHash(passwordHasher.hash(request.password()));
@@ -626,7 +630,8 @@ public class SystemService {
     private SystemDtos.UserView toUserView(UserEntity entity) {
         String lastLogin = entity.getLastLogin() == null ? "" : entity.getLastLogin().format(TIME_FMT);
         return new SystemDtos.UserView(entity.getId(), entity.getName(), entity.getAccount(),
-                entity.getDepartment(), entity.getRole(), entity.getStatus(), lastLogin, entity.getTenantId());
+                entity.getDepartment(), entity.getRole(), entity.getStatus(), lastLogin, entity.getTenantId(),
+                entity.getAvatar(), entity.getPhone());
     }
 
     private SystemDtos.TenantView toTenantView(TenantEntity entity) {

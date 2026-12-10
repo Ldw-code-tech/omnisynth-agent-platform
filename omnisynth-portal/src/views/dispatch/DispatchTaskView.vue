@@ -229,9 +229,10 @@ async function submitAccept() {
 async function runTask() {
   saving.value = true
   try {
-    // DAG 任务：绑定为空时按工作流节点自动匹配负责人智能体，避免执行被“必须绑定节点”拦住
-    if (task.value?.mode === 'DAG' && task.value.workflowId && task.value.assigneeType === 'AGENT') {
-      const bound = await ensureAutoBindings(projectId.value, task.value.workflowId, task.value.assigneeId)
+    // DAG 任务：绑定为空时按工作流节点自动匹配负责人智能体，避免执行被“必须绑定节点”拦住（assigneeId 后端可空，缺失时跳过自动绑定）
+    const assigneeId = task.value?.assigneeId
+    if (task.value?.mode === 'DAG' && task.value.workflowId && task.value.assigneeType === 'AGENT' && assigneeId) {
+      const bound = await ensureAutoBindings(projectId.value, task.value.workflowId, assigneeId)
       if (bound.created) Message.info(`已自动为 ${bound.created} 个节点匹配执行智能体`)
     }
     const result = await dispatchApi.runTask(taskId.value)

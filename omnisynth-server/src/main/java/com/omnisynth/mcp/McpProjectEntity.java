@@ -21,7 +21,7 @@ import java.time.LocalDateTime;
 @Setter
 @Entity
 @Table(name = "os_mcp_project", indexes = {
-        @Index(name = "idx_mcp_project_tenant", columnList = "tenantId"),
+        @Index(name = "idx_mcp_project_tenant", columnList = "tenant_id"),
         @Index(name = "idx_mcp_project_status", columnList = "status")
 })
 public class McpProjectEntity {

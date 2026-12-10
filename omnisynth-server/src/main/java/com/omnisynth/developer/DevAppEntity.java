@@ -45,6 +45,9 @@ public class DevAppEntity {
 
     private long calls;
 
+    /** 应用调用配额，0 表示不限 */
+    private long callQuota;
+
     @Column(length = 40)
     private String tenantId = "t-1";
 

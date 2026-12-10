@@ -13,6 +13,7 @@ import type {
   HitlTask, KnowledgeBase, McpService, ModelItem, PermissionItem, Role, RoleKey,
   Tenant, User, WorkTask, Workflow, FlowNode, FlowEdge, FlowNodeKind, LifecycleStatus, Priority,
   MenuConfigItem,
+  DictTypeItem, DictEntryItem, DictOption,
   DispatchAgentOption, DispatchProjectView, DispatchMemberView, DispatchProjectAgentView,
   DispatchTaskView, DispatchEventView, DispatchNodeBindingView, DispatchNodeBindingItem,
   DispatchSaveProjectRequest, DispatchAddAgentRequest, DispatchCreateTaskRequest, DispatchRunResult,
@@ -361,8 +362,21 @@ export interface VersionItemView {
   note: string
 }
 
-/** 版本对比结果 */
+/**
+ * 版本对比结果（智能体版）：对应后端 AgentDtos.VersionDiff，
+ * 只有配置字段级差异（changedFields）与左右配置摘要，不含节点/连线差异
+ */
 export interface VersionDiffView {
+  left: string
+  right: string
+  changedFields?: string[]
+  leftConfig?: Record<string, unknown> | null
+  rightConfig?: Record<string, unknown> | null
+  summary: string
+}
+
+/** 工作流版本对比结果：对应后端 WorkflowDetailDto.VersionDiff，含节点/连线级差异 */
+export interface WorkflowVersionDiffView {
   left: string
   right: string
   addedNodes: string[]
@@ -370,7 +384,6 @@ export interface VersionDiffView {
   changedNodes: string[]
   addedEdges: string[]
   removedEdges: string[]
-  changedFields?: string[]
   summary: string
 }
 
@@ -497,6 +510,39 @@ export interface GovernanceStats {
   configuredSecrets: number
 }
 
+/** 组件中心统计：组件数 / 原子能力数 / 已上线数 / 累计调用 */
+export interface CatalogStatsView {
+  components: number
+  atoms: number
+  online: number
+  calls: number
+}
+
+/** 组件 / 原子组件写请求：运行指标（calls、successRate 等）由后端维护，不参与编辑 */
+export interface CatalogItemPayload {
+  name: string
+  category: string
+  version: string
+  description: string
+  status: string
+  /** 通用组件：依赖组件清单 */
+  dependencies?: string[]
+  /** 原子能力：引擎与 P95 耗时（毫秒） */
+  engine?: string
+  p95?: number
+}
+
+/** 工作流版本快照：指定版本的完整节点与连线 */
+export interface WorkflowVersionSnapshotView {
+  version: string
+  name: string
+  savedAt: string
+  operator: string
+  note: string
+  nodes: { id: string; type: string; label: string; x?: number; y?: number; config?: Record<string, unknown> }[]
+  edges: { id: string; source: string; target: string; label?: string }[]
+}
+
 /* ================================================================
  * 映射工具
  * ================================================================ */
@@ -513,6 +559,28 @@ const MODULE_ALIAS: Record<string, string> = {
 
 function normalizeModules(modules: string[]): string[] {
   return [...new Set((modules || []).map(m => MODULE_ALIAS[m] || m))]
+}
+
+/**
+ * 模块 → 真实菜单权限 key（以 SystemBootstrap 的权限目录为准，目录中不存在的 key 不得生成）。
+ * work / developer 两个模块在权限目录中没有对应 menu:* 权限点（勾选模块时不生成权限 key，
+ * 其可见性由 role.modules 保留），故正向映射为空数组。
+ */
+const MENU_PERMISSIONS_BY_MODULE: Record<string, string[]> = {
+  home: ['menu:home'],
+  square: ['menu:square'],
+  create: ['menu:workbench', 'menu:knowledge', 'menu:mcp', 'menu:models'],
+  govern: ['menu:governance'],
+  operate: ['menu:operations'],
+  system: ['menu:system'],
+  dispatch: ['menu:dispatch'],
+  work: [],
+  developer: []
+}
+
+/** 角色模块勾选 → 菜单权限 key 列表（只生成后端权限目录中真实存在的 key） */
+export function menuPermissionsForModules(modules: string[]): string[] {
+  return [...new Set((modules || []).flatMap(m => MENU_PERMISSIONS_BY_MODULE[m] ?? []))]
 }
 
 function toUser(row: BackendUser): User {
@@ -551,7 +619,14 @@ function toAgent(row: BackendAgent): Agent {
     workflowId: row.workflowId,
     visibleTo: row.visibleTo || [],
     usageScopes: row.usageScopes || [],
-    manageScopes: row.manageScopes || []
+    manageScopes: row.manageScopes || [],
+    // 工作台/详情回显已保存的编排配置：prompt/模型/工具/知识库（后端 AgentView 已返回，映射时不可丢弃）
+    prompt: row.prompt,
+    modelId: row.modelId,
+    tools: row.tools,
+    knowledgeIds: row.knowledgeIds,
+    // 收藏标记透传（后端 AgentView 已返回）
+    favorite: row.favorite
   }
 }
 
@@ -598,6 +673,9 @@ function toWorkflowCard(row: BackendWorkflowCard): Workflow {
     nodes: [],
     edges: [],
     versions: [],
+    // 节点/连线数量：后端 WorkflowCardDto 直接返回（列表不下发节点明细，勿用 nodes.length 代替）
+    nodeCount: row.nodeCount,
+    edgeCount: row.edgeCount,
     runs: row.runs,
     successRate: row.successRate,
     avgCostMs: row.avgCostMs,
@@ -723,6 +801,36 @@ function toSession(row: {
   }
 }
 
+function toComponentItem(row: BackendComponent): ComponentItem {
+  return {
+    id: row.id,
+    name: row.name,
+    category: row.category as ComponentItem['category'],
+    version: row.version,
+    description: row.description,
+    dependencies: row.dependencies || [],
+    calls: row.calls,
+    successRate: row.successRate,
+    status: row.status as ComponentItem['status'],
+    updatedAt: row.updatedAt
+  }
+}
+
+function toAtomComponent(row: BackendAtom): AtomComponent {
+  return {
+    id: row.id,
+    name: row.name,
+    category: row.category as AtomComponent['category'],
+    engine: row.engine,
+    description: row.description,
+    version: row.version,
+    calls: row.calls,
+    p95: row.p95,
+    successRate: row.successRate,
+    status: row.status as AtomComponent['status']
+  }
+}
+
 /* ================================================================
  * 对外数据服务
  * ================================================================ */
@@ -769,6 +877,16 @@ export interface SystemSettings {
   footerText: string
   beianNo: string
   contactEmail: string
+  updatedAt: string
+}
+
+/** 全局搜索命中项：type 为中文资源类型（智能体/工作流/知识库/MCP 服务/用户/公告/知识片段） */
+export interface ApiSearchHit {
+  type: string
+  id: string
+  title: string
+  subtitle: string
+  status: string
   updatedAt: string
 }
 
@@ -999,6 +1117,54 @@ export const api = {
     await request(`/v1/system/departments/${encodeURIComponent(id)}`, { method: 'DELETE' })
   },
 
+  /* ============ 字典管理 ============ */
+
+  /** 字典类型列表（含字典项数量） */
+  async dictTypes(): Promise<DictTypeItem[]> {
+    return request<DictTypeItem[]>('/v1/system/dict/types')
+  },
+
+  async createDictType(payload: { code: string; name: string; description?: string; status?: string }): Promise<DictTypeItem> {
+    return request<DictTypeItem>('/v1/system/dict/types', { method: 'POST', body: payload })
+  },
+
+  /** 更新字典类型：编码不可改，仅名称/备注/状态 */
+  async updateDictType(id: string, payload: { name: string; description?: string; status?: string }): Promise<DictTypeItem> {
+    return request<DictTypeItem>(`/v1/system/dict/types/${encodeURIComponent(id)}`, { method: 'PUT', body: payload })
+  },
+
+  /** 删除字典类型：后端连同其下字典项一并删除 */
+  async deleteDictType(id: string): Promise<void> {
+    await request(`/v1/system/dict/types/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
+  /** 某字典类型的字典项列表（按排序值升序） */
+  async dictItems(typeCode: string): Promise<DictEntryItem[]> {
+    return request<DictEntryItem[]>(`/v1/system/dict/items?typeCode=${encodeURIComponent(typeCode)}`)
+  },
+
+  async createDictItem(payload: { typeCode: string; label: string; value: string; sortOrder: number; status?: string; description?: string }): Promise<DictEntryItem> {
+    return request<DictEntryItem>('/v1/system/dict/items', { method: 'POST', body: payload })
+  },
+
+  async updateDictItem(id: string, payload: { label: string; value: string; sortOrder: number; status?: string; description?: string }): Promise<DictEntryItem> {
+    return request<DictEntryItem>(`/v1/system/dict/items/${encodeURIComponent(id)}`, { method: 'PUT', body: payload })
+  },
+
+  async deleteDictItem(id: string): Promise<void> {
+    await request(`/v1/system/dict/items/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
+  /** 按字典编码取启用选项：供业务页面下拉框使用 */
+  async dictOptions(code: string): Promise<DictOption[]> {
+    return request<DictOption[]>(`/v1/system/dict/options/${encodeURIComponent(code)}`)
+  },
+
+  /** 批量按编码取启用选项：一次请求覆盖页面全部下拉，key 为字典编码 */
+  async dictOptionsBatch(codes: string[]): Promise<Record<string, DictOption[]>> {
+    return request<Record<string, DictOption[]>>('/v1/system/dict/options', { method: 'POST', body: { codes } })
+  },
+
   /** 租户配额使用情况 */
   async tenantUsage(id: string): Promise<TenantUsageView> {
     return request<TenantUsageView>(`/v1/system/tenants/${encodeURIComponent(id)}/usage`)
@@ -1084,8 +1250,17 @@ export const api = {
   },
 
   /* ============ 工作流 ============ */
-  async listWorkflows(): Promise<Workflow[]> {
-    const rows = await request<BackendWorkflowCard[]>('/v1/workflows')
+  /**
+   * 工作流列表：支持后端已有的 status/domain/kw 筛选参数（不传则查全量），
+   * kw 为关键词模糊匹配，status 为生命周期状态
+   */
+  async listWorkflows(params: { status?: string; domain?: string; kw?: string } = {}): Promise<Workflow[]> {
+    const query = new URLSearchParams()
+    if (params.status) query.set('status', params.status)
+    if (params.domain) query.set('domain', params.domain)
+    if (params.kw) query.set('kw', params.kw)
+    const qs = query.toString()
+    const rows = await request<BackendWorkflowCard[]>(`/v1/workflows${qs ? `?${qs}` : ''}`)
     return rows.map(toWorkflowCard)
   },
 
@@ -1174,34 +1349,45 @@ export const api = {
   /* ============ 创建中心资源 ============ */
   async listComponents(): Promise<ComponentItem[]> {
     const rows = await request<BackendComponent[]>('/v1/components')
-    return rows.map(row => ({
-      id: row.id,
-      name: row.name,
-      category: row.category as ComponentItem['category'],
-      version: row.version,
-      description: row.description,
-      dependencies: row.dependencies || [],
-      calls: row.calls,
-      successRate: row.successRate,
-      status: row.status as ComponentItem['status'],
-      updatedAt: row.updatedAt
-    }))
+    return rows.map(toComponentItem)
+  },
+
+  /** 更新组件：仅提交可编辑字段，调用/成功率等运行指标由后端维护 */
+  async updateComponent(id: string, payload: CatalogItemPayload): Promise<ComponentItem> {
+    const row = await request<BackendComponent>(`/v1/components/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: payload
+    })
+    return toComponentItem(row)
+  },
+
+  /** 删除组件：后端会校验引用关系 */
+  async deleteComponent(id: string): Promise<void> {
+    await request(`/v1/components/${encodeURIComponent(id)}`, { method: 'DELETE' })
   },
 
   async listAtoms(): Promise<AtomComponent[]> {
     const rows = await request<BackendAtom[]>('/v1/atoms')
-    return rows.map(row => ({
-      id: row.id,
-      name: row.name,
-      category: row.category as AtomComponent['category'],
-      engine: row.engine,
-      description: row.description,
-      version: row.version,
-      calls: row.calls,
-      p95: row.p95,
-      successRate: row.successRate,
-      status: row.status as AtomComponent['status']
-    }))
+    return rows.map(toAtomComponent)
+  },
+
+  /** 更新原子组件：仅提交可编辑字段，调用/P95/成功率等运行指标由后端维护 */
+  async updateAtom(id: string, payload: CatalogItemPayload): Promise<AtomComponent> {
+    const row = await request<BackendAtom>(`/v1/atoms/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: payload
+    })
+    return toAtomComponent(row)
+  },
+
+  /** 删除原子组件 */
+  async deleteAtom(id: string): Promise<void> {
+    await request(`/v1/atoms/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
+  /** 组件中心统计：组件数 / 原子能力数 / 已上线数 / 累计调用 */
+  async catalogStats(): Promise<CatalogStatsView> {
+    return request<CatalogStatsView>('/v1/catalog/stats')
   },
 
   async listKnowledge(): Promise<KnowledgeBase[]> {
@@ -1305,7 +1491,19 @@ export const api = {
     return request<DevAppView>('/v1/developer/apps', { method: 'POST', body: payload })
   },
 
-  async updateDevApp(id: string, payload: { name: string; description?: string; endpoint?: string; environment?: string }): Promise<DevAppView> {
+  /**
+   * 应用信息/状态更新：PUT /api/v1/developer/apps/{id}，
+   * 契约 body 为 { name?, callQuota?, status? }（status 取值 开发中/已上线/已停用），
+   * 兼容携带编辑弹窗的基础信息字段，响应与列表项相同
+   */
+  async updateDevApp(id: string, payload: {
+    name?: string
+    callQuota?: number
+    status?: '开发中' | '已上线' | '已停用'
+    description?: string
+    endpoint?: string
+    environment?: string
+  }): Promise<DevAppView> {
     return request<DevAppView>(`/v1/developer/apps/${encodeURIComponent(id)}`, { method: 'PUT', body: payload })
   },
 
@@ -1337,6 +1535,11 @@ export const api = {
   async devBilling(appId: string, period = ''): Promise<DevBilling> {
     const query = period ? `?period=${encodeURIComponent(period)}` : ''
     return request<DevBilling>(`/v1/developer/apps/${encodeURIComponent(appId)}/billing${query}`)
+  },
+
+  /** AppKey 校验：供网关联调验证密钥有效性，无效密钥由后端抛出 401 业务错误 */
+  async verifyAppKey(appKey: string): Promise<boolean> {
+    return request<boolean>('/v1/developer/verify', { method: 'POST', body: { appKey } })
   },
 
   async listTasks(): Promise<WorkTask[]> {
@@ -1430,8 +1633,15 @@ export const api = {
     return detail.versions || []
   },
 
-  async compareWorkflowVersions(id: string, left: string, right: string): Promise<VersionDiffView> {
-    return request<VersionDiffView>(
+  /** 工作流指定版本快照：完整节点与连线，用于查看历史版本内容 */
+  async workflowVersionDetail(id: string, version: string): Promise<WorkflowVersionSnapshotView> {
+    return request<WorkflowVersionSnapshotView>(
+      `/v1/workflows/${encodeURIComponent(id)}/versions/${encodeURIComponent(version)}`)
+  },
+
+  /** 工作流版本对比：后端 WorkflowDetailDto.VersionDiff 含节点/连线差异 */
+  async compareWorkflowVersions(id: string, left: string, right: string): Promise<WorkflowVersionDiffView> {
+    return request<WorkflowVersionDiffView>(
       `/v1/workflows/${encodeURIComponent(id)}/versions/compare?left=${encodeURIComponent(left)}&right=${encodeURIComponent(right)}`)
   },
 
@@ -1714,7 +1924,10 @@ export const api = {
     const role = roles.find(r => r.key === key)
     if (!role) throw new ApiError(404, '角色不存在')
     const unique = [...new Set(permissions)]
-    const modules = normalizeModules(unique.filter(p => p.startsWith('menu:')).map(p => p.slice(5)))
+    // 由勾选的 menu:* 反推模块（与 menuPermissionsForModules 的正向映射保持一致）
+    const derived = normalizeModules(unique.filter(p => p.startsWith('menu:')).map(p => p.slice(5)))
+    // work、developer 模块没有 menu:* 权限点，反推必丢，需保留后端返回的原 modules 并与勾选反推结果合并
+    const modules = normalizeModules([...role.modules, ...derived])
     await request(`/v1/system/roles/${encodeURIComponent(key)}`, {
       method: 'PUT',
       body: {
@@ -1782,13 +1995,13 @@ export const api = {
     return [...agents].sort((a, b) => b.calls - a.calls).slice(0, n)
   },
 
-  /** 全局检索：返回智能体 / 工作流 / 知识库等资产命中 */
+    /** 全局检索：返回智能体 / 工作流 / 知识库等资产命中 */
   async search(keyword: string, limit = 5) {
     const query = new URLSearchParams({ keyword, limit: String(limit) })
     return request<{
       keyword: string
       total: number
-      hits: { type: string; id: string; title: string; subtitle: string; status: string; updatedAt: string }[]
+      hits: ApiSearchHit[]
     }>(`/v1/search?${query.toString()}`)
   }
 }

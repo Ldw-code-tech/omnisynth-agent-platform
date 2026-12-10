@@ -141,6 +141,7 @@ const pagePool: { key: string; title: string; path: string; icon: string; module
   { key: 'create-models', title: '模型管理', path: '/create/models', icon: 'icon-cloud', module: 'create' },
   { key: 'developer-components', title: '组件管理', path: '/developer/components', icon: 'icon-apps', module: 'developer' },
   { key: 'developer-mcp', title: 'MCP 服务', path: '/developer/mcp', icon: 'icon-link', module: 'developer' },
+  { key: 'developer-mcp-import', title: '工具导入', path: '/developer/mcp-import', icon: 'icon-import', module: 'developer' },
   { key: 'developer-mcp-builder', title: 'MCP Server 构建器', path: '/developer/mcp-builder', icon: 'icon-code', module: 'developer' },
   { key: 'govern', title: '治理中心', path: '/govern', icon: 'icon-safe', module: 'govern' },
   { key: 'operate', title: '运营中心', path: '/operate', icon: 'icon-bar-chart', module: 'operate' },
@@ -150,6 +151,7 @@ const pagePool: { key: string; title: string; path: string; icon: string; module
   { key: 'system-roles', title: '角色管理', path: '/system/roles', icon: 'icon-safe', module: 'system' },
   { key: 'system-permissions', title: '权限管理', path: '/system/permissions', icon: 'icon-link', module: 'system' },
   { key: 'system-menus', title: '菜单管理', path: '/system/menus', icon: 'icon-menu', module: 'system' },
+  { key: 'system-dict', title: '字典管理', path: '/system/dict', icon: 'icon-book', module: 'system' },
   { key: 'system-settings', title: '系统设置', path: '/system/settings', icon: 'icon-command', module: 'system' }
 ]
 

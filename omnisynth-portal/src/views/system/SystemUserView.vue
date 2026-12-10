@@ -132,7 +132,7 @@
       <div class="row gap8 mb12">
         <a-tree-select
           v-model="newDeptParent"
-          :data="departmentOptions"
+          :data="deptParentOptions"
           placeholder="上级部门（可不选）"
           allow-clear
           style="flex: 1"
@@ -261,11 +261,25 @@ const newDeptName = ref('')
 const newDeptParent = ref('')
 const deptSaving = ref(false)
 
-/** 部门树 → TreeSelect 数据：以部门名称作为值，与用户 department 字段对齐 */
+/** 部门树 → TreeSelect 数据：以部门名称作为值，与用户 department 字段对齐（后端按名称存储/比对用户部门） */
 const departmentOptions = computed(() => {
   const map = (nodes: DepartmentNode[]): Array<Record<string, any>> =>
     nodes.map(node => ({
       key: node.name,
+      title: node.name,
+      children: node.children.length ? map(node.children) : undefined
+    }))
+  return map(deptTree.value)
+})
+
+/**
+ * 上级部门选择专用选项：value 必须是部门 ID（后端 DepartmentRequest.parentId 按 ID 查上级），
+ * 不能用部门名称，否则新建部门会把名称当 parentId 提交导致查不到上级
+ */
+const deptParentOptions = computed(() => {
+  const map = (nodes: DepartmentNode[]): Array<Record<string, any>> =>
+    nodes.map(node => ({
+      key: node.id,
       title: node.name,
       children: node.children.length ? map(node.children) : undefined
     }))

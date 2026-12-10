@@ -411,8 +411,9 @@ function removeTool(index: number) {
 function toDrafts(defs: McpToolDefinition[]): ToolDraft[] {
   return defs.map((d) => ({
     name: d.name,
-    title: d.title,
-    description: d.description,
+    // 后端 title/description 可空，编辑态统一收敛为空串
+    title: d.title ?? '',
+    description: d.description ?? '',
     inputSchema: d.inputSchema,
     outputSchema: d.outputSchema,
     exampleJson: d.exampleJson,
@@ -491,10 +492,11 @@ function applyProject(project: McpBuilderProject) {
   currentId.value = project.id
   current.value = project
   form.name = project.name
-  form.serverName = project.serverName
+  // 后端 serverName/description 可空，回填时收敛为空串
+  form.serverName = project.serverName ?? ''
   form.language = project.language === 'Python' ? 'Python' : 'TypeScript'
   form.transport = project.transport === 'Streamable HTTP' ? 'Streamable HTTP' : 'stdio'
-  form.description = project.description
+  form.description = project.description ?? ''
   tools.value = toDrafts(project.tools || [])
   review.value = null
   generated.value = null
@@ -570,7 +572,7 @@ async function saveProject() {
     currentId.value = saved.id
     current.value = saved
     form.name = saved.name
-    form.serverName = saved.serverName
+    form.serverName = saved.serverName ?? ''
     Message.success(isCreate ? '项目已创建' : '项目已保存')
     await refreshList()
     // 刷新列表后回填最新状态，避免本地对象与后端状态漂移

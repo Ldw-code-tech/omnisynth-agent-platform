@@ -51,6 +51,7 @@ export const MENUS: MenuItem[] = [
       { key: 'system-roles', title: '角色管理', path: '/system/roles', icon: 'icon-safe', module: 'system' },
       { key: 'system-permissions', title: '权限管理', path: '/system/permissions', icon: 'icon-link', module: 'system' },
       { key: 'system-menus', title: '菜单管理', path: '/system/menus', icon: 'icon-menu', module: 'system' },
+      { key: 'system-dict', title: '字典管理', path: '/system/dict', icon: 'icon-book', module: 'system' },
       { key: 'system-settings', title: '系统设置', path: '/system/settings', icon: 'icon-command', module: 'system' }
     ]
   }

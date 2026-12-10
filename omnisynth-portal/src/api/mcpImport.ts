@@ -95,3 +95,8 @@ export function confirmMcpImport(payload: {
 export function listMcpImportJobs() {
   return request<McpImportJobView[]>('/v1/mcp/import/jobs')
 }
+
+/** 导入任务详情：刷新单个任务的解析结果与候选工具清单 */
+export function getMcpImportJob(id: string) {
+  return request<McpImportParseResult>(`/v1/mcp/import/jobs/${encodeURIComponent(id)}`)
+}

@@ -260,7 +260,8 @@ class DispatchServiceTest {
 
     /** 构造模型回复：带主题/截止时间/优先级的围栏 JSON */
     private ModelDtos.ChatResult chatReply(String content) {
-        return new ModelDtos.ChatResult("m-1", "GPT 测试模型", content,
+        // ChatResult 含 thinking 字段（模型思考过程，可为空），构造时须补齐
+        return new ModelDtos.ChatResult("m-1", "GPT 测试模型", content, "",
                 new ModelDtos.Usage(10, 20, 30), 120L, false,
                 List.of("m-1"), List.of());
     }

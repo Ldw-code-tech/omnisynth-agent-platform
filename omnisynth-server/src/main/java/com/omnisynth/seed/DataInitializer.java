@@ -14,6 +14,7 @@ import com.omnisynth.mcp.McpGatewayService;
 import com.omnisynth.mcp.McpServiceRepository;
 import com.omnisynth.model.LlmModelRepository;
 import com.omnisynth.model.ModelRouterService;
+import com.omnisynth.system.DictService;
 import com.omnisynth.workflow.WorkflowDsl;
 import com.omnisynth.workflow.WorkflowDslService;
 import com.omnisynth.workflow.WorkflowEntity;
@@ -58,6 +59,7 @@ public class DataInitializer implements CommandLineRunner {
     private final AgentRepository agentRepository;
     private final ApprovalRepository approvalRepository;
     private final ApprovalService approvalService;
+    private final DictService dictService;
 
     public DataInitializer(UserRepository userRepository, WorkflowRepository workflowRepository,
                            WorkflowDslService dslService, PasswordHasher passwordHasher,
@@ -65,7 +67,7 @@ public class DataInitializer implements CommandLineRunner {
                            McpServiceRepository mcpServiceRepository, McpGatewayService mcpGatewayService,
                            LlmModelRepository llmModelRepository, ModelRouterService modelRouterService,
                            AgentRepository agentRepository, ApprovalRepository approvalRepository,
-                           ApprovalService approvalService) {
+                           ApprovalService approvalService, DictService dictService) {
         this.userRepository = userRepository;
         this.workflowRepository = workflowRepository;
         this.dslService = dslService;
@@ -79,6 +81,7 @@ public class DataInitializer implements CommandLineRunner {
         this.agentRepository = agentRepository;
         this.approvalRepository = approvalRepository;
         this.approvalService = approvalService;
+        this.dictService = dictService;
     }
 
     @Override
@@ -99,6 +102,10 @@ public class DataInitializer implements CommandLineRunner {
         }
         if (mcpServiceRepository.count() == 0) {
             seedMcp();
+        }
+        // 字典管理：表为空时灌入内置业务字典（通知渠道、优先级、智能体形态、数据密级等）
+        if (dictService.isEmpty()) {
+            seedDict();
         }
         // P2-D 模型台账：仅随全新库初始化，避免删除内置模型后被重新种入
         if (freshDatabase) {
@@ -147,6 +154,51 @@ public class DataInitializer implements CommandLineRunner {
             user.setCreatedAt(LocalDateTime.now());
             userRepository.save(user);
         }
+    }
+
+    /**
+     * 内置业务字典：覆盖平台各处常用枚举，供系统管理「字典管理」页面维护与业务下拉统一取值。
+     *
+     * <p>仅首次初始化灌入，管理员后续增删改不会被覆盖。每个字典类型先建类型再建字典项，
+     * 字典项按 sortOrder 升序展示。</p>
+     */
+    private void seedDict() {
+        // 通知渠道：任务催办、审批提醒等场景的下发渠道
+        dictService.seedType("notify_channel", "通知渠道", "站内消息、审批与任务催办的下发渠道");
+        dictService.seedItem("notify_channel", "站内消息", "inapp", 1);
+        dictService.seedItem("notify_channel", "企业微信", "wecom", 2);
+        dictService.seedItem("notify_channel", "邮件", "email", 3);
+        dictService.seedItem("notify_channel", "短信", "sms", 4);
+
+        // 优先级：智能体 / 工作流 / 任务共用的紧急程度
+        dictService.seedType("priority", "优先级", "智能体、工作流、调度任务的紧急程度");
+        dictService.seedItem("priority", "P0", "P0", 1);
+        dictService.seedItem("priority", "P1", "P1", 2);
+        dictService.seedItem("priority", "P2", "P2", 3);
+
+        // 智能体形态：PRD 4.2.1 六大形态
+        dictService.seedType("agent_form", "智能体形态", "智能体的六种业务形态标签");
+        dictService.seedItem("agent_form", "监测预警型", "监测预警型", 1);
+        dictService.seedItem("agent_form", "流程执行型", "流程执行型", 2);
+        dictService.seedItem("agent_form", "内容生成型", "内容生成型", 3);
+        dictService.seedItem("agent_form", "检索问答型", "检索问答型", 4);
+        dictService.seedItem("agent_form", "审核校验型", "审核校验型", 5);
+        dictService.seedItem("agent_form", "交互服务型", "交互服务型", 6);
+
+        // 数据密级：知识库、模型合规等场景的数据分级
+        dictService.seedType("data_level", "数据密级", "知识库与模型合规使用的数据分级");
+        dictService.seedItem("data_level", "公开", "public", 1);
+        dictService.seedItem("data_level", "内部", "internal", 2);
+        dictService.seedItem("data_level", "机密", "secret", 3);
+
+        // 审批状态：发布审批流的统一状态
+        dictService.seedType("approval_status", "审批状态", "发布审批流程的统一状态取值");
+        dictService.seedItem("approval_status", "待审核", "待审核", 1);
+        dictService.seedItem("approval_status", "已通过", "已通过", 2);
+        dictService.seedItem("approval_status", "已驳回", "已驳回", 3);
+        dictService.seedItem("approval_status", "已撤回", "已撤回", 4);
+
+        log.info("字典种子初始化完成：5 类字典类型已写入");
     }
 
     /** 10 条工作流：wf-1 为含 HITL 的标杆流程，其余为演示流程 */

@@ -245,11 +245,13 @@ const lanes = computed<DispatchFlowLane[]>(() => {
   }))
   const seen = new Set(out.map(l => l.id))
   for (const t of tasks.value) {
-    if (t.assigneeType === 'USER' && !seen.has(t.assigneeId)) {
-      seen.add(t.assigneeId)
+    // assigneeId 后端可空：负责人缺失的任务不进入成员泳道
+    const assigneeId = t.assigneeId
+    if (t.assigneeType === 'USER' && assigneeId && !seen.has(assigneeId)) {
+      seen.add(assigneeId)
       let seed = 0
-      for (let i = 0; i < t.assigneeId.length; i++) seed += t.assigneeId.charCodeAt(i)
-      out.push({ key: `USER:${t.assigneeId}`, type: 'USER', id: t.assigneeId, name: t.assigneeName || t.assigneeId, roleName: '项目成员', seed })
+      for (let i = 0; i < assigneeId.length; i++) seed += assigneeId.charCodeAt(i)
+      out.push({ key: `USER:${assigneeId}`, type: 'USER', id: assigneeId, name: t.assigneeName || assigneeId, roleName: '项目成员', seed })
     }
   }
   return out
@@ -493,8 +495,8 @@ function canRunTask(t: DispatchTaskView): boolean {
 async function runTaskById(taskId: string): Promise<boolean> {
   const target = tasks.value.find(t => t.id === taskId)
   try {
-    // 画布/抽屉里直接执行历史 DAG 任务时，同样自动补齐节点绑定
-    if (target?.mode === 'DAG' && target.workflowId && target.assigneeType === 'AGENT') {
+    // 画布/抽屉里直接执行历史 DAG 任务时，同样自动补齐节点绑定（assigneeId 后端可空，缺失时跳过自动绑定）
+    if (target?.mode === 'DAG' && target.workflowId && target.assigneeType === 'AGENT' && target.assigneeId) {
       const bound = await ensureAutoBindings(projectId.value, target.workflowId, target.assigneeId)
       if (bound.created) Message.info(`已自动为 ${bound.created} 个节点匹配执行智能体`)
     }

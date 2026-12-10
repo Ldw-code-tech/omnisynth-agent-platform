@@ -20,7 +20,7 @@ import java.time.LocalDateTime;
 @Setter
 @Entity
 @Table(name = "os_approval", indexes = {
-        @Index(name = "idx_approval_target", columnList = "targetType,targetId"),
+        @Index(name = "idx_approval_target", columnList = "target_type,target_id"),
         @Index(name = "idx_approval_status", columnList = "status")
 })
 public class ApprovalEntity {

@@ -26,6 +26,21 @@ public final class DeveloperDtos {
     ) {
     }
 
+    /**
+     * 应用更新请求：契约 body 为 { name?, callQuota?, status? }，
+     * 兼容携带编辑弹窗的基础信息字段（description/endpoint/environment）。
+     * 所有字段可空，空值表示不修改该字段。
+     */
+    public record AppUpdateRequest(
+            @Size(max = 120) String name,
+            Long callQuota,
+            @Size(max = 10) String status,
+            @Size(max = 500) String description,
+            @Size(max = 300) String endpoint,
+            @Size(max = 10) String environment
+    ) {
+    }
+
     public record KeyView(String id, String appId, String name, String prefix,
                           String environment, String status, long callQuota, long calls,
                           String createdAt, String lastUsedAt) {

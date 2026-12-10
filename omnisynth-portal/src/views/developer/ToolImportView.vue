@@ -180,9 +180,47 @@
           <a-table-column title="时间" :width="140">
             <template #cell="{ record }">{{ record.updatedAt }}</template>
           </a-table-column>
+          <a-table-column title="操作" :width="80">
+            <template #cell="{ record }">
+              <a-link @click="viewJob(record)">详情</a-link>
+            </template>
+          </a-table-column>
         </template>
       </a-table>
     </div>
+
+    <!-- 任务详情抽屉：展示单个导入任务的解析结果与候选工具清单 -->
+    <a-drawer v-model:visible="detailVisible" title="导入任务详情" :width="560" :footer="false">
+      <a-spin :loading="detailLoading" style="width: 100%">
+        <template v-if="detail">
+          <div class="row gap6 wrap mb12">
+            <span class="chip">{{ repoTypeLabel(detail.repoType) }}</span>
+            <span class="chip mono">{{ detail.owner }}/{{ detail.repo }}</span>
+            <span v-if="detail.branch" class="chip">{{ detail.branch }}</span>
+            <span class="chip">{{ detail.filesAnalyzed }} 个文件</span>
+            <span class="chip" :class="detail.parseMode === '大模型' ? 'primary' : 'warning'">{{ detail.parseMode }}</span>
+          </div>
+          <a-link v-if="detail.repoUrl" :href="detail.repoUrl" target="_blank">查看仓库</a-link>
+          <p class="summary mt8">{{ detail.summary }}</p>
+          <div class="notice info">
+            <icon-info-circle />
+            内容为该任务留痕的解析结果；如已确认导入，可在「MCP 服务」中查看登记的工具。
+          </div>
+          <div class="small strong mt12 mb8">候选工具（{{ detail.tools.length }}）</div>
+          <div v-for="(t, i) in detail.tools" :key="i" class="job-tool-card">
+            <div class="row between gap8">
+              <b class="mono">{{ t.name }}</b>
+              <span class="row gap6">
+                <span class="chip small">{{ t.method }}</span>
+                <span class="chip small">{{ t.source }}</span>
+              </span>
+            </div>
+            <div class="small muted mt8">{{ t.description || '—' }}</div>
+          </div>
+          <div v-if="!detail.tools.length" class="small muted">该任务未解析到工具定义。</div>
+        </template>
+      </a-spin>
+    </a-drawer>
   </div>
 </template>
 
@@ -207,6 +245,7 @@ import {
 } from '@arco-design/web-vue/es/icon'
 import {
   confirmMcpImport,
+  getMcpImportJob,
   listMcpImportJobs,
   parseMcpRepo,
   type McpImportCandidateTool,
@@ -375,6 +414,26 @@ async function loadJobs() {
 }
 
 onMounted(loadJobs)
+
+/* ---------------- 任务详情 ---------------- */
+const detailVisible = ref(false)
+const detailLoading = ref(false)
+const detail = ref<McpImportParseResult | null>(null)
+
+/** 查看单个导入任务：拉取任务详情，展示留痕的解析结果与候选工具清单 */
+async function viewJob(record: McpImportJobView) {
+  detailVisible.value = true
+  detailLoading.value = true
+  detail.value = null
+  try {
+    detail.value = await getMcpImportJob(record.id)
+  } catch (e) {
+    Message.error((e as Error).message || '任务详情加载失败')
+    detailVisible.value = false
+  } finally {
+    detailLoading.value = false
+  }
+}
 </script>
 
 <style scoped>
@@ -410,6 +469,12 @@ onMounted(loadJobs)
   border-radius: 8px;
   padding: 12px 14px;
   background: var(--fill-1);
+}
+.job-tool-card {
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
 }
 .grid2 {
   display: grid;

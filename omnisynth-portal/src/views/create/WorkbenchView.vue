@@ -266,7 +266,7 @@
                 <div class="small muted mt8">{{ referencedWorkflow.description }}</div>
                 <div class="row gap8 mt12 wrap">
                   <span class="chip primary">{{ referencedWorkflow.version }}</span>
-                  <span class="chip">{{ referencedWorkflow.nodes.length }} 个节点</span>
+                  <span class="chip">{{ referencedWorkflow.nodeCount }} 个节点</span>
                   <span class="chip">{{ referencedWorkflow.trigger }}</span>
                   <span v-if="referencedWorkflow.hitl" class="chip danger">含人工确认</span>
                 </div>

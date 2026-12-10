@@ -82,17 +82,53 @@ public class DeveloperService {
         return toAppView(entity);
     }
 
+    /** 更新应用：局部更新（空值字段不修改），status 走状态流转白名单校验 */
     @Transactional
-    public DeveloperDtos.AppView updateApp(String id, DeveloperDtos.AppRequest request) {
+    public DeveloperDtos.AppView updateApp(String id, DeveloperDtos.AppUpdateRequest request) {
         DevAppEntity entity = requireOwnedApp(id);
-        entity.setName(request.name().trim());
-        entity.setDescription(request.description() == null ? "" : request.description().trim());
-        entity.setEnvironment(normalizeEnvironment(request.environment()));
-        entity.setEndpoint(normalizeEndpoint(request.endpoint()));
+        if (request.name() != null && !request.name().isBlank()) {
+            entity.setName(request.name().trim());
+        }
+        if (request.description() != null) {
+            entity.setDescription(request.description().trim());
+        }
+        if (request.endpoint() != null) {
+            entity.setEndpoint(normalizeEndpoint(request.endpoint()));
+        }
+        if (request.environment() != null) {
+            entity.setEnvironment(normalizeEnvironment(request.environment()));
+        }
+        if (request.callQuota() != null) {
+            entity.setCallQuota(Math.max(0, request.callQuota()));
+        }
+        if (request.status() != null && !request.status().isBlank()) {
+            applyStatusTransition(entity, request.status().trim());
+        }
         entity.setUpdatedAt(LocalDateTime.now());
         appRepository.save(entity);
         auditService.success("更新开发者应用", entity.getName(), "开发者应用", entity.getStatus());
         return toAppView(entity);
+    }
+
+    /**
+     * 状态流转校验：仅允许 开发中→已上线、已上线→已停用、已停用→已上线；
+     * 改成相同状态视为无变更，其余非法跳转一律拒绝。
+     */
+    private void applyStatusTransition(DevAppEntity entity, String to) {
+        if (!"开发中".equals(to) && !"已上线".equals(to) && !"已停用".equals(to)) {
+            throw BizException.badRequest("应用状态取值不合法：" + to);
+        }
+        String from = entity.getStatus();
+        if (from.equals(to)) {
+            return;
+        }
+        boolean allowed = ("开发中".equals(from) && "已上线".equals(to))
+                || ("已上线".equals(from) && "已停用".equals(to))
+                || ("已停用".equals(from) && "已上线".equals(to));
+        if (!allowed) {
+            throw BizException.conflict("不允许从「" + from + "」流转到「" + to + "」");
+        }
+        entity.setStatus(to);
     }
 
     @Transactional

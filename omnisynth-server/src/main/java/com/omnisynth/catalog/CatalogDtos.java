@@ -49,7 +49,8 @@ public final class CatalogDtos {
             long calls,
             long p95,
             double successRate,
-            String status
+            String status,
+            String updatedAt
     ) {
     }
 

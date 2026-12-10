@@ -237,6 +237,25 @@
               <span class="chip" :class="app.status === '已上线' ? 'success' : 'warning'">{{ app.status }}</span>
             </div>
             <div class="row gap6 app-actions">
+              <!-- 状态流转按钮：按当前状态给出合法流转（开发中→已上线，已上线→已停用，已停用→已上线） -->
+              <a-button
+                v-if="app.status === '开发中'"
+                size="mini"
+                status="success"
+                @click="changeAppStatus(app, '已上线')"
+              >上线</a-button>
+              <a-button
+                v-else-if="app.status === '已上线'"
+                size="mini"
+                status="warning"
+                @click="changeAppStatus(app, '已停用')"
+              >停用</a-button>
+              <a-button
+                v-else-if="app.status === '已停用'"
+                size="mini"
+                status="success"
+                @click="changeAppStatus(app, '已上线')"
+              >重新上线</a-button>
               <a-button size="mini" @click="openKeys(app)">密钥</a-button>
               <a-button size="mini" @click="runScan(app)">体检</a-button>
               <a-button size="mini" @click="openBilling(app)">账单</a-button>
@@ -594,6 +613,22 @@
         <a-button v-if="k.status === '启用'" size="mini" status="danger" @click="revokeKey(k)">吊销</a-button>
       </div>
       <a-empty v-if="!appKeys.length" description="暂无密钥，先生成一个用于接入" />
+
+      <!-- AppKey 校验：粘贴完整密钥联调网关鉴权，不保存明文 -->
+      <div class="verify-box">
+        <div class="small strong mb8">AppKey 校验</div>
+        <div class="row gap8">
+          <a-input
+            v-model="verifyKey"
+            placeholder="粘贴完整 AppKey（prefix.secret）"
+            allow-clear
+            @press-enter="runVerify"
+          />
+          <a-button :loading="verifying" @click="runVerify">校验</a-button>
+        </div>
+        <a-alert v-if="verifyResult?.ok" type="success" class="mt8">校验通过：密钥有效，可通过网关正常调用。</a-alert>
+        <a-alert v-else-if="verifyResult" type="error" class="mt8">校验失败：{{ verifyResult.message }}</a-alert>
+      </div>
     </a-drawer>
 
     <!-- 安全体检 -->
@@ -797,6 +832,18 @@ async function submitDevApp(): Promise<boolean> {
   }
 }
 
+/** 应用状态流转：按当前状态给出合法流转（开发中→已上线，已上线→已停用，已停用→已上线），调用新接口后刷新列表 */
+async function changeAppStatus(app: DevAppView, status: '已上线' | '已停用') {
+  try {
+    await api.updateDevApp(app.id, { status })
+    // 与列表加载口径一致地刷新应用列表
+    devApps.value = await api.listDevApps()
+    Message.success(`「${app.name}」状态已更新为${status}`)
+  } catch (e) {
+    Message.error((e as Error).message || '状态更新失败')
+  }
+}
+
 function removeDevApp(app: DevAppView) {
   Modal.confirm({
     title: '删除应用',
@@ -822,6 +869,8 @@ async function openKeys(app: DevAppView) {
   newSecret.value = ''
   newKeyName.value = ''
   newKeyQuota.value = 0
+  verifyKey.value = ''
+  verifyResult.value = null
   keyDrawerVisible.value = true
   await loadKeys(app.id)
 }
@@ -867,6 +916,32 @@ function revokeKey(key: DevKeyView) {
       }
     }
   })
+}
+
+/* ================= AppKey 校验 ================= */
+// 待校验的完整密钥（仅驻留内存，不落库）
+const verifyKey = ref('')
+const verifying = ref(false)
+// 校验结果：ok=通过；否则 message 为后端返回的失败原因
+const verifyResult = ref<{ ok: boolean; message: string } | null>(null)
+
+/** 调用后端 /developer/verify 校验密钥有效性，成功与失败都明确反馈 */
+async function runVerify() {
+  const key = verifyKey.value.trim()
+  if (!key) {
+    Message.warning('请输入要校验的 AppKey')
+    return
+  }
+  verifying.value = true
+  verifyResult.value = null
+  try {
+    await api.verifyAppKey(key)
+    verifyResult.value = { ok: true, message: '' }
+  } catch (e) {
+    verifyResult.value = { ok: false, message: (e as Error).message || '密钥无效' }
+  } finally {
+    verifying.value = false
+  }
 }
 
 /* ================= 安全体检与账单 ================= */
@@ -1418,6 +1493,7 @@ function prettyJson(value: unknown): string {
 .app-meta { border-top: 1px dashed var(--line-2); padding-top: 8px; }
 .app-actions { flex-wrap: wrap; }
 .key-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px dashed var(--line-2); }
+.verify-box { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line-2); }
 .secret-text { margin-top: 6px; word-break: break-all; user-select: all; }
 .scan-score { width: 64px; height: 64px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 700; color: #fff; }
 .scan-score.ok { background: var(--success, #00b42a); }

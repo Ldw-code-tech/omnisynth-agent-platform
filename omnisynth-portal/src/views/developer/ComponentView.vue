@@ -7,39 +7,39 @@
       </div>
     </div>
 
-    <!-- 指标卡：合并两类组件后聚合，状态按语义归并（已上架≈可用、待上架≈灰度） -->
+    <!-- 指标卡：来自后端 /catalog/stats，不再由前端本地聚合计算 -->
     <div class="stats">
       <div class="stat-card">
         <div class="k">
-          已上架
+          通用组件
           <div class="stat-icon"><icon-apps /></div>
         </div>
-        <div class="v">{{ metrics.online }}<small>个</small></div>
-        <div class="d">可直接被智能体 / 工作流引用</div>
+        <div class="v">{{ stats.components }}<small>个</small></div>
+        <div class="d">已被智能体 / 工作流引用的组件</div>
       </div>
       <div class="stat-card">
         <div class="k">
-          待上架
+          原子能力
           <div class="stat-icon"><icon-clock-circle /></div>
         </div>
-        <div class="v">{{ metrics.pending }}<small>个</small></div>
-        <div class="d">等待评审与灰度验证</div>
+        <div class="v">{{ stats.atoms }}<small>个</small></div>
+        <div class="d">可直接调用的原子引擎能力</div>
+      </div>
+      <div class="stat-card">
+        <div class="k">
+          已上线
+          <div class="stat-icon"><icon-check-circle /></div>
+        </div>
+        <div class="v">{{ stats.online }}<small>个</small></div>
+        <div class="d">两类组件中已上架 / 可用的总数</div>
       </div>
       <div class="stat-card">
         <div class="k">
           总调用
           <div class="stat-icon"><icon-thunderbolt /></div>
         </div>
-        <div class="v">{{ metrics.calls.toLocaleString() }}<small>次</small></div>
+        <div class="v">{{ stats.calls.toLocaleString() }}<small>次</small></div>
         <div class="d">近 30 日组件调用累计</div>
-      </div>
-      <div class="stat-card">
-        <div class="k">
-          平均成功率
-          <div class="stat-icon"><icon-check-circle /></div>
-        </div>
-        <div class="v">{{ metrics.avgSuccess }}<small>%</small></div>
-        <div class="d">按调用量加权计算</div>
       </div>
     </div>
 
@@ -107,6 +107,10 @@
             <template #icon><icon-play-arrow /></template>调用测试
           </a-button>
           <a-button size="small" type="primary" @click="quote(c)">一键引用</a-button>
+          <a-button size="small" @click="openEdit(c)"><template #icon><icon-edit /></template>编辑</a-button>
+          <a-button size="small" status="danger" @click="removeComponent(c)">
+            <template #icon><icon-delete /></template>删除
+          </a-button>
         </div>
       </div>
     </div>
@@ -215,6 +219,47 @@
         </template>
       </div>
     </a-modal>
+
+    <!-- 编辑弹窗：通用组件与原子能力共用，差异字段（依赖 / 引擎·P95）按类型展示 -->
+    <a-modal v-model:visible="editVisible" :title="`编辑${editForm.kind}`" :width="560" @before-ok="submitEdit">
+      <a-form :model="editForm" layout="vertical">
+        <div class="row gap8">
+          <a-form-item label="名称" required style="flex: 1">
+            <a-input v-model="editForm.name" :max-length="120" allow-clear />
+          </a-form-item>
+          <a-form-item label="分类" required style="width: 180px">
+            <a-select v-model="editForm.category">
+              <a-option v-for="c in editCategories" :key="c" :value="c">{{ c }}</a-option>
+            </a-select>
+          </a-form-item>
+        </div>
+        <div class="row gap8">
+          <a-form-item label="版本" style="flex: 1">
+            <a-input v-model="editForm.version" :max-length="16" allow-clear />
+          </a-form-item>
+          <a-form-item label="状态" style="width: 180px">
+            <a-select v-model="editForm.status">
+              <a-option v-for="s in statusOptions" :key="s" :value="s">{{ s }}</a-option>
+            </a-select>
+          </a-form-item>
+        </div>
+        <a-form-item v-if="editForm.kind === '通用组件'" label="依赖组件（逗号分隔）">
+          <a-input v-model="editForm.dependencies" allow-clear placeholder="如：向量检索, 权限校验" />
+        </a-form-item>
+        <div v-if="editForm.kind === '原子能力'" class="row gap8">
+          <a-form-item label="引擎" style="flex: 1">
+            <a-input v-model="editForm.engine" :max-length="80" allow-clear />
+          </a-form-item>
+          <a-form-item label="P95（毫秒）" style="width: 180px">
+            <a-input-number v-model="editForm.p95" :min="0" style="width: 100%" />
+          </a-form-item>
+        </div>
+        <a-form-item label="描述">
+          <a-textarea v-model="editForm.description" :max-length="500" :auto-size="{ minRows: 2, maxRows: 4 }" />
+        </a-form-item>
+        <div class="small muted">调用次数、成功率等运行指标由平台自动维护，此处不可编辑。</div>
+      </a-form>
+    </a-modal>
   </div>
 </template>
 
@@ -228,18 +273,20 @@
  * 关键交互：类型/分类两级筛选、卡片详情抽屉、一键引用、调用测试（校验 JSON → 模拟执行 → 展示耗时与结果）。
  * 一期边界：引用只产出配置文本、调用测试仅返回模拟响应，均不产生真实引擎调用或工作流写入。
  */
-import { computed, onMounted, ref, watch } from 'vue'
-import { Message } from '@arco-design/web-vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { Message, Modal } from '@arco-design/web-vue'
 import {
   IconApps,
   IconCheckCircle,
   IconClockCircle,
   IconCopy,
+  IconDelete,
+  IconEdit,
   IconInfoCircle,
   IconPlayArrow,
   IconThunderbolt,
 } from '@arco-design/web-vue/es/icon'
-import { api } from '@/api'
+import { api, type CatalogStatsView } from '@/api'
 import type { ComponentItem, AtomComponent } from '@/types'
 
 /** 统一展示模型：把两类组件的共有字段拉平，差异字段按需可选 */
@@ -297,19 +344,16 @@ watch(kind, () => {
   category.value = '全部'
 })
 
-// 总调用量作为加权成功率的分母
-const totalCalls = computed(() => all.value.reduce((sum, c) => sum + c.calls, 0))
+// 头部统计：由后端 /catalog/stats 提供，编辑/删除后同步刷新
+const stats = ref<CatalogStatsView>({ components: 0, atoms: 0, online: 0, calls: 0 })
 
-/** 头部指标：状态按语义归并（已上架/可用、待上架/灰度），成功率按调用量加权 */
-const metrics = computed(() => {
-  const online = all.value.filter((c) => c.status === '已上架' || c.status === '可用').length
-  const pending = all.value.filter((c) => c.status === '待上架' || c.status === '灰度').length
-  const calls = totalCalls.value
-  const avgSuccess = calls
-    ? all.value.reduce((sum, c) => sum + c.calls * c.successRate, 0) / calls
-    : 0
-  return { online, pending, calls, avgSuccess: avgSuccess.toFixed(1) }
-})
+async function refreshStats() {
+  try {
+    stats.value = await api.catalogStats()
+  } catch (e) {
+    Message.error((e as Error).message || '组件统计加载失败')
+  }
+}
 
 /** 当前类型下的分类计数 */
 function countOf(c: string): number {
@@ -488,8 +532,8 @@ async function runTest() {
   Message.success(`「${item.name}」调用成功（模拟）`)
 }
 
-// 并发拉取两类组件并映射为统一模型；前缀避免两类 id 相同时 key 冲突
-onMounted(async () => {
+/** 拉取两类组件并映射为统一模型；前缀避免两类 id 相同时 key 冲突 */
+async function loadCatalog() {
   const [components, atoms] = await Promise.all([api.listComponents(), api.listAtoms()])
   all.value = [
     ...components.map((c) => ({
@@ -521,6 +565,108 @@ onMounted(async () => {
       p95: a.p95,
     })),
   ]
+}
+
+/* ---------------- 编辑 / 删除 ---------------- */
+const editVisible = ref(false)
+const editForm = reactive({
+  id: '',
+  kind: '通用组件' as UnifiedComponent['kind'],
+  name: '',
+  category: '',
+  version: '',
+  status: '',
+  description: '',
+  dependencies: '',
+  engine: '',
+  p95: 0,
+})
+
+/** 编辑分类选项随类型切换 */
+const editCategories = computed(() =>
+  editForm.kind === '通用组件' ? COMPONENT_CATEGORIES : ATOM_CATEGORIES,
+)
+
+/** 状态选项随类型切换：通用组件走上架态，原子能力走可用态 */
+const statusOptions = computed(() =>
+  editForm.kind === '通用组件' ? ['已上架', '待上架', '已下架'] : ['可用', '灰度', '维护中'],
+)
+
+function openEdit(item: UnifiedComponent) {
+  editForm.id = item.id
+  editForm.kind = item.kind
+  editForm.name = item.name
+  editForm.category = item.category
+  editForm.version = item.version
+  editForm.status = item.status
+  editForm.description = item.description
+  editForm.dependencies = (item.dependencies || []).join(', ')
+  editForm.engine = item.engine || ''
+  editForm.p95 = item.p95 || 0
+  editVisible.value = true
+}
+
+/** 提交编辑：按类型走 PUT /components 或 PUT /atoms，返回 false 保持弹窗打开 */
+async function submitEdit() {
+  const name = editForm.name.trim()
+  if (!name) {
+    Message.warning('名称不能为空')
+    return false
+  }
+  const payload = {
+    name,
+    category: editForm.category,
+    version: editForm.version.trim(),
+    description: editForm.description.trim(),
+    status: editForm.status,
+  }
+  try {
+    if (editForm.kind === '通用组件') {
+      await api.updateComponent(editForm.id, {
+        ...payload,
+        dependencies: editForm.dependencies
+          .split(/[,，]/)
+          .map((d) => d.trim())
+          .filter(Boolean),
+      })
+    } else {
+      await api.updateAtom(editForm.id, { ...payload, engine: editForm.engine.trim(), p95: editForm.p95 })
+    }
+    await loadCatalog()
+    refreshStats()
+    Message.success(`「${name}」已更新`)
+    return true
+  } catch (e) {
+    Message.error((e as Error).message || '保存失败')
+    return false
+  }
+}
+
+/** 删除：二次确认后按类型调用对应删除接口并刷新列表与统计 */
+function removeComponent(item: UnifiedComponent) {
+  Modal.confirm({
+    title: `删除${item.kind}`,
+    content: `确认删除「${item.name}」（${item.version}）？删除后不可恢复，引用它的智能体 / 工作流将无法继续调用。`,
+    okText: '删除',
+    cancelText: '取消',
+    okButtonProps: { status: 'danger' },
+    onOk: async () => {
+      try {
+        if (item.kind === '通用组件') await api.deleteComponent(item.id)
+        else await api.deleteAtom(item.id)
+        await loadCatalog()
+        refreshStats()
+        Message.success(`「${item.name}」已删除`)
+      } catch (e) {
+        Message.error((e as Error).message || '删除失败')
+      }
+    },
+  })
+}
+
+onMounted(() => {
+  loadCatalog()
+  refreshStats()
 })
 </script>
 

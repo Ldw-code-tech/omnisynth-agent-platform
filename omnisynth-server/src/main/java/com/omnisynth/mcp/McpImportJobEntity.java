@@ -20,7 +20,7 @@ import java.time.LocalDateTime;
 @Setter
 @Entity
 @Table(name = "os_mcp_import_job", indexes = {
-        @Index(name = "idx_mcp_import_tenant", columnList = "tenantId"),
+        @Index(name = "idx_mcp_import_tenant", columnList = "tenant_id"),
         @Index(name = "idx_mcp_import_status", columnList = "status")
 })
 public class McpImportJobEntity {

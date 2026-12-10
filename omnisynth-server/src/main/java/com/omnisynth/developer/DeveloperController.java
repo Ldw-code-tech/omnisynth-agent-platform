@@ -37,9 +37,10 @@ public class DeveloperController {
         return ApiResult.ok(developerService.createApp(request));
     }
 
+    /** 更新应用：局部更新（空值不修改），status 走状态流转校验，响应与列表项一致 */
     @PutMapping("/apps/{id}")
     public ApiResult<DeveloperDtos.AppView> updateApp(@PathVariable String id,
-                                                      @Valid @RequestBody DeveloperDtos.AppRequest request) {
+                                                      @Valid @RequestBody DeveloperDtos.AppUpdateRequest request) {
         return ApiResult.ok(developerService.updateApp(id, request));
     }
 

@@ -339,6 +339,7 @@
       </div>
       <div class="small muted mt8">{{ v.operator }} · {{ v.note }}</div>
       <div class="row gap8 mt8">
+        <a-button size="mini" @click="viewVersionSnapshot(v.version)">查看快照</a-button>
         <a-button
           v-if="previousVersion(i)"
           size="mini"
@@ -353,6 +354,33 @@
       </div>
     </div>
   </a-drawer>
+
+  <!-- 版本快照：指定版本的完整节点与连线留痕 -->
+  <a-modal v-model:visible="snapshotVisible" title="版本快照" :width="680" :footer="false">
+    <template v-if="versionSnapshot">
+      <div class="row gap6 wrap mb8">
+        <span class="chip primary mono">{{ versionSnapshot.version }}</span>
+        <span class="chip">{{ versionSnapshot.savedAt }}</span>
+        <span class="chip">{{ versionSnapshot.operator }}</span>
+        <span class="chip">{{ versionSnapshot.nodes.length }} 节点 · {{ versionSnapshot.edges.length }} 连线</span>
+      </div>
+      <div class="small muted mb8">{{ versionSnapshot.note || '—' }}</div>
+      <b class="small">节点清单</b>
+      <div class="row gap6 wrap mt4">
+        <span v-for="n in versionSnapshot.nodes" :key="n.id" class="chip">
+          {{ n.label || n.id }}<em class="muted">（{{ n.type }}）</em>
+        </span>
+        <span v-if="!versionSnapshot.nodes.length" class="small muted">无</span>
+      </div>
+      <b class="small" style="display: block; margin-top: 12px">连线清单</b>
+      <div class="row gap6 wrap mt4">
+        <span v-for="e in versionSnapshot.edges" :key="e.id" class="chip mono">
+          {{ e.source }} → {{ e.target }}<template v-if="e.label">（{{ e.label }}）</template>
+        </span>
+        <span v-if="!versionSnapshot.edges.length" class="small muted">无</span>
+      </div>
+    </template>
+  </a-modal>
 
   <!-- 版本对比：展示节点与连线差异 -->
   <a-modal v-model:visible="diffVisible" title="版本对比" :width="640" :footer="false">
@@ -449,7 +477,7 @@ import {
   IconImport, IconLeft, IconMinus, IconPlayArrow, IconPlus, IconRefresh, IconRight,
   IconRobot, IconSave, IconSend, IconSettings, IconSync, IconThunderbolt, IconUser
 } from '@arco-design/web-vue/es/icon'
-import { api, type VersionDiffView } from '@/api'
+import { api, type WorkflowVersionDiffView, type WorkflowVersionSnapshotView } from '@/api'
 import { openExecutionStream, runtime, runtimeAvailable } from '@/api/runtime'
 import type {
   ExecutionStatus, ExecutionView, FlowEdge, FlowNode, FlowNodeConfig, FlowNodeKind, HitlView,
@@ -556,7 +584,8 @@ const logs = ref<LogItem[]>([])
 const logVisible = ref(true)
 const versionsVisible = ref(false)
 const diffVisible = ref(false)
-const diffResult = ref<VersionDiffView | null>(null)
+// 工作流版本对比结果：含节点/连线级差异（对应后端 WorkflowDetailDto.VersionDiff）
+const diffResult = ref<WorkflowVersionDiffView | null>(null)
 const rollingBack = ref(false)
 const dslVisible = ref(false)
 const dslText = ref('')
@@ -1217,6 +1246,21 @@ async function compareVersion(left: string, right: string) {
     diffVisible.value = true
   } catch (error) {
     Message.error((error as Error).message || '版本对比失败')
+  }
+}
+
+/* 版本快照：拉取指定版本的完整节点与连线留痕 */
+const snapshotVisible = ref(false)
+// 版本快照数据（命名为 versionSnapshot，避免与历史快照函数 snapshot() 重名）
+const versionSnapshot = ref<WorkflowVersionSnapshotView | null>(null)
+
+async function viewVersionSnapshot(version: string) {
+  if (!wf.value) return
+  try {
+    versionSnapshot.value = await api.workflowVersionDetail(wf.value.id, version)
+    snapshotVisible.value = true
+  } catch (error) {
+    Message.error((error as Error).message || '版本快照加载失败')
   }
 }
 

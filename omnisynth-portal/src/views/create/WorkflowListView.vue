@@ -78,7 +78,7 @@
         <div class="tags">
           <span class="chip primary">{{ wf.version }}</span>
           <span class="chip">触发：{{ wf.trigger }}</span>
-          <span class="chip">节点 {{ wf.nodes.length }}</span>
+          <span class="chip">节点 {{ wf.nodeCount }}</span>
           <span v-if="wf.hitl" class="chip danger">HITL 人工确认</span>
           <span v-if="wf.priority === 'P0'" class="chip danger">P0</span>
         </div>
@@ -99,7 +99,8 @@
         </div>
 
         <div class="card-foot">
-          <span class="small muted">版本链 {{ wf.versions.length }} 条 · 平均耗时 {{ wf.avgCostMs }}ms</span>
+          <!-- 列表接口不返回版本链（versions），不再展示版本数，仅展示接口返回的平均耗时 -->
+          <span class="small muted">平均耗时 {{ wf.avgCostMs }}ms</span>
           <div class="row gap6">
             <a-button size="mini" type="primary" @click="editWorkflow(wf)">编辑</a-button>
             <a-button size="mini" :loading="copyingId === wf.id" @click="copyWorkflow(wf)">复制</a-button>
@@ -167,7 +168,7 @@
  * 一期边界：执行记录仅给出提示，节点级运行明细待二期运行引擎接入；复制通过新建流程实现，
  *           生成的是初始骨架而非完整节点深拷贝。
  */
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import {
@@ -275,9 +276,23 @@ async function submitCreate() {
   }
 }
 
-// 首次进入拉取工作流列表，指标、筛选与卡片均基于该结果计算
-onMounted(async () => {
-  workflows.value = await api.listWorkflows()
+// 首次进入拉取工作流列表，指标、筛选与卡片均基于该结果计算；
+// 筛选条件同步传给后端 listWorkflows（支持 status/domain/kw），本地 filtered 仍保留即时过滤体验
+async function loadWorkflows() {
+  workflows.value = await api.listWorkflows({
+    kw: filter.kw.trim() || undefined,
+    domain: filter.domain || undefined,
+    status: filter.status || undefined
+  })
+}
+
+onMounted(loadWorkflows)
+
+// 筛选条件变化后防抖 300ms 重新查询，避免输入关键词过程中频繁请求
+let filterTimer: ReturnType<typeof setTimeout> | undefined
+watch(filter, () => {
+  clearTimeout(filterTimer)
+  filterTimer = setTimeout(loadWorkflows, 300)
 })
 
 /* ============ 我的草稿（P2-G） ============ */
@@ -302,8 +317,9 @@ async function openDrafts() {
           priority: w.priority,
           status: w.status,
           version: w.version,
-          nodeCount: w.nodes.length,
-          edgeCount: w.edges.length,
+          // 节点/连线数量直接取接口返回的 nodeCount/edgeCount（列表不下发节点明细）
+          nodeCount: w.nodeCount,
+          edgeCount: w.edgeCount,
           hitl: w.hitl,
           runs: w.runs,
           successRate: w.successRate,

@@ -185,7 +185,8 @@ public class CatalogService {
     private CatalogDtos.AtomView toAtomView(AtomEntity entity) {
         return new CatalogDtos.AtomView(entity.getId(), entity.getName(), entity.getCategory(),
                 entity.getEngine(), entity.getDescription(), entity.getVersion(),
-                entity.getCalls(), entity.getP95(), entity.getSuccessRate(), entity.getStatus());
+                entity.getCalls(), entity.getP95(), entity.getSuccessRate(), entity.getStatus(),
+                entity.getUpdatedAt() == null ? "" : entity.getUpdatedAt().format(TIME_FMT));
     }
 
     private List<String> readList(String json) {

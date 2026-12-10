@@ -149,7 +149,7 @@ import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Message, Modal } from '@arco-design/web-vue'
 import { IconEdit, IconInfoCircle, IconLock, IconPlus } from '@arco-design/web-vue/es/icon'
-import { api } from '@/api'
+import { api, menuPermissionsForModules } from '@/api'
 import type { Role, RoleKey, User } from '@/types'
 
 const router = useRouter()
@@ -213,7 +213,9 @@ async function submitCreate(): Promise<boolean> {
       name: createForm.name.trim(),
       description: createForm.description.trim(),
       modules: [...createForm.modules],
-      permissions: createForm.modules.map(m => `menu:${m}`),
+      // 菜单权限 key 必须按后端权限目录生成（如 create → menu:workbench/knowledge/mcp/models），
+      // 不可直接拼 menu:${module}，否则会产生 menu:work/menu:create 等目录中不存在的 key
+      permissions: menuPermissionsForModules(createForm.modules),
       usage: ['按授权使用'],
       manage: []
     })
@@ -292,10 +294,12 @@ async function submit(): Promise<boolean> {
   }
   const target = roles.value.find(r => r.key === editingKey.value)
   if (!target) return false
-  // 保留非菜单权限点，只用当前勾选的菜单重建 menu:*，防止菜单与权限点脱节
+  // 保留非菜单权限点，只用当前勾选的菜单重建 menu:*，防止菜单与权限点脱节；
+  // 权限 key 经真实权限目录映射生成（如 create → menu:workbench/knowledge/mcp/models），
+  // 不可直接拼 menu:${module}，否则会产生 menu:work/menu:create 等目录中不存在的 key
   const permissions = [
     ...target.permissions.filter(p => !p.startsWith('menu:')),
-    ...form.modules.map(m => `menu:${m}`)
+    ...menuPermissionsForModules(form.modules)
   ]
   try {
     roles.value = await api.saveRole({

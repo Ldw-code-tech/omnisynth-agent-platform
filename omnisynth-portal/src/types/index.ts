@@ -55,6 +55,8 @@ export interface Agent {
   modelId?: string
   tools?: string[]
   knowledgeIds?: string[]
+  /** 是否已收藏/订阅（后端 AgentView 已返回，回显时需透传） */
+  favorite?: boolean
 }
 
 /** 工作流节点类别（PRD 4.2.3.1 七类节点 + 二期知识检索节点） */
@@ -101,6 +103,9 @@ export interface Workflow {
   nodes: FlowNode[]
   edges: FlowEdge[]
   versions: WorkflowVersion[]
+  /** 节点/连线数量：列表接口 WorkflowCardDto 直接返回，不随列表下发节点明细 */
+  nodeCount: number
+  edgeCount: number
   runs: number
   successRate: number
   avgCostMs: number
@@ -169,6 +174,11 @@ export interface ModelItem {
   priceOut: number
   status: '启用' | '禁用' | '维护中' | '已下线'
   privateDeploy: boolean
+  /** 配额与用量统计：后端 ModelView 已返回，可能缺省 */
+  tokenQuota?: number
+  tokensUsed?: number
+  tokensIn?: number
+  tokensOut?: number
   compliance: '境内' | '需评估' | '禁止机密数据'
   callsToday: number
   avgLatency: number
@@ -230,6 +240,8 @@ export interface ModelChatResult {
   modelId: string
   modelName: string
   content: string
+  /** 模型思考过程（后端已返回，可能为空） */
+  thinking?: string
   usage: ModelChatUsage
   latencyMs: number
   fallback: boolean
@@ -270,7 +282,8 @@ export interface DispatchProjectView {
   memberCount: number
   agentCount: number
   taskCount: number
-  myRole: string
+  /** 当前用户在项目中的角色：后端可为空 */
+  myRole?: string
   createdAt: string
   updatedAt: string
 }
@@ -312,7 +325,8 @@ export interface DispatchTaskView {
   payloadJson: string | null
   mode: 'ROLE' | 'DAG'
   assigneeType: 'USER' | 'AGENT'
-  assigneeId: string
+  /** 负责人 ID：后端可为空（如任务尚未指派） */
+  assigneeId?: string
   assigneeName: string | null
   roleCode: string | null
   dependsOn: string[]
@@ -627,6 +641,43 @@ export interface MenuConfigItem {
   sortOrder: number
 }
 
+/* ================================================================
+ * 字典管理（系统管理 · 字典管理）
+ * ----------------------------------------------------------------
+ * 与 omnisynth-server 的 DictDtos 一一对应，字段名保持 camelCase 一致。
+ * ================================================================ */
+
+/** 字典类型：一类业务枚举域，字典项挂在其 code 下 */
+export interface DictTypeItem {
+  id: string
+  code: string
+  name: string
+  description: string
+  status: '启用' | '停用'
+  itemCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+/** 字典项：同一字典类型下 value 唯一 */
+export interface DictEntryItem {
+  id: string
+  typeCode: string
+  label: string
+  value: string
+  sortOrder: number
+  status: '启用' | '停用'
+  description: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** 下拉选项（仅启用项） */
+export interface DictOption {
+  label: string
+  value: string
+}
+
 /** 平台统一响应包 */
 export interface ApiResult<T> {
   code: number
@@ -745,6 +796,8 @@ export interface ExecutionReplayView {
   finishedAt: string
   durationMs: number
   nodes: ExecutionReplayNode[]
+  /** 原始 DSL 快照（后端 ReplayView 已返回） */
+  dsl?: unknown
 }
 
 /** 工作流详情（广场与编辑器共用） */
@@ -866,8 +919,9 @@ export interface McpStats {
 /** 构建器工具定义（schema 字段为 JSON 文本，annotations 缺省时为 null） */
 export interface McpToolDefinition {
   name: string
-  title: string
-  description: string
+  /** 后端 ToolDefView 中 title/description 可为 null */
+  title?: string | null
+  description?: string | null
   inputSchema: string
   outputSchema: string
   exampleJson: string
@@ -892,10 +946,11 @@ export interface McpBuilderProjectRequest {
 export interface McpBuilderProject {
   id: string
   name: string
-  serverName: string
+  /** 后端 ProjectView 中 serverName/transport/description 可为 null */
+  serverName?: string | null
   language: string
-  transport: string
-  description: string
+  transport?: string | null
+  description?: string | null
   tools: McpToolDefinition[]
   status: '草稿' | '已评审' | '已生成' | '已注册'
   registeredServiceId: string | null

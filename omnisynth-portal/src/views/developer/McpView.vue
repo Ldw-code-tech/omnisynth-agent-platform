@@ -632,6 +632,22 @@ async function openDrawer(id: string, tab: 'tools' | 'debug') {
   }
 }
 
+/**
+ * 调试入参归一化：后端 InvokeRequest.params 是 Map（普通对象），
+ * tool.sample 若不是普通对象（字符串/数组/空等），包一层 { value: sample } 或置空对象并提示，避免 400
+ */
+function normalizeInvokeParams(sample: unknown): Record<string, unknown> {
+  if (sample && typeof sample === 'object' && !Array.isArray(sample)) {
+    return sample as Record<string, unknown>
+  }
+  if (sample === undefined || sample === null || sample === '') {
+    Message.info('示例参数为空，已按空参数发起调用')
+    return {}
+  }
+  Message.info('示例参数不是对象，已包装为 { value: ... } 后调用')
+  return { value: sample }
+}
+
 /** 发送调试请求：后端模式真实调用网关，Mock 模式返回模拟 JSON-RPC 响应 */
 async function runDebug() {
   const service = current.value
@@ -645,7 +661,8 @@ async function runDebug() {
   // 后端模式：经 MCP 网关调用工具，返回真实 result 与耗时
   if (serverMode.value) {
     try {
-      const res = await runtime.invokeMcpTool(service.id, tool.name, tool.sample)
+      // 入参归一化为普通对象，防止 sample 形态不对导致后端 400
+      const res = await runtime.invokeMcpTool(service.id, tool.name, normalizeInvokeParams(tool.sample))
       debugResponse.value = JSON.stringify(
         {
           jsonrpc: '2.0',

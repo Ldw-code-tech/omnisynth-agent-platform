@@ -76,6 +76,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'system/roles', name: 'system-roles', component: () => import('@/views/system/SystemRoleView.vue'), meta: { title: '角色管理', module: 'system' } },
       { path: 'system/permissions', name: 'system-permissions', component: () => import('@/views/system/SystemPermissionView.vue'), meta: { title: '权限管理', module: 'system' } },
       { path: 'system/menus', name: 'system-menus', component: () => import('@/views/system/SystemMenuView.vue'), meta: { title: '菜单管理', module: 'system' } },
+  { path: 'system/dict', name: 'system-dict', component: () => import('@/views/system/SystemDictView.vue'), meta: { title: '字典管理', module: 'system' } },
       { path: 'system/settings', name: 'system-settings', component: () => import('@/views/system/SystemSettingView.vue'), meta: { title: '系统设置', module: 'system' } }
     ]
   },
