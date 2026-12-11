@@ -22,8 +22,8 @@ import java.util.List;
  *
  * <p>路径约定：{@code /api/v1/tasks}。</p>
  *
- * <p>已完成能力：任务创建与自动规划（T-M2-01 / 02）、计划预览与干预（T-M2-03）；
- * 启动与断点续跑（T-M2-04 / 13）、步骤流 SSE（T-M2-06）、
+ * <p>已完成能力：任务创建与自动规划（T-M2-01 / 02）、计划预览与干预（T-M2-03）、
+ * 启动与断点续跑（T-M2-04 / 13）；步骤流 SSE（T-M2-06）、
  * HITL 确认（T-M2-08）、产物下载（T-M2-10）、分支（T-M2-12）
  * 在后续小任务中增量补齐，保证每个小任务独立可提交、可验证。</p>
  */
@@ -35,6 +35,7 @@ public class TaskAgentController {
     private final TaskViewAssembler assembler;
     private final PlannerService plannerService;
     private final PlanEditor planEditor;
+    private final TaskExecutor taskExecutor;
     private final WorkspaceService workspaceService;
     private final AuditService auditService;
 
@@ -42,12 +43,14 @@ public class TaskAgentController {
                                TaskViewAssembler assembler,
                                PlannerService plannerService,
                                PlanEditor planEditor,
+                               TaskExecutor taskExecutor,
                                WorkspaceService workspaceService,
                                AuditService auditService) {
         this.taskStore = taskStore;
         this.assembler = assembler;
         this.plannerService = plannerService;
         this.planEditor = planEditor;
+        this.taskExecutor = taskExecutor;
         this.workspaceService = workspaceService;
         this.auditService = auditService;
     }
@@ -145,6 +148,20 @@ public class TaskAgentController {
         ExecutionEntity task = taskStore.require(taskId);
         planEditor.apply(task, request);
         return ApiResult.ok(assembler.toView(taskStore.require(taskId)));
+    }
+
+    /**
+     * 启动执行（T-M2-04）。
+     *
+     * <p>前置校验（计划已确认、任务未在执行/未结束、控制闸未耗尽）全部同步完成，
+     * 校验通过后立即返回「执行中」视图，逐步推进在后台线程池中进行。
+     * 传 {@code fromSeq} 可指定从第几步开始，用于暂停后续跑（T-M2-13）。</p>
+     */
+    @PostMapping("/{taskId}/start")
+    public ApiResult<TaskDtos.TaskView> start(@PathVariable String taskId,
+                                              @RequestBody(required = false) TaskDtos.StartTaskRequest request) {
+        Integer fromSeq = request == null ? null : request.fromSeq();
+        return ApiResult.ok(taskExecutor.start(taskId, fromSeq));
     }
 
     /**

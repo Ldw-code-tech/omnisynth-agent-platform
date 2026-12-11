@@ -32,6 +32,19 @@ public class ExecutorConfig {
     }
 
     /**
+     * 任务执行状态写入器（T-M2-04）。
+     *
+     * <p>任务执行线程本身不开长事务，每次节点状态变更由此写入器单独开事务落库，
+     * 保证前端能即时看到进度，同时避免长事务占用连接池。</p>
+     */
+    @Bean
+    public com.omnisynth.planner.TaskExecutionState taskExecutionState(
+            com.omnisynth.planner.TaskStore taskStore,
+            com.omnisynth.engine.ExecutionRepository executionRepository) {
+        return com.omnisynth.planner.TaskExecutionState.of(taskStore, executionRepository);
+    }
+
+    /**
      * 知识入库专用线程池（P2-B 增强）。
      *
      * <p>文档切分与向量化可能包含网络调用，必须与 HTTP 线程、

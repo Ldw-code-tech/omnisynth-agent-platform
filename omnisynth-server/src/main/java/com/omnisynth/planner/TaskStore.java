@@ -191,6 +191,11 @@ public class TaskStore {
         return nodeRepository.findByExecutionIdAndNodeId(taskId, stepId);
     }
 
+    /** 节点仓储出口：执行器需要「单行立即落库」，由 TaskExecutionState 统一开事务写入 */
+    public ExecutionNodeRepository nodeRepository() {
+        return nodeRepository;
+    }
+
     /**
      * 把计划步骤同步为执行节点行。
      *
