@@ -68,6 +68,8 @@ public class McpGatewayService {
     private final com.omnisynth.common.TenantScope tenantScope;
     private final GovernanceService governanceService;
     private final TenantQuotaService tenantQuotaService;
+    /** M14 治理口径的严格参数校验：不合规参数拒绝执行并返回结构化错误（T-M14-04） */
+    private final ToolParamValidator toolParamValidator;
 
     /** 滑动窗口限流数据：服务 ID → 最近 1 秒的调用时间戳 */
     private final ConcurrentHashMap<String, Deque<Long>> rateWindows = new ConcurrentHashMap<>();
@@ -86,7 +88,8 @@ public class McpGatewayService {
                              com.omnisynth.wecom.WeComClient weComClient,
                              com.omnisynth.common.TenantScope tenantScope,
                              GovernanceService governanceService,
-                             TenantQuotaService tenantQuotaService) {
+                             TenantQuotaService tenantQuotaService,
+                             ToolParamValidator toolParamValidator) {
         this.serviceRepository = serviceRepository;
         this.toolRepository = toolRepository;
         this.auditService = auditService;
@@ -98,6 +101,7 @@ public class McpGatewayService {
         this.tenantScope = tenantScope;
         this.governanceService = governanceService;
         this.tenantQuotaService = tenantQuotaService;
+        this.toolParamValidator = toolParamValidator;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(properties.getMcp().getCallTimeoutMs()))
                 .build();
@@ -600,6 +604,8 @@ public class McpGatewayService {
         // 准入：先限制参数体积，再按工具 Schema 校验必填项与类型，脏参数不进入下游
         enforceParamSize(params);
         schemaValidator.validate(toolEntity.getInputSchema(), params);
+        // M14 严格 Schema 校验（enum / 范围 / 长度 / pattern / items）：不合规直接返回结构化错误
+        toolParamValidator.require(toolEntity.getName(), toolEntity.getInputSchema(), params);
         // 运行时治理：对调用入参做敏感词与数据分级策略检查，违规抛错中断本次调用
         governanceService.enforceRuntime("MCP工具调用", paramsText(params));
         String tool = toolEntity.getName();
