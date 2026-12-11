@@ -284,14 +284,20 @@ public class SandboxService {
     Runtime detectRuntime() {
         String mode = properties.getSandbox().getRuntime();
         if ("k8s".equalsIgnoreCase(mode)) {
-            return Runtime.K8S;
+            return new Runtime(Names.K8S, "配置显式指定 K8s 运行时（gVisor/"
+                    + properties.getSandbox().getRuntimeClass() + " 隔离）");
         }
         if ("docker".equalsIgnoreCase(mode)) {
-            return Runtime.DOCKER;
+            return new Runtime(Names.DOCKER, "配置显式指定 Docker 容器沙箱");
         }
         if ("local".equalsIgnoreCase(mode)) {
-            return Runtime.LOCAL;
+            return new Runtime(Names.LOCAL, "配置显式指定本地受限沙箱");
         }
+        return detectRuntimeAuto();
+    }
+
+    /** 探测式运行时选择（auto 模式）：结果缓存 60 秒 */
+    private Runtime detectRuntimeAuto() {
         long now = System.currentTimeMillis();
         if (probedRuntime != null && now - probedAt < 60_000) {
             return new Runtime(probedRuntime, runtimeReason(probedRuntime));
