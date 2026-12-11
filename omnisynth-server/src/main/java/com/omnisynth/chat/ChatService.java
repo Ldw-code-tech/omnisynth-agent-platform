@@ -49,13 +49,19 @@ public class ChatService {
     private final Executor chatExecutor;
     private final com.omnisynth.common.TenantScope tenantScope;
     private final GovernanceService governanceService;
+    /** M14 安全围栏：敏感词前置拦截（复用一期词库，T-M14-02） */
+    private final com.omnisynth.governance.SensitiveWordFilter sensitiveWordFilter;
+    /** M14 安全围栏：提示词注入检测（规则 + 模型双路，T-M14-01） */
+    private final com.omnisynth.governance.PromptInjectionDetector promptInjectionDetector;
 
     public ChatService(ChatSessionRepository sessionRepository, ChatMessageRepository messageRepository,
                        ModelRouterService modelRouterService, AgentRepository agentRepository,
                        AuditService auditService, ObjectMapper objectMapper,
                        @Qualifier("chatExecutor") Executor chatExecutor,
                        com.omnisynth.common.TenantScope tenantScope,
-                       GovernanceService governanceService) {
+                       GovernanceService governanceService,
+                       com.omnisynth.governance.SensitiveWordFilter sensitiveWordFilter,
+                       com.omnisynth.governance.PromptInjectionDetector promptInjectionDetector) {
         this.sessionRepository = sessionRepository;
         this.messageRepository = messageRepository;
         this.modelRouterService = modelRouterService;
@@ -65,6 +71,27 @@ public class ChatService {
         this.chatExecutor = chatExecutor;
         this.tenantScope = tenantScope;
         this.governanceService = governanceService;
+        this.sensitiveWordFilter = sensitiveWordFilter;
+        this.promptInjectionDetector = promptInjectionDetector;
+    }
+
+    /**
+     * M14 输入侧双闸（T-M14-01 + T-M14-02），聊天发送与流式两条链路共用。
+     *
+     * <p>顺序：敏感词前置拦截（成本最低、命中即断）→ 提示词注入检测（规则 + 模型）。
+     * 任一命中都抛 403，聊天入口不再进入模型调用。</p>
+     *
+     * @param scene   场景名（写入风险事件）
+     * @param content 用户输入
+     * @param target  关联对象（会话 ID），可为空
+     */
+    private void enforceInputGuards(String scene, String content, String target) {
+        sensitiveWordFilter.requireClean(content);
+        var verdict = promptInjectionDetector.detect(scene, content, target);
+        if (verdict.injected()) {
+            throw new com.omnisynth.common.BizException(403,
+                    "输入疑似提示词注入攻击，已被安全策略拦截：" + verdict.reason());
+        }
     }
 
     /* ============================================================
@@ -135,6 +162,8 @@ public class ChatService {
         }
         // 运行时治理：用户输入先过敏感词与数据分级策略，违规抛错中断本次回复
         governanceService.enforceRuntime("对话消息", question);
+        // M14 双闸：敏感词前置拦截 + 提示词注入检测（T-M14-01 / T-M14-02）
+        enforceInputGuards("对话消息", question, sessionId);
         appendMessage(sessionId, "user", question, 0, 0);
         ChatSessionEntity updated = touch(session, question);
 
@@ -155,6 +184,8 @@ public class ChatService {
     public SseEmitter stream(ChatDtos.StreamRequest request) {
         // 运行时治理：SSE 对话同样在入口拦用户输入，违规直接返回中文错误，不进入异步执行
         governanceService.enforceRuntime("对话消息", request.content());
+        // M14 双闸：敏感词前置拦截 + 提示词注入检测（T-M14-01 / T-M14-02）
+        enforceInputGuards("对话消息", request.content(), request.sessionId());
         // 异步线程取不到 ThreadLocal 操作人，这里先捕获
         String actor = ActorContext.get();
         SseEmitter emitter = new SseEmitter(120_000L);

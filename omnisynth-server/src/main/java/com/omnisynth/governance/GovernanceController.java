@@ -22,9 +22,12 @@ import java.util.List;
 public class GovernanceController {
 
     private final GovernanceService governanceService;
+    /** M14 安全围栏总控（状态查询与在线自检） */
+    private final SecurityFence securityFence;
 
-    public GovernanceController(GovernanceService governanceService) {
+    public GovernanceController(GovernanceService governanceService, SecurityFence securityFence) {
         this.governanceService = governanceService;
+        this.securityFence = securityFence;
     }
 
     @GetMapping("/stats")
@@ -120,5 +123,20 @@ public class GovernanceController {
     public ApiResult<GovernanceDtos.SecretView> rotateSecret(
             @Valid @RequestBody GovernanceDtos.RotateSecretRequest request) {
         return ApiResult.ok(governanceService.rotateSecret(request));
+    }
+
+    /** M14 围栏状态：五道闸的启用情况与词库 / 规则规模，供治理中心展示 */
+    @GetMapping("/fence")
+    public ApiResult<SecurityFence.FenceStatus> fenceStatus() {
+        return ApiResult.ok(securityFence.status());
+    }
+
+    /**
+     * M14 围栏在线自检：用内置用例逐条跑通五道闸，返回期望值与实际值。
+     * 用于部署后验证拦截链路已生效（不需要在本机跑单测）。
+     */
+    @PostMapping("/fence/self-check")
+    public ApiResult<SecurityFence.SelfCheckReport> selfCheck() {
+        return ApiResult.ok(securityFence.selfCheck());
     }
 }
