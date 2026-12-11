@@ -128,7 +128,7 @@
 
     <!-- 新建目录 -->
     <a-modal v-model:visible="mkdirVisible" title="新建目录" :width="420" @before-ok="submitMkdir">
-      <a-form layout="vertical">
+      <a-form :model="{ name: mkdirName }" layout="vertical">
         <a-form-item label="父目录">
           <a-input :model-value="currentPath" disabled />
         </a-form-item>
@@ -145,9 +145,9 @@
 
     <!-- 移动 -->
     <a-modal v-model:visible="moveVisible" title="移动到" :width="440" @before-ok="submitMove">
-      <a-form layout="vertical">
+      <a-form :model="{ target: moveTargetPath }" layout="vertical">
         <a-form-item label="目标目录（留空表示根目录）">
-          <a-input v-model="moveTarget" placeholder="/会议纪要/2026" allow-clear />
+          <a-input v-model="moveTargetPath" placeholder="/会议纪要/2026" allow-clear />
         </a-form-item>
         <div class="small muted">提示：不能移动到自身或其子目录中。</div>
       </a-form>
@@ -234,6 +234,13 @@ const moveTargetPath = ref('/')
 /** 预览状态 */
 const previewFile = ref<FileView | null>(null)
 const previewText = ref('')
+/** 预览弹窗可见性：关闭时同步清空预览文件 */
+const previewVisible = computed({
+  get: () => previewFile.value !== null,
+  set: (val: boolean) => {
+    if (!val) previewFile.value = null
+  },
+})
 
 /** 面包屑：由后端 DirectoryView 返回，根目录兜底 */
 const crumbs = computed(() => {

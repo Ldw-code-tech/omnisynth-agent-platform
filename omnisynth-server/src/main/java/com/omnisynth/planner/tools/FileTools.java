@@ -1,0 +1,144 @@
+package com.omnisynth.planner.tools;
+
+import com.omnisynth.common.BizException;
+import com.omnisynth.workspace.WorkspaceDtos;
+import com.omnisynth.workspace.WorkspaceService;
+import org.springframework.stereotype.Component;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+
+/**
+ * 内置工具：文件读写（T-M2-05）。
+ *
+ * <p>提供 {@link FileReadTool} 与 {@link FileWriteTool} 两个独立工具实现，
+ * 各自向 {@link BuiltinToolRegistry} 注册，共享下方的参数校验工具方法。</p>
+ *
+ * <h3>安全边界</h3>
+ * <ul>
+ *   <li>所有路径都经 {@link WorkspaceService} 归一化，杜绝 {@code ../} 越界；</li>
+ *   <li>只读写任务工作空间（上下文里的 workspaceId），不能跨任务读别人的产物；</li>
+ *   <li>写入单文件大小受工作空间限额约束（{@code WorkspacePaths.validateSize}）。</li>
+ * </ul>
+ */
+public final class FileTools {
+
+    private FileTools() {
+    }
+
+    /** 读取时单次返回的最大字符数：避免把超大文件整段塞进模型上下文烧光 Token 预算 */
+    private static final int MAX_READ_CHARS = 20_000;
+
+    /** 读文件工具 */
+    @Component
+    public static class FileReadTool implements BuiltinTool {
+
+        private final WorkspaceService workspaceService;
+
+        public FileReadTool(WorkspaceService workspaceService) {
+            this.workspaceService = workspaceService;
+        }
+
+        @Override
+        public String name() {
+            return "file_read";
+        }
+
+        @Override
+        public String label() {
+            return "读取文件";
+        }
+
+        @Override
+        public ToolResult invoke(ToolContext ctx, Map<String, Object> args) throws ToolException {
+            String path = str(args, "path");
+            if (path.isBlank()) {
+                throw ToolException.fatal("file_read 缺少参数 path");
+            }
+            if (ctx.workspaceId() == null || ctx.workspaceId().isBlank()) {
+                throw ToolException.fatal("任务未绑定工作空间，无法读取文件");
+            }
+            try {
+                WorkspaceDtos.FileContent content = workspaceService.read(ctx.workspaceId(), path);
+                String text = new String(content.data(), StandardCharsets.UTF_8);
+                boolean truncated = text.length() > MAX_READ_CHARS;
+                String body = truncated ? text.substring(0, MAX_READ_CHARS) : text;
+                String summary = "已读取 " + content.path() + "（" + content.sizeBytes() + " 字节"
+                        + (truncated ? "，超过 " + MAX_READ_CHARS + " 字符已截断" : "") + "）\n" + body;
+                return ToolResult.of(summary, java.util.List.of(),
+                        Map.of("path", content.path(), "size", content.sizeBytes(), "truncated", truncated));
+            } catch (BizException e) {
+                // 文件不存在属确定性失败，重试无意义
+                throw ToolException.fatal("读取文件失败：" + e.getMessage());
+            }
+        }
+    }
+
+    /** 写文件工具 */
+    @Component
+    public static class FileWriteTool implements BuiltinTool {
+
+        private final WorkspaceService workspaceService;
+
+        public FileWriteTool(WorkspaceService workspaceService) {
+            this.workspaceService = workspaceService;
+        }
+
+        @Override
+        public String name() {
+            return "file_write";
+        }
+
+        @Override
+        public String label() {
+            return "写入文件";
+        }
+
+        @Override
+        public ToolResult invoke(ToolContext ctx, Map<String, Object> args) throws ToolException {
+            String path = str(args, "path");
+            String content = str(args, "content");
+            if (path.isBlank()) {
+                throw ToolException.fatal("file_write 缺少参数 path");
+            }
+            if (ctx.workspaceId() == null || ctx.workspaceId().isBlank()) {
+                throw ToolException.fatal("任务未绑定工作空间，无法写入文件");
+            }
+            // 未指定内容时，用执行器注入的「上一步结果」兜底：常见场景是「把上一步输出存成文件」
+            if (content.isBlank()) {
+                content = ctx.variable("prevOutput");
+            }
+            if (content.isBlank()) {
+                throw ToolException.fatal("file_write 缺少参数 content，且没有可用的上一步输出");
+            }
+            // 拆出文件名与目录：upload(workspaceId, 目录路径, 文件名, 内容)
+            String normalized = path.replace('\\', '/');
+            int slash = normalized.lastIndexOf('/');
+            String dir = slash <= 0 ? "/" : normalized.substring(0, slash);
+            String fileName = slash < 0 ? normalized : normalized.substring(slash + 1);
+            if (fileName.isBlank()) {
+                throw ToolException.fatal("file_write 的 path 缺少文件名：" + path);
+            }
+            try {
+                WorkspaceDtos.FileView file = workspaceService.upload(ctx.workspaceId(), dir, fileName,
+                        content.getBytes(StandardCharsets.UTF_8));
+                ToolResult.Artifact artifact = new ToolResult.Artifact(
+                        file.name(), file.path(), file.sizeBytes(), file.mimeType());
+                return ToolResult.of("已写入文件 " + file.path() + "（" + file.sizeBytes() + " 字节）",
+                        java.util.List.of(artifact),
+                        Map.of("path", file.path(), "size", file.sizeBytes()));
+            } catch (BizException e) {
+                throw ToolException.fatal("写入文件失败：" + e.getMessage());
+            }
+        }
+    }
+
+    /** 参数取值：null 安全 */
+    public static String str(Map<String, Object> args, String key) {
+        if (args == null) {
+            return "";
+        }
+        Object value = args.get(key);
+        return value == null ? "" : String.valueOf(value).strip();
+    }
+}
