@@ -19,6 +19,7 @@ public class OmniProperties {
     private final Secret secret = new Secret();
     private final WeCom wecom = new WeCom();
     private final Sandbox sandbox = new Sandbox();
+    private final Workspace workspace = new Workspace();
 
     public Auth getAuth() {
         return auth;
@@ -54,6 +55,10 @@ public class OmniProperties {
 
     public Sandbox getSandbox() {
         return sandbox;
+    }
+
+    public Workspace getWorkspace() {
+        return workspace;
     }
 
     /** 鉴权相关配置 */
@@ -772,6 +777,129 @@ public class OmniProperties {
 
         public void setBlockedPorts(String blockedPorts) {
             this.blockedPorts = blockedPorts;
+        }
+    }
+
+    /**
+     * 工作空间文件中心配置（M1 / T-M1-07 ~ T-M1-12）。
+     *
+     * <p>存储后端二选一：</p>
+     * <ul>
+     *   <li>{@code minio}：S3 兼容对象存储，生产标准形态；</li>
+     *   <li>{@code local}：本地文件系统，未配置对象存储时降级（默认）。</li>
+     * </ul>
+     * 切换后端只需改 {@code backend}，业务代码通过 {@code WorkspaceStorage} 抽象不变。
+     */
+    public static class Workspace {
+        /** 存储后端：minio / local */
+        private String backend = "local";
+        /** 本地存储根目录（relative to 启动目录或绝对路径） */
+        private String localRoot = "data/workspace";
+        /** MinIO 服务地址 */
+        private String endpoint = "";
+        /** 访问密钥 */
+        private String accessKey = "";
+        /** 密钥 */
+        private String secretKey = "";
+        /** 桶名 */
+        private String bucket = "omnisynth-workspace";
+        /** 单文件大小上限（MB），超限直接拒绝（T-M1-08 校验） */
+        private int maxFileMb = 200;
+        /** 单次上传文件数上限 */
+        private int maxFilesPerUpload = 20;
+        /** 单文件预览内联返回的大小上限（MB），超过则要求下载否则分片加载 */
+        private int inlinePreviewMb = 5;
+        /** 默认工作空间配额（MB） */
+        private int defaultQuotaMb = 10240;
+        /** 是否允许创建默认空间之外的项目空间 */
+        private boolean projectSpaceEnabled = true;
+
+        public String getBackend() {
+            return backend;
+        }
+
+        public void setBackend(String backend) {
+            this.backend = backend;
+        }
+
+        public String getLocalRoot() {
+            return localRoot;
+        }
+
+        public void setLocalRoot(String localRoot) {
+            this.localRoot = localRoot;
+        }
+
+        public String getEndpoint() {
+            return endpoint;
+        }
+
+        public void setEndpoint(String endpoint) {
+            this.endpoint = endpoint;
+        }
+
+        public String getAccessKey() {
+            return accessKey;
+        }
+
+        public void setAccessKey(String accessKey) {
+            this.accessKey = accessKey;
+        }
+
+        public String getSecretKey() {
+            return secretKey;
+        }
+
+        public void setSecretKey(String secretKey) {
+            this.secretKey = secretKey;
+        }
+
+        public String getBucket() {
+            return bucket;
+        }
+
+        public void setBucket(String bucket) {
+            this.bucket = bucket;
+        }
+
+        public int getMaxFileMb() {
+            return maxFileMb;
+        }
+
+        public void setMaxFileMb(int maxFileMb) {
+            this.maxFileMb = maxFileMb;
+        }
+
+        public int getMaxFilesPerUpload() {
+            return maxFilesPerUpload;
+        }
+
+        public void setMaxFilesPerUpload(int maxFilesPerUpload) {
+            this.maxFilesPerUpload = maxFilesPerUpload;
+        }
+
+        public int getInlinePreviewMb() {
+            return inlinePreviewMb;
+        }
+
+        public void setInlinePreviewMb(int inlinePreviewMb) {
+            this.inlinePreviewMb = inlinePreviewMb;
+        }
+
+        public int getDefaultQuotaMb() {
+            return defaultQuotaMb;
+        }
+
+        public void setDefaultQuotaMb(int defaultQuotaMb) {
+            this.defaultQuotaMb = defaultQuotaMb;
+        }
+
+        public boolean isProjectSpaceEnabled() {
+            return projectSpaceEnabled;
+        }
+
+        public void setProjectSpaceEnabled(boolean projectSpaceEnabled) {
+            this.projectSpaceEnabled = projectSpaceEnabled;
         }
     }
 }

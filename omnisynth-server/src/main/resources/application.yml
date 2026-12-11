@@ -168,6 +168,21 @@ omnisynth:
     allow-hosts: ${OMNI_SANDBOX_ALLOW_HOSTS:}
     # 远程控制类端口黑名单（T-M1-14）
     blocked-ports: ${OMNI_SANDBOX_BLOCKED_PORTS:3389,5900,22,445,139}
+  # M1 工作空间文件中心：MinIO 未配置或不可用时自动降级本地文件系统
+  workspace:
+    backend: ${OMNI_WORKSPACE_BACKEND:local}
+    local-root: ${OMNI_WORKSPACE_LOCAL_ROOT:data/workspace}
+    endpoint: ${OMNI_MINIO_ENDPOINT:}
+    access-key: ${OMNI_MINIO_ACCESS_KEY:}
+    secret-key: ${OMNI_MINIO_SECRET_KEY:}
+    bucket: ${OMNI_MINIO_BUCKET:omnisynth-workspace}
+    # 单文件上限 200MB，单次上传最多 20 个文件（T-M1-08 输入校验）
+    max-file-mb: ${OMNI_WORKSPACE_MAX_FILE_MB:200}
+    max-files-per-upload: ${OMNI_WORKSPACE_MAX_FILES:20}
+    # 预览内联上限：超过该大小返回 413 并要求下载或分片加载（T-M1-12）
+    inline-preview-mb: ${OMNI_WORKSPACE_INLINE_PREVIEW_MB:5}
+    default-quota-mb: ${OMNI_WORKSPACE_QUOTA_MB:10240}
+    project-space-enabled: ${OMNI_WORKSPACE_PROJECT_ENABLED:true}
 
 management:
   endpoints:
