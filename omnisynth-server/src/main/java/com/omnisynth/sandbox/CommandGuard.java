@@ -40,8 +40,10 @@ public class CommandGuard {
         RULES.put("根目录递归删除", Pattern.compile(
                 "(?is)\\brm\\s+(-[a-z]*[rf][a-z]*\\s+)+(/|/\\*|~|/etc|/usr|/var|/bin|/sbin|/boot|/lib)\\b?"));
         // 任意路径强制递归删除（rm -rf 后接非临时目录）
-        RULES.put("强制递归删除", Pattern.compile(
-                "(?is)\\brm\\s+(-[a-z]*[rf][a-z]*\\s+){2,}|\\brm\\s+(-rf\\s+|-[a-z]*r[a-z]*f[a-z]*\\s+)(?!/tmp)"));
+        // 系统目录强制递归删除：只拦工作目录外的绝对路径（/opt、/root、/home 等），
+// 沙箱内的 /tmp、/workspace、相对路径清理属正常操作，不误拦
+        RULES.put("系统目录强制删除", Pattern.compile(
+                "(?is)\\brm\\s+(-[a-z]*[rf][a-z]*\\s+)+(/opt|/root|/home|/srv|/data|/mnt|/media)\\b"));
         // 下载即执行
         RULES.put("下载即执行", Pattern.compile(
                 "(?is)(curl|wget)\\s+[^|;&]*\\|\\s*(sudo\\s+)?(ba)?sh\\b"

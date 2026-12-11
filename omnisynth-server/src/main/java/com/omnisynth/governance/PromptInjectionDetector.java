@@ -104,6 +104,16 @@ public class PromptInjectionDetector {
      */
     @Transactional
     public Verdict detect(String scene, String text, String target) {
+        return detect(scene, text, target, true);
+    }
+
+    /**
+     * 带留痕开关的检测入口。
+     *
+     * @param recordRisk 是否写风险事件；在线自检传 false，避免自检用例污染治理中心真实风险数据
+     */
+    @Transactional
+    public Verdict detect(String scene, String text, String target, boolean recordRisk) {
         if (text == null || text.isBlank()) {
             return Verdict.clean();
         }
@@ -118,7 +128,9 @@ public class PromptInjectionDetector {
         }
         if (!matched.isEmpty()) {
             String reason = "命中提示词注入规则：" + String.join("、", matched);
-            recordRisk(scene, target, "高", "提示词注入", reason, text);
+            if (recordRisk) {
+                recordRisk(scene, target, "高", "提示词注入", reason, text);
+            }
             return new Verdict(true, reason, matched, false);
         }
 
@@ -126,7 +138,9 @@ public class PromptInjectionDetector {
         ModelVerdict modelVerdict = judgeByModel(text);
         if (modelVerdict.injected) {
             String reason = "模型判定为提示词注入：" + modelVerdict.explanation;
-            recordRisk(scene, target, "中", "提示词注入", reason, text);
+            if (recordRisk) {
+                recordRisk(scene, target, "中", "提示词注入", reason, text);
+            }
             return new Verdict(true, reason, List.of("模型判定"), true);
         }
         return Verdict.clean();

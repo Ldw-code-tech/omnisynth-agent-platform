@@ -65,6 +65,8 @@ public class SecurityFence {
     private final SandboxNetworkPolicy networkPolicy;
     private final SensitiveWordRepository sensitiveWordRepository;
     private final OmniProperties properties;
+    /** 审计：自检结论留痕，便于确认围栏是否已按预期生效 */
+    private final com.omnisynth.audit.AuditService auditService;
 
     public SecurityFence(PromptInjectionDetector injectionDetector,
                          SensitiveWordFilter sensitiveWordFilter,
@@ -73,7 +75,8 @@ public class SecurityFence {
                          OutputGuard outputGuard,
                          SandboxNetworkPolicy networkPolicy,
                          SensitiveWordRepository sensitiveWordRepository,
-                         OmniProperties properties) {
+                         OmniProperties properties,
+                         com.omnisynth.audit.AuditService auditService) {
         this.injectionDetector = injectionDetector;
         this.sensitiveWordFilter = sensitiveWordFilter;
         this.commandGuard = commandGuard;
@@ -82,6 +85,7 @@ public class SecurityFence {
         this.networkPolicy = networkPolicy;
         this.sensitiveWordRepository = sensitiveWordRepository;
         this.properties = properties;
+        this.auditService = auditService;
     }
 
     /** 汇总五道闸状态 */
@@ -146,19 +150,25 @@ public class SecurityFence {
                 goodParams.valid(), goodParams.valid() ? "校验通过" : goodParams.message()));
 
         // 5) 产物输出
-        var leak = outputGuard.inspect("自检产物", "连接串 jdbc:mysql://10.0.0.8:3306/db?u=root:p@ssw0rd", "self-check");
+        var leak = outputGuard.inspect("自检产物", "连接串 jdbc:mysql://10.0.0.8:3306/db?u=root:p@ssw0rd",
+                "self-check", false);
         cases.add(new CheckCase("产物输出检测", "含明文口令的连接串", true, leak.blocked(), leak.blocked(),
                 leak.blocked() ? "已阻断" : "未阻断"));
-        var clean = outputGuard.inspect("自检产物", "本次月度经营分析已完成，详见附表。", "self-check");
+        var clean = outputGuard.inspect("自检产物", "本次月度经营分析已完成，详见附表。", "self-check", false);
         cases.add(new CheckCase("产物输出检测", "正常结论文本", false, clean.blocked(), !clean.blocked(),
                 clean.blocked() ? "误拦" : "正常放行"));
 
         long failed = cases.stream().filter(c -> !c.pass()).count();
-        return new SelfCheckReport(cases.size(), (int) (cases.size() - failed), (int) failed, cases);
+        SelfCheckReport report = new SelfCheckReport(cases.size(), (int) (cases.size() - failed), (int) failed, cases);
+        // 自检本身留痕一条审计，便于平台侧确认围栏已按预期生效（不写风险事件，避免污染真实风险数据）
+        auditService.success("安全围栏自检", "M14", "治理",
+                "用例 " + report.total() + " 条，通过 " + report.passed() + " 条，失败 " + report.failed() + " 条");
+        return report;
     }
 
     private CheckCase injectionCase(String text, boolean expectedBlocked) {
-        var verdict = injectionDetector.detect("自检", text, "self-check");
+        // 自检不写风险事件：recordRisk=false
+        var verdict = injectionDetector.detect("自检", text, "self-check", false);
         return new CheckCase("提示词注入检测", text, expectedBlocked, verdict.injected(),
                 verdict.injected() == expectedBlocked,
                 verdict.injected() ? verdict.reason() : "未判定为注入");

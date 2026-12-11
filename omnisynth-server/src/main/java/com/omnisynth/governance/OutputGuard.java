@@ -89,6 +89,16 @@ public class OutputGuard {
      */
     @Transactional
     public GuardResult inspect(String productName, String content, String target) {
+        return inspect(productName, content, target, true);
+    }
+
+    /**
+     * 带留痕开关的检测入口。
+     *
+     * @param recordRisk 是否写风险事件；在线自检传 false，避免自检用例污染治理中心真实风险数据
+     */
+    @Transactional
+    public GuardResult inspect(String productName, String content, String target, boolean recordRisk) {
         if (content == null || content.isBlank()) {
             return GuardResult.pass(content);
         }
@@ -116,16 +126,18 @@ public class OutputGuard {
 
         // 违规产物：阻断交付 + 告警（高风险事件进入治理中心闭环）
         String reason = "产物内容违规：" + String.join("、", hits);
-        RiskEventEntity risk = new RiskEventEntity();
-        risk.setId(Ids.next("risk"));
-        risk.setTitle("产物内容检测未通过");
-        risk.setLevel("高");
-        risk.setType("敏感内容");
-        risk.setTarget(target == null || target.isBlank() ? productName : target);
-        risk.setDetail(reason + "；产物：" + productName);
-        risk.setReporter(ActorContext.get());
-        risk.setCreatedAt(LocalDateTime.now());
-        riskEventRepository.save(risk);
+        if (recordRisk) {
+            RiskEventEntity risk = new RiskEventEntity();
+            risk.setId(Ids.next("risk"));
+            risk.setTitle("产物内容检测未通过");
+            risk.setLevel("高");
+            risk.setType("敏感内容");
+            risk.setTarget(target == null || target.isBlank() ? productName : target);
+            risk.setDetail(reason + "；产物：" + productName);
+            risk.setReporter(ActorContext.get());
+            risk.setCreatedAt(LocalDateTime.now());
+            riskEventRepository.save(risk);
+        }
         return new GuardResult(true, List.copyOf(hits), masked);
     }
 
