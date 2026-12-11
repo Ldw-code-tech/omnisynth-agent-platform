@@ -114,6 +114,12 @@ public class TaskStore {
         return executionRepository.findById(taskId);
     }
 
+    /** 保存任务主记录（供调用方修改少量字段后落库，例如计划状态回退） */
+    @Transactional
+    public ExecutionEntity save(ExecutionEntity task) {
+        return executionRepository.save(task);
+    }
+
     /** 当前用户的任务列表（按开始时间倒序），mine=false 时返回租户内全部任务 */
     public List<ExecutionEntity> list(boolean mine) {
         String actor = ActorContext.get();

@@ -1,6 +1,6 @@
-{
+﻿{
   "name": "omnisynth-portal",
-  "version": "2.2.12",
+  "version": "2.2.13",
   "private": true,
   "type": "module",
   "description": "万象智合 OmniSynth 智能体研发应用管理平台 · 一期门户",
