@@ -1,0 +1,335 @@
+package com.omnisynth.planner;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.omnisynth.common.ActorContext;
+import com.omnisynth.common.BizException;
+import com.omnisynth.common.Ids;
+import com.omnisynth.common.TenantScope;
+import com.omnisynth.engine.ExecutionEntity;
+import com.omnisynth.engine.ExecutionNodeEntity;
+import com.omnisynth.engine.ExecutionNodeRepository;
+import com.omnisynth.engine.ExecutionRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * 任务存储服务（T-M2-01）。
+ *
+ * <p><b>刚性约束</b>：M2 严禁新建执行表，因此任务读写全部落在
+ * {@link ExecutionEntity}（{@code os_execution}）与
+ * {@link ExecutionNodeEntity}（{@code os_execution_node}）上，
+ * 以 {@code execMode = TASK} 与 {@code exec_mode = WORKFLOW} 的一期数据隔离。</p>
+ *
+ * <p>方法按用途分组：</p>
+ * <ol>
+ *   <li>创建 / 读取 / 列表（任务本身）；</li>
+ *   <li>计划读写（planJson 序列化与反序列化）；</li>
+ *   <li>步骤同步（计划步骤 ↔ 执行节点行）；</li>
+ *   <li>状态迁移（统一走 {@link TaskStatus#requireTransition}）。</li>
+ * </ol>
+ */
+@Service
+public class TaskStore {
+
+    private static final Logger log = LoggerFactory.getLogger(TaskStore.class);
+
+    private final ExecutionRepository executionRepository;
+    private final ExecutionNodeRepository nodeRepository;
+    private final ObjectMapper objectMapper;
+    /** 多租户隔离：任务列表与详情都要按租户过滤 */
+    private final TenantScope tenantScope;
+
+    public TaskStore(ExecutionRepository executionRepository,
+                     ExecutionNodeRepository nodeRepository,
+                     ObjectMapper objectMapper,
+                     TenantScope tenantScope) {
+        this.executionRepository = executionRepository;
+        this.nodeRepository = nodeRepository;
+        this.objectMapper = objectMapper;
+        this.tenantScope = tenantScope;
+    }
+
+    /* ============================================================
+     * 任务本身
+     * ============================================================ */
+
+    /**
+     * 创建任务骨架：仅落任务主记录，计划与步骤由 Planner 产出后补齐。
+     *
+     * <p>初始状态刻意设计为「RUNNING + planStatus=DRAFT」：
+     * 执行状态保持 RUNNING 是因为任务还没有失败也没有结束；
+     * 计划状态 DRAFT 表示「尚未确认，不允许执行步骤」，由前端在预览页把关。</p>
+     */
+    @Transactional
+    public ExecutionEntity create(String goal, TaskBudget budget, String workspaceId, String modelRef) {
+        ExecutionEntity task = new ExecutionEntity();
+        task.setId(Ids.next("task"));
+        // workflowId 承载任务来源标识：任务没有工作流，用 task 前缀避免与一期 workflow-xxx 冲突
+        task.setWorkflowId("task-" + task.getId());
+        task.setWorkflowName(titleOf(goal));
+        task.setExecMode("TASK");
+        task.setGoal(goal);
+        task.setPlanStatus("DRAFT");
+        task.setStatus(TaskStatus.RUNNING.name());
+        task.setTriggerType("手动");
+        task.setInitiator(ActorContext.get());
+        task.setInputJson(toJson(Map.of("goal", goal, "modelRef", modelRef == null ? "" : modelRef)));
+        task.setBudgetJson(toJson(budget));
+        task.setTotalNodes(0);
+        task.setFinishedNodes(0);
+        task.setStartedAt(LocalDateTime.now());
+        task.setTenantId(tenantScope.currentTenantId());
+        task.setWorkspaceId(workspaceId);
+        executionRepository.save(task);
+        return task;
+    }
+
+    /** 读取任务，强制校验「是任务形态」且当前租户可见 */
+    public ExecutionEntity require(String taskId) {
+        ExecutionEntity task = executionRepository.findById(taskId)
+                .orElseThrow(() -> BizException.notFound("任务不存在：" + taskId));
+        if (!task.isTaskMode()) {
+            throw BizException.badRequest("该记录不是自主规划任务，不能使用任务接口操作：" + taskId);
+        }
+        if (!tenantScope.canAccess(task.getTenantId())) {
+            throw new BizException(403, "无权访问该任务");
+        }
+        return task;
+    }
+
+    /** 读取任务（不校验形态），供内部执行链路使用 */
+    public Optional<ExecutionEntity> find(String taskId) {
+        return executionRepository.findById(taskId);
+    }
+
+    /** 保存任务主记录（供调用方修改少量字段后落库，例如计划状态回退） */
+    @Transactional
+    public ExecutionEntity save(ExecutionEntity task) {
+        return executionRepository.save(task);
+    }
+
+    /** 当前用户的任务列表（按开始时间倒序），mine=false 时返回租户内全部任务 */
+    public List<ExecutionEntity> list(boolean mine) {
+        String actor = ActorContext.get();
+        return executionRepository.findAll().stream()
+                .filter(ExecutionEntity::isTaskMode)
+                .filter(t -> tenantScope.canAccess(t.getTenantId()))
+                .filter(t -> !mine || actor == null || actor.equals(t.getInitiator()))
+                .sorted((a, b) -> {
+                    LocalDateTime left = a.getStartedAt();
+                    LocalDateTime right = b.getStartedAt();
+                    if (left == null && right == null) {
+                        return 0;
+                    }
+                    if (left == null) {
+                        return 1;
+                    }
+                    if (right == null) {
+                        return -1;
+                    }
+                    return right.compareTo(left);
+                })
+                .toList();
+    }
+
+    /* ============================================================
+     * 计划读写
+     * ============================================================ */
+
+    /** 保存计划：写入 planJson，并把计划步骤同步为执行节点行 */
+    @Transactional
+    public void savePlan(ExecutionEntity task, TaskPlan plan) {
+        if (plan == null || !plan.executable()) {
+            throw BizException.badRequest("计划不合法：至少需要一个步骤，且步骤 ID 不得重复");
+        }
+        task.setPlanJson(toJson(plan));
+        task.setTotalNodes(plan.stepsOrEmpty().size());
+        task.setFinishedNodes(0);
+        executionRepository.save(task);
+        syncNodes(task, plan);
+    }
+
+    /** 读取计划；未产出计划时返回空 */
+    public Optional<TaskPlan> readPlan(ExecutionEntity task) {
+        JsonNode node = parse(task.getPlanJson());
+        if (node == null || node.isNull() || node.isMissingNode()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(objectMapper.treeToValue(node, TaskPlan.class));
+        } catch (Exception e) {
+            log.warn("任务计划反序列化失败，taskId={}，原因：{}", task.getId(), e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    /* ============================================================
+     * 步骤（执行节点）读写
+     * ============================================================ */
+
+    /** 任务的全部步骤行，按 seq 升序 */
+    public List<ExecutionNodeEntity> nodes(String taskId) {
+        List<ExecutionNodeEntity> rows = new ArrayList<>(nodeRepository.findByExecutionIdOrderBySeqAsc(taskId));
+        rows.sort((a, b) -> Integer.compare(a.getSeq(), b.getSeq()));
+        return rows;
+    }
+
+    /** 定位某个步骤行 */
+    public Optional<ExecutionNodeEntity> node(String taskId, String stepId) {
+        return nodeRepository.findByExecutionIdAndNodeId(taskId, stepId);
+    }
+
+    /**
+     * 把计划步骤同步为执行节点行。
+     *
+     * <p>幂等策略：已存在的节点保留运行态（status / 输出 / 耗时），
+     * 只刷新计划相关的静态字段（标题、类型、依赖、阶段、输入），
+     * 因此用户在执行中途修改计划、或断点续跑时都不会抹掉历史结果。</p>
+     */
+    @Transactional
+    public void syncNodes(ExecutionEntity task, TaskPlan plan) {
+        List<ExecutionNodeEntity> existing = nodes(task.getId());
+        Map<String, ExecutionNodeEntity> exists = new HashMap<>();
+        for (ExecutionNodeEntity row : existing) {
+            exists.put(row.getNodeId(), row);
+        }
+        List<ExecutionNodeEntity> dirty = new ArrayList<>();
+        int seq = 1;
+        for (TaskPlan.PlanStep step : plan.stepsOrEmpty()) {
+            ExecutionNodeEntity row = exists.remove(step.stepId());
+            if (row == null) {
+                row = new ExecutionNodeEntity();
+                row.setId(Ids.next("taskn"));
+                row.setExecutionId(task.getId());
+                row.setNodeId(step.stepId());
+                row.setStatus("PENDING");
+            }
+            row.setNodeType(step.stepType());
+            row.setStepType(step.stepType());
+            row.setNodeLabel(step.title());
+            row.setSeq(seq++);
+            row.setPhase(step.phase());
+            row.setStepDependsOn(String.join(",", step.dependsOnOrEmpty()));
+            row.setStepInputJson(toJson(stepToolInput(step)));
+            dirty.add(row);
+        }
+        // 计划里已删除的步骤：若从未执行则物理删除，已执行过的保留为 SKIPPED 以便追溯
+        for (ExecutionNodeEntity orphan : exists.values()) {
+            if ("PENDING".equals(orphan.getStatus())) {
+                nodeRepository.delete(orphan);
+            } else {
+                orphan.setStatus("SKIPPED");
+                dirty.add(orphan);
+            }
+        }
+        nodeRepository.saveAll(dirty);
+    }
+
+    /** 把步骤的静态配置整理成「输入快照」，前端步骤流可直接展示 */
+    private Map<String, Object> stepToolInput(TaskPlan.PlanStep step) {
+        Map<String, Object> input = new LinkedHashMap<>();
+        input.put("title", step.title());
+        input.put("detail", step.detail());
+        input.put("stepType", step.stepType());
+        if (step.toolName() != null) {
+            input.put("toolName", step.toolName());
+        }
+        if (step.toolArgs() != null && !step.toolArgs().isEmpty()) {
+            input.put("args", step.toolArgs());
+        }
+        if (step.knowledgeIds() != null && !step.knowledgeIds().isEmpty()) {
+            input.put("knowledgeIds", step.knowledgeIds());
+        }
+        input.put("risky", step.risky());
+        return input;
+    }
+
+    /* ============================================================
+     * 状态迁移
+     * ============================================================ */
+
+    /**
+     * 迁移任务状态（带守卫）。
+     *
+     * @param stopReason 触顶 / 取消 / 失败时必须给出中文结论，写入 stop_reason
+     */
+    @Transactional
+    public ExecutionEntity transition(ExecutionEntity task, TaskStatus target, String stopReason) {
+        TaskStatus.requireTransition(task.getStatus(), target.name());
+        task.setStatus(target.name());
+        if (stopReason != null && !stopReason.isBlank()) {
+            task.setStopReason(truncate(stopReason, 300));
+        }
+        if (target.terminal()) {
+            task.setFinishedAt(LocalDateTime.now());
+            if (task.getStartedAt() != null) {
+                task.setDurationMs(Duration.between(task.getStartedAt(), task.getFinishedAt()).toMillis());
+            }
+        }
+        executionRepository.save(task);
+        return task;
+    }
+
+    /** 累加 Token 消耗并回写（模型调用后立即落库，保证控制闸读数准确） */
+    @Transactional
+    public void addTokens(ExecutionEntity task, long tokens) {
+        if (tokens <= 0) {
+            return;
+        }
+        task.setUsedTokens(task.getUsedTokens() + tokens);
+        executionRepository.save(task);
+    }
+
+    /* ============================================================
+     * 工具方法
+     * ============================================================ */
+
+    /** 任务标题：取目标前 40 字，空目标给默认名 */
+    public static String titleOf(String goal) {
+        if (goal == null || goal.isBlank()) {
+            return "未命名任务";
+        }
+        String trimmed = goal.strip().replaceAll("\\s+", " ");
+        return trimmed.length() > 40 ? trimmed.substring(0, 40) + "…" : trimmed;
+    }
+
+    /** JSON 解析容错：异常返回 null，不让脏数据打断列表查询 */
+    public JsonNode parse(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readTree(json);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 序列化：失败抛 500，因为落库内容错误必须尽早暴露 */
+    public String toJson(Object value) {
+        if (value == null) {
+            return null;
+        }
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (Exception e) {
+            throw new BizException(500, "任务数据序列化失败：" + e.getMessage());
+        }
+    }
+
+    private String truncate(String text, int limit) {
+        return text.length() > limit ? text.substring(0, limit) + "…" : text;
+    }
+}

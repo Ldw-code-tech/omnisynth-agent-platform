@@ -1,0 +1,351 @@
+package com.omnisynth.planner;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.omnisynth.audit.AuditService;
+import com.omnisynth.common.BizException;
+import com.omnisynth.engine.ExecutionEntity;
+import com.omnisynth.model.ModelDtos;
+import com.omnisynth.model.ModelRouterService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 任务规划器（T-M2-02）。
+ *
+ * <p>职责：把用户的自然语言目标，拆解为「带依赖关系的结构化步骤计划」。</p>
+ *
+ * <h3>为什么必须结构化</h3>
+ * <p>非结构化的纯文本计划无法被执行器消费，也无法做依赖校验、
+ * 步骤级重跑和前端可视化。因此本服务对模型输出做严格的结构校验：</p>
+ * <ol>
+ *   <li>以 <b>acceptance 校验</b> 判定输出是否合规：必须能解析出至少一个步骤，
+ *       且每个步骤都有 stepId / title / stepType；</li>
+ *   <li>不合规时 <b>不降级入库</b>：直接把模型原文当作失败原因抛给用户，
+ *       让其重新描述目标（避免把不可执行的东西存进任务里，
+ *       执行阶段才发现跑不动）；</li>
+ *   <li>合规时做 <b>规范化</b>：补齐 stepId、剔除非法依赖、修正越界字段、
+ *       限制步数上限，保证落库的计划一定可执行。</li>
+ * </ol>
+ *
+ * <h3>工具白名单</h3>
+ * <p>规划器只允许模型从内置工具集中选择（见 {@link #BUILTIN_TOOLS}），
+ * 防止模型凭空捏造工具名导致执行阶段全部失败。未在白名单内的工具名会被清空，
+ * 该步骤退化为纯模型生成步骤（仍可执行，只是不调工具）。</p>
+ */
+@Service
+public class PlannerService {
+
+    private static final Logger log = LoggerFactory.getLogger(PlannerService.class);
+
+    /**
+     * 内置工具白名单：工具名 → 中文说明（同时作为提示词里的工具清单来源）。
+     * 与 T-M2-05 的五类内置工具一一对应，新增工具必须两处同步。
+     */
+    public static final Map<String, String> BUILTIN_TOOLS = Map.of(
+            "file_read", "读取工作空间中的文本文件，参数 path（相对路径）",
+            "file_write", "写入文本/结构化内容到工作空间文件，参数 path、content",
+            "code_run", "在沙箱内执行一段代码或命令，参数 language（python/shell）、code",
+            "web_fetch", "抓取指定网页并转为纯文本，参数 url",
+            "chart_gen", "根据数据生成图表（SVG），参数 title、chartType（bar/line/pie）、data",
+            "doc_gen", "生成结构化文档（Markdown），参数 title、sections"
+    );
+
+    /** 单个任务的步数硬上限：即使控制闸配得更大，规划阶段也不允许超长计划 */
+    private static final int MAX_PLAN_STEPS = 30;
+
+    private final TaskStore taskStore;
+    private final ModelRouterService modelRouterService;
+    private final ObjectMapper objectMapper;
+    private final AuditService auditService;
+
+    public PlannerService(TaskStore taskStore,
+                          ModelRouterService modelRouterService,
+                          ObjectMapper objectMapper,
+                          AuditService auditService) {
+        this.taskStore = taskStore;
+        this.modelRouterService = modelRouterService;
+        this.objectMapper = objectMapper;
+        this.auditService = auditService;
+    }
+
+    /**
+     * 生成计划并落库。
+     *
+     * <p>流程：读控制闸 → 拼提示词 → 调模型 → 结构化解析与校验 →
+     * 规范化 → 写 plan_json 与节点行。任一步失败都抛业务异常，任务停留在
+     * 「无计划的 DRAFT」状态，用户可以重新发起规划。</p>
+     *
+     * @param task     任务主记录
+     * @param modelRef 规划模型；为空走默认模型路由
+     */
+    public TaskPlan plan(ExecutionEntity task, String modelRef) {
+        TaskBudget budget = new TaskBudget(
+                readInt(task.getBudgetJson(), "maxSteps", TaskBudget.DEFAULT_MAX_STEPS),
+                readLong(task.getBudgetJson(), "tokenBudget", TaskBudget.DEFAULT_TOKEN_BUDGET),
+                readInt(task.getBudgetJson(), "timeoutSeconds", TaskBudget.DEFAULT_TIMEOUT_SECONDS));
+        // 规划步数上限 = min(控制闸最大步数, 规划器硬上限)，保证计划不会一出生就越界
+        int stepLimit = Math.min(budget.maxSteps(), MAX_PLAN_STEPS);
+
+        ModelDtos.ChatResult result = modelRouterService.chat(
+                modelRef,
+                systemPrompt(stepLimit),
+                userPrompt(task.getGoal()),
+                List.of(), 0, 0.2, 4000);
+
+        // Token 计量：规划消耗同样计入任务预算（T-M2-07 口径：任务全链路的模型消耗都算）
+        long tokens = result.usage() == null ? 0 : result.usage().totalTokens();
+        taskStore.addTokens(task, tokens);
+
+        TaskPlan plan = parsePlan(task.getGoal(), result.content(), stepLimit);
+        if (plan == null) {
+            // 验收口径：非结构化输出不降级入库，直接报错并把模型原文摘要回给用户
+            String raw = result.content() == null ? "" : result.content().strip();
+            String brief = raw.length() > 300 ? raw.substring(0, 300) + "…" : raw;
+            auditService.record("任务规划失败", task.getId(), "任务", "失败",
+                    "模型输出无法解析为结构化计划；摘要：" + brief);
+            throw new BizException(500, "规划失败：模型未输出可执行的结构化步骤计划，请补充更明确的目标后重试");
+        }
+
+        // 计划版本号：已有计划则递增，便于追溯「这是第几版计划」
+        int version = taskStore.readPlan(task).map(p -> p.version() + 1).orElse(1);
+        TaskPlan versioned = new TaskPlan(plan.goal(), plan.summary(), version, plan.steps());
+        taskStore.savePlan(task, versioned);
+        auditService.success("任务规划", task.getId(), "任务",
+                "第 " + version + " 版计划 · " + versioned.stepsOrEmpty().size() + " 步 · 消耗 "
+                        + tokens + " token");
+        return versioned;
+    }
+
+    /* ============================================================
+     * 提示词
+     * ============================================================ */
+
+    /** 系统提示词：约束输出 JSON 结构、工具白名单、依赖规则与风险标记 */
+    private String systemPrompt(int stepLimit) {
+        StringBuilder tools = new StringBuilder();
+        BUILTIN_TOOLS.forEach((name, desc) -> tools.append("- ").append(name).append("：").append(desc).append('\n'));
+        return """
+                你是任务规划器。请把用户的目标拆解为可执行的步骤计划，严格只输出 JSON，不要任何解释文字。
+
+                输出格式：
+                {
+                  "summary": "一句话计划摘要，不超过 40 字",
+                  "steps": [
+                    {
+                      "stepId": "s1",
+                      "title": "步骤标题，不超过 20 字",
+                      "detail": "这一步做什么、产出什么",
+                      "stepType": "model | tool | knowledge | hitl | deliver",
+                      "toolName": "stepType=tool 时填工具名，否则留空",
+                      "toolArgs": { "参数名": "参数值" },
+                      "prompt": "stepType=model 时给模型的指令，可使用 {{goal}} 与 {{prev}} 占位符",
+                      "dependsOn": ["依赖的上游 stepId"],
+                      "phase": "所属阶段，例如 资料收集 / 分析 / 产出",
+                      "risky": false
+                    }
+                  ]
+                }
+
+                硬性规则：
+                1. 步骤数不超过 %d 步，按执行顺序编号 s1、s2、s3……
+                2. stepType 只能是 model / tool / knowledge / hitl / deliver 之一；
+                3. 只有 stepType=tool 时才填 toolName，且只能从下列工具中选择：
+                %s
+                4. dependsOn 只能引用排在前面的 stepId，不能自引用、不能循环依赖；
+                5. 任何会对外发送消息、删除数据、执行高危命令的步骤，risky 必须为 true；
+                6. 最后一个步骤如果产出文件，请使用 stepType=deliver；
+                7. 不要编造工具名，没有合适工具时用 stepType=model 让模型直接生成。
+                """.formatted(stepLimit, tools.toString().strip());
+    }
+
+    /** 用户提示词：只放目标本身，保持上下文简洁 */
+    private String userPrompt(String goal) {
+        return "任务目标：" + goal + "\n请输出 JSON 计划。";
+    }
+
+    /* ============================================================
+     * 解析与规范化
+     * ============================================================ */
+
+    /**
+     * 解析模型输出为任务计划。
+     *
+     * @return 合规计划；无法解析或校验不通过返回 null（由调用方按失败处理，不入库）
+     */
+    TaskPlan parsePlan(String goal, String content, int stepLimit) {
+        if (content == null || content.isBlank()) {
+            return null;
+        }
+        JsonNode root = extractJson(content);
+        if (root == null) {
+            return null;
+        }
+        JsonNode stepsNode = root.path("steps");
+        if (!stepsNode.isArray() || stepsNode.isEmpty()) {
+            return null;
+        }
+        String summary = root.path("summary").asText("");
+        List<TaskPlan.PlanStep> steps = new ArrayList<>();
+        Set<String> ids = new LinkedHashSet<>();
+        int index = 0;
+        for (JsonNode node : stepsNode) {
+            if (steps.size() >= stepLimit) {
+                // 超出上限的步骤直接丢弃，不报错（模型常见问题，截断比失败更友好）
+                break;
+            }
+            index++;
+            String stepId = node.path("stepId").asText("").strip();
+            if (stepId.isEmpty() || !ids.add(stepId)) {
+                // stepId 缺失或重复：用序号兜底重编，保证计划可执行
+                stepId = "s" + index;
+                if (!ids.add(stepId)) {
+                    continue;
+                }
+            }
+            String title = node.path("title").asText("").strip();
+            String stepType = normalizeStepType(node.path("stepType").asText(""));
+            if (title.isEmpty() || stepType == null) {
+                // 关键字段缺失的步骤直接跳过：宁可少一步，也不入库不可执行的步骤
+                log.debug("规划步骤缺少 title 或 stepType，已跳过：stepId={}", stepId);
+                ids.remove(stepId);
+                index--;
+                continue;
+            }
+            String toolName = node.path("toolName").asText("").strip();
+            if (TaskPlan.PlanStep.TYPE_TOOL.equals(stepType)) {
+                // 工具白名单：模型编造的工具名一律不认，降级为模型生成，避免执行期必然失败
+                if (!BUILTIN_TOOLS.containsKey(toolName)) {
+                    log.debug("规划步骤引用了未注册工具 {}，已降级为模型生成步骤：stepId={}", toolName, stepId);
+                    stepType = TaskPlan.PlanStep.TYPE_MODEL;
+                    toolName = null;
+                }
+            } else {
+                // 非工具步骤不需要工具名，清空避免脏数据误导前端
+                toolName = null;
+            }
+            steps.add(new TaskPlan.PlanStep(
+                    stepId,
+                    title,
+                    node.path("detail").asText(""),
+                    stepType,
+                    toolName,
+                    toArgs(node.path("toolArgs")),
+                    node.path("modelRef").asText(null),
+                    node.path("prompt").asText(null),
+                    toStringList(node.path("knowledgeIds")),
+                    pruneDepends(node.path("dependsOn"), ids, stepId),
+                    node.path("phase").asText(""),
+                    node.path("risky").asBoolean(false) || isDeliverRisky(stepType),
+                    clampRetries(node.path("retries").asInt(2))));
+        }
+        if (steps.isEmpty()) {
+            return null;
+        }
+        return new TaskPlan(goal, summary.isBlank() ? "共 " + steps.size() + " 步" : summary, 0, steps);
+    }
+
+    /** 从模型输出中抠出 JSON 对象：兼容 ```json 包裹与前后废话 */
+    private JsonNode extractJson(String content) {
+        String text = content.strip();
+        int start = text.indexOf('{');
+        int end = text.lastIndexOf('}');
+        if (start < 0 || end <= start) {
+            return null;
+        }
+        try {
+            return objectMapper.readTree(text.substring(start, end + 1));
+        } catch (Exception e) {
+            log.debug("规划输出 JSON 解析失败：{}", e.getMessage());
+            return null;
+        }
+    }
+
+    /** stepType 归一化：非法值返回 null（调用方据此丢弃该步骤） */
+    private String normalizeStepType(String raw) {
+        String value = raw == null ? "" : raw.strip().toLowerCase();
+        return switch (value) {
+            case "model", "llm", "agent" -> TaskPlan.PlanStep.TYPE_MODEL;
+            case "tool", "function" -> TaskPlan.PlanStep.TYPE_TOOL;
+            case "knowledge", "rag", "retrieve" -> TaskPlan.PlanStep.TYPE_KNOWLEDGE;
+            case "hitl", "approval", "confirm" -> TaskPlan.PlanStep.TYPE_HITL;
+            case "deliver", "output", "artifact" -> TaskPlan.PlanStep.TYPE_DELIVER;
+            default -> null;
+        };
+    }
+
+    /**
+     * 依赖修剪：只保留「已出现过的 stepId」且不等于自身。
+     * 这样既排除了自引用，也天然排除了循环依赖（只能依赖前面的步骤）。
+     */
+    private List<String> pruneDepends(JsonNode node, Set<String> known, String self) {
+        List<String> parts = toStringList(node);
+        List<String> kept = new ArrayList<>();
+        for (String part : parts) {
+            if (!part.equals(self) && known.contains(part) && !kept.contains(part)) {
+                kept.add(part);
+            }
+        }
+        return kept;
+    }
+
+    /** JSON 数组 → 字符串列表 */
+    private List<String> toStringList(JsonNode node) {
+        if (node == null || !node.isArray()) {
+            return List.of();
+        }
+        List<String> list = new ArrayList<>();
+        for (JsonNode item : node) {
+            String text = item.asText("");
+            if (!text.isBlank()) {
+                list.add(text.strip());
+            }
+        }
+        return list;
+    }
+
+    /** JSON 对象 → Map（工具参数） */
+    private Map<String, Object> toArgs(JsonNode node) {
+        if (node == null || !node.isObject() || node.isEmpty()) {
+            return Map.of();
+        }
+        try {
+            return objectMapper.convertValue(node, new TypeReference<Map<String, Object>>() {
+            });
+        } catch (Exception e) {
+            return Map.of();
+        }
+    }
+
+    /** 交付步骤默认标记为需确认：产物对外交付属于「不可逆对外动作」的前置环节 */
+    private boolean isDeliverRisky(String stepType) {
+        return TaskPlan.PlanStep.TYPE_DELIVER.equals(stepType);
+    }
+
+    /** 重试次数夹紧到 0~4：过多重试只会浪费预算 */
+    private int clampRetries(int retries) {
+        return Math.max(0, Math.min(retries, 4));
+    }
+
+    /* ============================================================
+     * 预算读取
+     * ============================================================ */
+
+    private int readInt(String json, String field, int fallback) {
+        JsonNode node = taskStore.parse(json);
+        return node == null ? fallback : node.path(field).asInt(fallback);
+    }
+
+    private long readLong(String json, String field, long fallback) {
+        JsonNode node = taskStore.parse(json);
+        return node == null ? fallback : node.path(field).asLong(fallback);
+    }
+}

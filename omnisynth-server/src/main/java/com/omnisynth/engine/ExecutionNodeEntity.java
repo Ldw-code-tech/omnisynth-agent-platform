@@ -58,4 +58,37 @@ public class ExecutionNodeEntity {
 
     @Column(length = 500)
     private String errorMessage;
+
+    /* ============================================================
+     * M2 任务步骤扩展字段（T-M2-01）
+     * 约束：一个计划步骤 = 一个执行节点，不新建步骤表。
+     * ============================================================ */
+
+    /**
+     * 步骤类型：model 模型生成 / tool 工具调用 / knowledge 知识检索
+     * / hitl 人工确认 / deliver 产物交付。
+     * 与 nodeType 并存：nodeType 保留一期工作流节点类型语义。
+     */
+    @Column(length = 20)
+    private String stepType;
+
+    /** 该步骤的输入快照 JSON（供前端步骤流展示「喂给模型的到底是什么」） */
+    @Column(columnDefinition = "TEXT")
+    private String stepInputJson;
+
+    /** 依赖的上游节点 ID，逗号分隔（Planner 计划中的依赖关系，执行前据此校验前置完成） */
+    @Column(length = 500)
+    private String stepDependsOn;
+
+    /** 所属阶段名：同一阶段的步骤可整体重跑（T-M2-11 任务编辑） */
+    @Column(length = 120)
+    private String phase;
+
+    /** 降级方案执行记录 JSON（T-M2-09：重试耗尽后走了哪条降级路径） */
+    @Column(columnDefinition = "TEXT")
+    private String degradeJson;
+
+    /** 该步骤产物清单 JSON（工作空间相对路径 + 文件名，T-M2-10） */
+    @Column(columnDefinition = "TEXT")
+    private String artifactsJson;
 }
