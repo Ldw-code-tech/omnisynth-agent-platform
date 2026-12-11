@@ -10,10 +10,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
-import java.net.InetSocketAddress;
-import java.net.Socket;
+import java.net.InetSocketAddress;import java.net.Socket;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -39,6 +39,7 @@ public class SandboxService {
     private final TenantScope tenantScope;
     private final OmniProperties properties;
     private final AuditService auditService;
+    private final SandboxEventHub eventHub;
 
     /** 运行时探测缓存：避免每次分配都访问 K8s / Docker API */
     private volatile String probedRuntime;
@@ -47,11 +48,13 @@ public class SandboxService {
     public SandboxService(SandboxRepository repository,
                           TenantScope tenantScope,
                           OmniProperties properties,
-                          AuditService auditService) {
+                          AuditService auditService,
+                          SandboxEventHub eventHub) {
         this.repository = repository;
         this.tenantScope = tenantScope;
         this.properties = properties;
         this.auditService = auditService;
+        this.eventHub = eventHub;
     }
 
     /**
@@ -168,6 +171,7 @@ public class SandboxService {
 
     /**
      * 状态流转：统一入口，保证状态机不跳跃（T-M1-04 验收口径）。
+     * 每次流转都通过 SSE 推送 {@code status} 事件，前端无需轮询。
      */
     @Transactional
     public void transition(SandboxEntity entity, String target, String message) {
@@ -181,6 +185,27 @@ public class SandboxService {
             entity.setRecycledAt(LocalDateTime.now());
         }
         repository.save(entity);
+        // 状态变更实时推送；终态额外关闭连接，避免长连接悬挂
+        eventHub.publish(entity.getId(), "status", SandboxDtos.SandboxView.of(entity, false, null));
+        if (entity.terminal()) {
+            eventHub.complete(entity.getId());
+        }
+    }
+
+    /**
+     * 订阅沙箱状态流：建立连接后先推一次快照，防止前端在两次事件之间错失状态。
+     */
+    public org.springframework.web.servlet.mvc.method.annotation.SseEmitter subscribe(String id) {
+        SandboxEntity entity = require(id);
+        SseEmitter emitter = eventHub.subscribe(entity.getId());
+        try {
+            emitter.send(SseEmitter.event().name("snapshot")
+                    .data(SandboxDtos.SandboxView.of(entity, false, null)));
+        } catch (IOException e) {
+            // 初始快照发送失败说明客户端已断开，直接结束连接
+            emitter.completeWithError(e);
+        }
+        return emitter;
     }
 
     /** 读取并校验沙箱归属：跨租户返回 403，不存在返回 404 */
