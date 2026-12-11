@@ -30,35 +30,36 @@
 --       artifacts_json     —— 该步产物清单（工作空间路径，T-M2-10）
 --
 -- 三、兼容性：
---     MySQL 8 与 H2(MySQL 模式) 均支持 ADD COLUMN IF NOT EXISTS；
+--     MySQL 8 不支持 ADD COLUMN IF NOT EXISTS / CREATE INDEX IF NOT EXISTS（MariaDB 专属语法），
+--     故使用普通 ALTER/CREATE INDEX；Flyway 保证每个版本仅执行一次，可安全重跑；
 --     每句只加一列，便于失败重跑；不建物理外键，跨表校验在服务层完成。
 -- =====================================================================
 
 -- ---------------------------------------------------------------------
 -- os_execution 扩展：执行形态 + 任务运行时字段
 -- ---------------------------------------------------------------------
-ALTER TABLE os_execution ADD COLUMN IF NOT EXISTS exec_mode VARCHAR(12) NOT NULL DEFAULT 'WORKFLOW';
-ALTER TABLE os_execution ADD COLUMN IF NOT EXISTS goal TEXT;
-ALTER TABLE os_execution ADD COLUMN IF NOT EXISTS plan_json TEXT;
-ALTER TABLE os_execution ADD COLUMN IF NOT EXISTS plan_status VARCHAR(16) NOT NULL DEFAULT 'DRAFT';
-ALTER TABLE os_execution ADD COLUMN IF NOT EXISTS budget_json TEXT;
-ALTER TABLE os_execution ADD COLUMN IF NOT EXISTS used_tokens BIGINT NOT NULL DEFAULT 0;
-ALTER TABLE os_execution ADD COLUMN IF NOT EXISTS parent_execution_id VARCHAR(64);
-ALTER TABLE os_execution ADD COLUMN IF NOT EXISTS branch_from_seq INT NOT NULL DEFAULT 0;
-ALTER TABLE os_execution ADD COLUMN IF NOT EXISTS resume_seq INT NOT NULL DEFAULT 0;
-ALTER TABLE os_execution ADD COLUMN IF NOT EXISTS workspace_id VARCHAR(64);
-ALTER TABLE os_execution ADD COLUMN IF NOT EXISTS stop_reason VARCHAR(300);
+ALTER TABLE os_execution ADD COLUMN exec_mode VARCHAR(12) NOT NULL DEFAULT 'WORKFLOW';
+ALTER TABLE os_execution ADD COLUMN goal TEXT;
+ALTER TABLE os_execution ADD COLUMN plan_json TEXT;
+ALTER TABLE os_execution ADD COLUMN plan_status VARCHAR(16) NOT NULL DEFAULT 'DRAFT';
+ALTER TABLE os_execution ADD COLUMN budget_json TEXT;
+ALTER TABLE os_execution ADD COLUMN used_tokens BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE os_execution ADD COLUMN parent_execution_id VARCHAR(64);
+ALTER TABLE os_execution ADD COLUMN branch_from_seq INT NOT NULL DEFAULT 0;
+ALTER TABLE os_execution ADD COLUMN resume_seq INT NOT NULL DEFAULT 0;
+ALTER TABLE os_execution ADD COLUMN workspace_id VARCHAR(64);
+ALTER TABLE os_execution ADD COLUMN stop_reason VARCHAR(300);
 
 -- 任务列表查询索引：按执行形态 + 发起人 + 开始时间倒序（我的任务页主查询）
-CREATE INDEX IF NOT EXISTS idx_execution_mode_tenant ON os_execution (exec_mode, tenant_id);
-CREATE INDEX IF NOT EXISTS idx_execution_parent ON os_execution (parent_execution_id);
+CREATE INDEX idx_execution_mode_tenant ON os_execution (exec_mode, tenant_id);
+CREATE INDEX idx_execution_parent ON os_execution (parent_execution_id);
 
 -- ---------------------------------------------------------------------
 -- os_execution_node 扩展：每个 step = 一个执行节点（任务清单验收口径）
 -- ---------------------------------------------------------------------
-ALTER TABLE os_execution_node ADD COLUMN IF NOT EXISTS step_type VARCHAR(20);
-ALTER TABLE os_execution_node ADD COLUMN IF NOT EXISTS step_input_json TEXT;
-ALTER TABLE os_execution_node ADD COLUMN IF NOT EXISTS step_depends_on VARCHAR(500);
-ALTER TABLE os_execution_node ADD COLUMN IF NOT EXISTS phase VARCHAR(120);
-ALTER TABLE os_execution_node ADD COLUMN IF NOT EXISTS degrade_json TEXT;
-ALTER TABLE os_execution_node ADD COLUMN IF NOT EXISTS artifacts_json TEXT;
+ALTER TABLE os_execution_node ADD COLUMN step_type VARCHAR(20);
+ALTER TABLE os_execution_node ADD COLUMN step_input_json TEXT;
+ALTER TABLE os_execution_node ADD COLUMN step_depends_on VARCHAR(500);
+ALTER TABLE os_execution_node ADD COLUMN phase VARCHAR(120);
+ALTER TABLE os_execution_node ADD COLUMN degrade_json TEXT;
+ALTER TABLE os_execution_node ADD COLUMN artifacts_json TEXT;
