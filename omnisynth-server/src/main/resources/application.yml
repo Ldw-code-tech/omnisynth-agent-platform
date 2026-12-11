@@ -143,6 +143,31 @@ omnisynth:
     base-url: ${OMNI_WECOM_BASE_URL:https://qyapi.weixin.qq.com}
     timeout-ms: ${OMNI_WECOM_TIMEOUT:8000}
     token-refresh-ahead-seconds: ${OMNI_WECOM_TOKEN_AHEAD:300}
+  # M1 执行沙箱：K8s(gVisor) → Docker（无 K8s 时降级）→ LOCAL（兜底）
+  sandbox:
+    runtime: ${OMNI_SANDBOX_RUNTIME:auto}
+    namespace: ${OMNI_SANDBOX_NAMESPACE:omnisynth-sandbox}
+    image: ${OMNI_SANDBOX_IMAGE:omnisynth/sandbox-base:1.0}
+    # gVisor runtimeClass：Pod 通过 runtimeClassName 绑定，实现用户态内核隔离
+    runtime-class: ${OMNI_SANDBOX_RUNTIME_CLASS:gvisor}
+    # 集群探测超时，超时即判定无 K8s 并降级，避免分配被阻塞
+    probe-timeout-ms: ${OMNI_SANDBOX_PROBE_TIMEOUT:2000}
+    # 默认资源限额：租户级覆盖优先生效（T-M1-03）
+    cpu-milli: ${OMNI_SANDBOX_CPU_MILLI:1000}
+    memory-mb: ${OMNI_SANDBOX_MEMORY_MB:2048}
+    disk-mb: ${OMNI_SANDBOX_DISK_MB:1024}
+    max-minutes: ${OMNI_SANDBOX_MAX_MINUTES:60}
+    # 空闲回收阈值（秒）与僵尸巡检间隔（毫秒）
+    idle-timeout-seconds: ${OMNI_SANDBOX_IDLE_SECONDS:1800}
+    reaper-interval-ms: ${OMNI_SANDBOX_REAPER_INTERVAL:60000}
+    # 单租户并发沙箱上限与异常重建上限
+    max-per-tenant: ${OMNI_SANDBOX_MAX_PER_TENANT:20}
+    max-recover: ${OMNI_SANDBOX_MAX_RECOVER:3}
+    # 出口网络策略：生产环境 block-private 必须为 true，防止沙箱内访问内网（T-M1-13）
+    block-private: ${OMNI_SANDBOX_BLOCK_PRIVATE:true}
+    allow-hosts: ${OMNI_SANDBOX_ALLOW_HOSTS:}
+    # 远程控制类端口黑名单（T-M1-14）
+    blocked-ports: ${OMNI_SANDBOX_BLOCKED_PORTS:3389,5900,22,445,139}
 
 management:
   endpoints:

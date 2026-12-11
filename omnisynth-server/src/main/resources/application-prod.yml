@@ -50,6 +50,9 @@ omnisynth:
     # 生产环境禁止访问私网 / 回环地址，防止 SSRF
     allow-private-hosts: ${OMNI_MCP_ALLOW_PRIVATE_HOSTS:false}
     allow-real-calls: ${OMNI_MCP_ALLOW_REAL:true}
+  sandbox:
+    # 生产环境沙箱禁止访问私网 / 回环地址（T-M1-13），仅白名单主机可出网
+    block-private: ${OMNI_SANDBOX_BLOCK_PRIVATE:true}
 
 logging:
   level:
