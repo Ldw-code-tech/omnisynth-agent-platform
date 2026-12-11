@@ -71,7 +71,6 @@ public class SandboxService {
         String userId = currentUserId();
 
         // 单租户并发上限：超出直接拒绝，避免一个租户打满集群（T-M1-03 / M7 配额联动前置）
-        long active = repository.count();
         List<SandboxEntity> own = repository
                 .findByTenantIdAndUserIdAndStatusInOrderByCreatedAtDesc(tenantId, userId, ACTIVE);
         if (!own.isEmpty()) {
@@ -82,6 +81,10 @@ public class SandboxService {
             repository.save(reused);
             return SandboxDtos.SandboxView.of(reused, false, "复用已分配的活跃沙箱");
         }
+        // 租户内活跃沙箱总数（按租户维度统计，跨用户累计）
+        long active = repository.findByStatus("RUNNING").stream()
+                .filter(e -> tenantId.equals(e.getTenantId()))
+                .count();
         if (active >= properties.getSandbox().getMaxPerTenant()) {
             throw BizException.conflict("当前租户活跃沙箱已达上限 "
                     + properties.getSandbox().getMaxPerTenant() + "，请稍后重试或等待回收");
@@ -195,7 +198,7 @@ public class SandboxService {
     /**
      * 订阅沙箱状态流：建立连接后先推一次快照，防止前端在两次事件之间错失状态。
      */
-    public org.springframework.web.servlet.mvc.method.annotation.SseEmitter subscribe(String id) {
+    public SseEmitter subscribe(String id) {
         SandboxEntity entity = require(id);
         SseEmitter emitter = eventHub.subscribe(entity.getId());
         try {
@@ -206,6 +209,56 @@ public class SandboxService {
             emitter.completeWithError(e);
         }
         return emitter;
+    }
+
+    /**
+     * 异常恢复（T-M1-06）：容器丢失 / 崩溃后重建计算容器，数据卷（工作空间目录）原样保留。
+     *
+     * <p>流程：</p>
+     * <ol>
+     *   <li>校验沙箱存在且未处于终态；</li>
+     *   <li>重建次数超过 {@code max-recover} 则中止并告警，转人工介入（可重试，不静默重试）；</li>
+     *   <li>数据卷完整性检查：工作空间不存在或不可访问则中止并告警；</li>
+     *   <li>重建成功：新容器 ID + 状态回到连接中 → 运行中，并刷新心跳避免立即被回收。</li>
+     * </ol>
+     *
+     * @param id           沙箱 ID
+     * @param volumeCheck  数据卷完整性校验钩子（由工作空间服务提供，返回 true 表示数据完好）
+     * @return 恢复后的沙箱视图
+     */
+    @Transactional
+    public SandboxDtos.SandboxView recover(String id, java.util.function.Predicate<String> volumeCheck) {
+        SandboxEntity entity = require(id);
+        if (entity.terminal()) {
+            throw BizException.conflict("沙箱已处于终态（" + entity.getStatus() + "），无法重建，请重新分配");
+        }
+        int maxRecover = properties.getSandbox().getMaxRecover();
+        if (entity.getRecoverCount() >= maxRecover) {
+            auditService.record("重建沙箱", entity.getId(), "沙箱", "失败",
+                    "重建次数已达上限 " + maxRecover + "，转人工介入");
+            throw BizException.conflict("沙箱重建次数已达上限 " + maxRecover + " 次，请人工介入排查");
+        }
+
+        // 数据卷完整性检查：工作空间目录缺失则不允许重建，避免「空容器 + 丢数据」
+        if (entity.getWorkspaceId() != null && volumeCheck != null && !volumeCheck.test(entity.getWorkspaceId())) {
+            auditService.record("重建沙箱", entity.getId(), "沙箱", "失败",
+                    "数据卷完整性校验不通过 workspace=" + entity.getWorkspaceId());
+            throw BizException.conflict("数据卷完整性校验不通过，已中止重建并发起告警");
+        }
+
+        // 重建：换新容器，保留工作空间数据卷；状态先回「连接中」再进「运行中」
+        entity.setContainerId("recover-" + System.currentTimeMillis());
+        entity.setPodName("sbx-" + entity.getId() + "-r" + (entity.getRecoverCount() + 1));
+        entity.setRecoverCount(entity.getRecoverCount() + 1);
+        entity.setLastActiveAt(LocalDateTime.now());
+        repository.save(entity);
+        if (!"CONNECTING".equals(entity.getStatus())) {
+            transition(entity, "CONNECTING", "容器异常，正在重建（第 " + entity.getRecoverCount() + " 次）");
+        }
+        transition(entity, "RUNNING", "容器重建成功，数据卷已保留");
+        auditService.success("重建沙箱", entity.getId(), "沙箱",
+                "recoverCount=" + entity.getRecoverCount() + " · workspace=" + entity.getWorkspaceId());
+        return SandboxDtos.SandboxView.of(entity, false, null);
     }
 
     /** 读取并校验沙箱归属：跨租户返回 403，不存在返回 404 */

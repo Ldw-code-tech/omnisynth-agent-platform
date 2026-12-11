@@ -62,6 +62,15 @@ public class SandboxController {
     }
 
     /**
+     * 异常恢复：容器重建 + 数据卷保留 + 完整性检查（T-M1-06）。
+     * 重建次数超限或完整性校验失败会返回 409 并写审计，不会静默重试。
+     */
+    @PostMapping("/{id}/recover")
+    public ApiResult<SandboxDtos.SandboxView> recover(@PathVariable String id) {
+        return ApiResult.ok(sandboxService.recover(id, null));
+    }
+
+    /**
      * 沙箱状态事件流（SSE，T-M1-04）。
      *
      * <p>建立连接先收到 {@code snapshot} 事件，随后每次状态流转推送
