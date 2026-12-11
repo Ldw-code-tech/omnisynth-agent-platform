@@ -40,6 +40,9 @@ const routes: RouteRecordRaw[] = [
       { path: 'square/workflows/:id', name: 'workflow-detail', component: () => import('@/views/square/WorkflowSquareDetailView.vue'), meta: { title: '工作流详情', module: 'square' } },
       { path: 'work', name: 'work', component: () => import('@/views/work/MyWorkView.vue'), meta: { title: '我的工作', module: 'work' } },
 
+      // 文件中心：工作空间目录浏览、上传下载、预览（M1 二期）
+      { path: 'workspace/files', name: 'file-center', component: () => import('@/views/workspace/FileCenterView.vue'), meta: { title: '文件中心', module: 'work' } },
+
       // 智能体调度中心：广场选人 → 项目协作 → 任务流转 → 工作流节点绑定
       { path: 'dispatch', name: 'dispatch', component: () => import('@/views/dispatch/DispatchListView.vue'), meta: { title: '智能体调度中心', module: 'dispatch' } },
       { path: 'dispatch/:id', name: 'dispatch-project', component: () => import('@/views/dispatch/DispatchProjectView.vue'), meta: { title: '调度项目台', module: 'dispatch' } },

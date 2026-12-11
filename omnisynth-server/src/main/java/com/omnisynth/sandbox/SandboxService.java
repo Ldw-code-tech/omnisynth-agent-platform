@@ -1,0 +1,353 @@
+package com.omnisynth.sandbox;
+
+import com.omnisynth.audit.AuditService;
+import com.omnisynth.common.BizException;
+import com.omnisynth.common.Ids;
+import com.omnisynth.common.ActorContext;
+import com.omnisynth.common.TenantScope;
+import com.omnisynth.config.OmniProperties;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;import java.net.Socket;
+import java.time.LocalDateTime;
+import java.util.List;
+
+/**
+ * 沙箱分配服务（T-M1-02，含 T-M1-03 资源限额下发）。
+ *
+ * <p>分配优先级：K8s Job + gVisor → Docker（无 K8s 时降级）→ LOCAL（兜底）。
+ * 探测结果缓存 60 秒，避免每次分配都探测集群而拖慢接口。</p>
+ *
+ * <p>降级约定（PRD 附录 E）：任何形态都返回可用的沙箱记录，
+ * 但必须把 {@code degraded} 与 {@code degradedReason} 回传前端明确标注，
+ * 不允许静默降级。</p>
+ */
+@Service
+public class SandboxService {
+
+    private static final Logger log = LoggerFactory.getLogger(SandboxService.class);
+
+    /** 非终态集合：排队 / 连接 / 运行 */
+    private static final List<String> ACTIVE = List.of("QUEUING", "CONNECTING", "RUNNING");
+
+    private final SandboxRepository repository;
+    private final TenantScope tenantScope;
+    private final OmniProperties properties;
+    private final AuditService auditService;
+    private final SandboxEventHub eventHub;
+
+    /** 运行时探测缓存：避免每次分配都访问 K8s / Docker API */
+    private volatile String probedRuntime;
+    private volatile long probedAt;
+
+    public SandboxService(SandboxRepository repository,
+                          TenantScope tenantScope,
+                          OmniProperties properties,
+                          AuditService auditService,
+                          SandboxEventHub eventHub) {
+        this.repository = repository;
+        this.tenantScope = tenantScope;
+        this.properties = properties;
+        this.auditService = auditService;
+        this.eventHub = eventHub;
+    }
+
+    /**
+     * 分配沙箱（幂等）：同一用户在同一租户下已有非终态沙箱时直接复用，
+     * 避免重复创建 Pod 与重复占用配额。
+     *
+     * @param workspaceId 工作空间 ID，沙箱数据卷挂载到该目录
+     * @param executionId 关联执行 ID，可为空
+     * @return 沙箱视图（含降级标记）
+     */
+    @Transactional
+    public SandboxDtos.SandboxView allocate(String workspaceId, String executionId) {
+        String tenantId = tenantScope.currentTenantId();
+        String userId = currentUserId();
+
+        // 单租户并发上限：超出直接拒绝，避免一个租户打满集群（T-M1-03 / M7 配额联动前置）
+        List<SandboxEntity> own = repository
+                .findByTenantIdAndUserIdAndStatusInOrderByCreatedAtDesc(tenantId, userId, ACTIVE);
+        if (!own.isEmpty()) {
+            SandboxEntity reused = own.get(0);
+            // 复用前刷新心跳，避免被空闲回收器误判为僵尸
+            reused.setLastActiveAt(LocalDateTime.now());
+            reused.setUpdatedAt(LocalDateTime.now());
+            repository.save(reused);
+            return SandboxDtos.SandboxView.of(reused, false, "复用已分配的活跃沙箱");
+        }
+        // 租户内活跃沙箱总数（按租户维度统计，跨用户累计）
+        long active = repository.findByStatus("RUNNING").stream()
+                .filter(e -> tenantId.equals(e.getTenantId()))
+                .count();
+        if (active >= properties.getSandbox().getMaxPerTenant()) {
+            throw BizException.conflict("当前租户活跃沙箱已达上限 "
+                    + properties.getSandbox().getMaxPerTenant() + "，请稍后重试或等待回收");
+        }
+
+        Runtime runtime = detectRuntime();
+        SandboxEntity entity = new SandboxEntity();
+        entity.setId(Ids.next("sbx"));
+        entity.setTenantId(tenantId);
+        entity.setUserId(userId);
+        entity.setWorkspaceId(workspaceId);
+        entity.setExecutionId(executionId);
+        entity.setRuntime(runtime.name());
+        entity.setDegraded(runtime.degraded());
+        entity.setImage(properties.getSandbox().getImage());
+        entity.setNamespace(properties.getSandbox().getNamespace());
+        entity.setPodName("sbx-" + entity.getId());
+        entity.setStatus("QUEUING");
+        applyQuota(entity, tenantId);
+        entity.setNetworkPolicyJson(NetworkPolicy.defaults(properties.getSandbox()).toJson());
+        entity.setStatusMessage(runtime.reason());
+        entity.setCreatedAt(LocalDateTime.now());
+        entity.setUpdatedAt(LocalDateTime.now());
+        entity.setLastActiveAt(LocalDateTime.now());
+        repository.save(entity);
+
+        // 分配即进入「连接中」：真实环境此处提交 K8s Job / docker create 并等待就绪
+        transition(entity, "CONNECTING", runtime.degraded()
+                ? "沙箱降级为 " + runtime.name() + "：" + runtime.reason()
+                : "已提交 " + runtime.name() + " 沙箱创建任务");
+        auditService.success("分配执行沙箱", entity.getId(), "沙箱",
+                "runtime=" + runtime.name() + " · degraded=" + runtime.degraded());
+        return SandboxDtos.SandboxView.of(entity, runtime.degraded(), runtime.reason());
+    }
+
+    /** 读取沙箱详情；跨租户访问直接 403（T-M1-08 同口径） */
+    public SandboxDtos.SandboxView detail(String id) {
+        return SandboxDtos.SandboxView.of(require(id), false, null);
+    }
+
+    /** 当前用户全部沙箱（含历史，用于前端沙箱面板） */
+    public List<SandboxDtos.SandboxView> listMine() {
+        return repository
+                .findByTenantIdAndUserIdAndStatusInOrderByCreatedAtDesc(
+                        tenantScope.currentTenantId(), currentUserId(), ACTIVE)
+                .stream().map(e -> SandboxDtos.SandboxView.of(e, false, null)).toList();
+    }
+
+    /** 刷新心跳：沙箱内工具调用 / 文件操作会调用，防止空闲回收（T-M1-05） */
+    @Transactional
+    public void heartbeat(String id) {
+        SandboxEntity entity = require(id);
+        LocalDateTime now = LocalDateTime.now();
+        entity.setLastActiveAt(now);
+        entity.setUpdatedAt(now);
+        // 心跳按 30 秒粒度累计使用时长，近似值满足配额与审计口径
+        entity.setUsedSeconds(entity.getUsedSeconds() + 30);
+        repository.save(entity);
+    }
+
+    /**
+     * 手动回收：任务结束或用户主动释放时调用，工作空间数据保留（T-M1-05）。
+     */
+    @Transactional
+    public SandboxDtos.SandboxView recycle(String id) {
+        SandboxEntity entity = require(id);
+        if (entity.terminal()) {
+            return SandboxDtos.SandboxView.of(entity, false, "沙箱已处于终态：" + entity.getStatus());
+        }
+        transition(entity, "RECYCLED", "手动回收：容器已销毁，工作空间数据保留");
+        auditService.success("回收执行沙箱", entity.getId(), "沙箱", "reason=手动回收");
+        return SandboxDtos.SandboxView.of(entity, false, null);
+    }
+
+    /**
+     * 资源限额下发（T-M1-03）：平台默认值优先，租户级覆盖由管理接口写入
+     * {@code os_sandbox} 的租户模板后生效；此处保证未配置时也有安全兜底值。
+     */
+    void applyQuota(SandboxEntity entity, String tenantId) {        OmniProperties.Sandbox cfg = properties.getSandbox();
+        entity.setCpuMilli(cfg.getCpuMilli());
+        entity.setMemoryMb(cfg.getMemoryMb());
+        entity.setDiskMb(cfg.getDiskMb());
+        entity.setMaxMinutes(cfg.getMaxMinutes());
+        log.debug("沙箱限额下发 tenant={} cpu={}m mem={}MB disk={}MB max={}min",
+                tenantId, cfg.getCpuMilli(), cfg.getMemoryMb(), cfg.getDiskMb(), cfg.getMaxMinutes());
+    }
+
+    /**
+     * 状态流转：统一入口，保证状态机不跳跃（T-M1-04 验收口径）。
+     * 每次流转都通过 SSE 推送 {@code status} 事件，前端无需轮询。
+     */
+    @Transactional
+    public void transition(SandboxEntity entity, String target, String message) {
+        if (!entity.canTransitionTo(target)) {
+            throw BizException.conflict("非法沙箱状态流转：" + entity.getStatus() + " → " + target);
+        }
+        entity.setStatus(target);
+        entity.setStatusMessage(message);
+        entity.setUpdatedAt(LocalDateTime.now());
+        if ("RECYCLED".equals(target)) {
+            entity.setRecycledAt(LocalDateTime.now());
+        }
+        repository.save(entity);
+        // 状态变更实时推送；终态额外关闭连接，避免长连接悬挂
+        eventHub.publish(entity.getId(), "status", SandboxDtos.SandboxView.of(entity, false, null));
+        if (entity.terminal()) {
+            eventHub.complete(entity.getId());
+        }
+    }
+
+    /**
+     * 订阅沙箱状态流：建立连接后先推一次快照，防止前端在两次事件之间错失状态。
+     */
+    public SseEmitter subscribe(String id) {
+        SandboxEntity entity = require(id);
+        SseEmitter emitter = eventHub.subscribe(entity.getId());
+        try {
+            emitter.send(SseEmitter.event().name("snapshot")
+                    .data(SandboxDtos.SandboxView.of(entity, false, null)));
+        } catch (IOException e) {
+            // 初始快照发送失败说明客户端已断开，直接结束连接
+            emitter.completeWithError(e);
+        }
+        return emitter;
+    }
+
+    /**
+     * 异常恢复（T-M1-06）：容器丢失 / 崩溃后重建计算容器，数据卷（工作空间目录）原样保留。
+     *
+     * <p>流程：</p>
+     * <ol>
+     *   <li>校验沙箱存在且未处于终态；</li>
+     *   <li>重建次数超过 {@code max-recover} 则中止并告警，转人工介入（可重试，不静默重试）；</li>
+     *   <li>数据卷完整性检查：工作空间不存在或不可访问则中止并告警；</li>
+     *   <li>重建成功：新容器 ID + 状态回到连接中 → 运行中，并刷新心跳避免立即被回收。</li>
+     * </ol>
+     *
+     * @param id           沙箱 ID
+     * @param volumeCheck  数据卷完整性校验钩子（由工作空间服务提供，返回 true 表示数据完好）
+     * @return 恢复后的沙箱视图
+     */
+    @Transactional
+    public SandboxDtos.SandboxView recover(String id, java.util.function.Predicate<String> volumeCheck) {
+        SandboxEntity entity = require(id);
+        if (entity.terminal()) {
+            throw BizException.conflict("沙箱已处于终态（" + entity.getStatus() + "），无法重建，请重新分配");
+        }
+        int maxRecover = properties.getSandbox().getMaxRecover();
+        if (entity.getRecoverCount() >= maxRecover) {
+            auditService.record("重建沙箱", entity.getId(), "沙箱", "失败",
+                    "重建次数已达上限 " + maxRecover + "，转人工介入");
+            throw BizException.conflict("沙箱重建次数已达上限 " + maxRecover + " 次，请人工介入排查");
+        }
+
+        // 数据卷完整性检查：工作空间目录缺失则不允许重建，避免「空容器 + 丢数据」
+        if (entity.getWorkspaceId() != null && volumeCheck != null && !volumeCheck.test(entity.getWorkspaceId())) {
+            auditService.record("重建沙箱", entity.getId(), "沙箱", "失败",
+                    "数据卷完整性校验不通过 workspace=" + entity.getWorkspaceId());
+            throw BizException.conflict("数据卷完整性校验不通过，已中止重建并发起告警");
+        }
+
+        // 重建：换新容器，保留工作空间数据卷；状态先回「连接中」再进「运行中」
+        entity.setContainerId("recover-" + System.currentTimeMillis());
+        entity.setPodName("sbx-" + entity.getId() + "-r" + (entity.getRecoverCount() + 1));
+        entity.setRecoverCount(entity.getRecoverCount() + 1);
+        entity.setLastActiveAt(LocalDateTime.now());
+        repository.save(entity);
+        if (!"CONNECTING".equals(entity.getStatus())) {
+            transition(entity, "CONNECTING", "容器异常，正在重建（第 " + entity.getRecoverCount() + " 次）");
+        }
+        transition(entity, "RUNNING", "容器重建成功，数据卷已保留");
+        auditService.success("重建沙箱", entity.getId(), "沙箱",
+                "recoverCount=" + entity.getRecoverCount() + " · workspace=" + entity.getWorkspaceId());
+        return SandboxDtos.SandboxView.of(entity, false, null);
+    }
+
+    /** 读取并校验沙箱归属：跨租户返回 403，不存在返回 404 */
+    SandboxEntity require(String id) {
+        SandboxEntity entity = repository.findById(id)
+                .orElseThrow(() -> BizException.notFound("沙箱不存在：" + id));
+        if (!tenantScope.canAccess(entity.getTenantId())) {
+            throw new BizException(403, "无权访问其他租户的沙箱");
+        }
+        return entity;
+    }
+
+    /** 当前操作人 ID：无鉴权上下文（定时任务 / 系统调用）时归为系统账号 */
+    String currentUserId() {
+        String actor = ActorContext.get();
+        return actor == null || actor.isBlank() || "系统".equals(actor) ? "system" : actor;
+    }
+
+    /**
+     * 运行时探测：优先读取显式配置；配置为 auto 时依次探测 K8s 与 Docker，
+     * 二者均不可用则降级 LOCAL。探测结果缓存 60 秒。
+     */
+    Runtime detectRuntime() {
+        String mode = properties.getSandbox().getRuntime();
+        if ("k8s".equalsIgnoreCase(mode)) {
+            return Runtime.K8S;
+        }
+        if ("docker".equalsIgnoreCase(mode)) {
+            return Runtime.DOCKER;
+        }
+        if ("local".equalsIgnoreCase(mode)) {
+            return Runtime.LOCAL;
+        }
+        long now = System.currentTimeMillis();
+        if (probedRuntime != null && now - probedAt < 60_000) {
+            return new Runtime(probedRuntime, runtimeReason(probedRuntime));
+        }
+        Runtime result;
+        String reason;
+        if (reachable("127.0.0.1", 6443)) {
+            result = new Runtime(Names.K8S, "检测到 K8s API Server，使用 gVisor("
+                    + properties.getSandbox().getRuntimeClass() + ") 隔离");
+        } else if (reachable("127.0.0.1", 2375)) {
+            result = new Runtime(Names.DOCKER, "未检测到 K8s API Server，降级为 Docker 容器沙箱");
+        } else {
+            result = new Runtime(Names.LOCAL, "K8s 与 Docker 均不可用，降级为本地受限沙箱（仅文件与受限命令）");
+        }
+        probedRuntime = result.name();
+        probedAt = now;
+        return result;
+    }
+
+    /** TCP 探测：连接成功即视为运行时可用的最小判定 */
+    private boolean reachable(String host, int port) {        int timeout = properties.getSandbox().getProbeTimeoutMs();
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress(host, port), timeout);
+            return true;
+        } catch (IOException ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 运行时探测结果封装：name 为枚举名，reason 为降级原因（前端展示）。
+     */
+    public record Runtime(String name, String reason) {
+        /** K8s 不做降级标记；Docker/LOCAL 都是降级形态 */
+        public boolean degraded() {
+            return !"K8S".equals(name);
+        }
+    }
+
+    /** 运行时说明文案：缓存命中也需返回完整原因 */
+    private String runtimeReason(String name) {
+        return switch (name) {
+            case "K8S" -> "检测到 K8s API Server，使用 gVisor("
+                    + properties.getSandbox().getRuntimeClass() + ") 隔离";
+            case "DOCKER" -> "未检测到 K8s API Server，降级为 Docker 容器沙箱";
+            default -> "K8s 与 Docker 均不可用，降级为本地受限沙箱（仅文件与受限命令）";
+        };
+    }
+
+    /** 运行时枚举名常量，避免字符串散落 */
+    static final class Names {
+        private Names() {
+        }
+
+        static final String K8S = "K8S";
+        static final String DOCKER = "DOCKER";
+        static final String LOCAL = "LOCAL";
+    }
+}

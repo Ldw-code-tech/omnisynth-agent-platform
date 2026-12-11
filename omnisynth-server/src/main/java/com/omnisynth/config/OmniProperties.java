@@ -18,6 +18,8 @@ public class OmniProperties {
     private final Llm llm = new Llm();
     private final Secret secret = new Secret();
     private final WeCom wecom = new WeCom();
+    private final Sandbox sandbox = new Sandbox();
+    private final Workspace workspace = new Workspace();
 
     public Auth getAuth() {
         return auth;
@@ -49,6 +51,14 @@ public class OmniProperties {
 
     public WeCom getWecom() {
         return wecom;
+    }
+
+    public Sandbox getSandbox() {
+        return sandbox;
+    }
+
+    public Workspace getWorkspace() {
+        return workspace;
     }
 
     /** 鉴权相关配置 */
@@ -597,6 +607,299 @@ public class OmniProperties {
             return corpId != null && !corpId.isBlank()
                     && agentId != null && !agentId.isBlank()
                     && secret != null && !secret.isBlank();
+        }
+    }
+
+    /**
+     * 执行沙箱配置（M1 / T-M1-02、T-M1-03、T-M1-13、T-M1-14）。
+     *
+     * <p>分配优先级：K8S（K8s Job + gVisor）→ DOCKER（无 K8s 时降级）→ LOCAL（兜底）。
+     * 资源限额以「平台默认值 + 租户覆盖」两层叠加：租户级覆盖在
+     * {@code os_system_setting} 扩展或管理接口中下发，未下发时使用此默认值。</p>
+     */
+    public static class Sandbox {
+        /** 运行时形态偏好：auto（自动探测）/ k8s / docker / local */
+        private String runtime = "auto";
+        /** K8s 命名空间 */
+        private String namespace = "omnisynth-sandbox";
+        /** 沙箱基础镜像 */
+        private String image = "omnisynth/sandbox-base:1.0";
+        /** gVisor runtimeClass 名称，Pod 通过 runtimeClassName 绑定 */
+        private String runtimeClass = "gvisor";
+        /** 探测 K8s 集群超时（毫秒），探测失败按降级处理 */
+        private int probeTimeoutMs = 2000;
+        /** 默认 CPU 限额（毫核） */
+        private int cpuMilli = 1000;
+        /** 默认内存限额（MB） */
+        private int memoryMb = 2048;
+        /** 默认磁盘限额（MB） */
+        private int diskMb = 1024;
+        /** 默认单次运行时长（分钟） */
+        private int maxMinutes = 60;
+        /** 空闲回收阈值（秒）：心跳超过该时长无更新即回收 */
+        private long idleTimeoutSeconds = 1800;
+        /** 僵尸巡检扫描间隔（毫秒） */
+        private long reaperIntervalMs = 60000;
+        /** 单租户并发沙箱上限（排队中超出则拒绝并提示） */
+        private int maxPerTenant = 20;
+        /** 异常重建最大次数，超过转人工介入 */
+        private int maxRecover = 3;
+        /** 出口网络策略：是否拦截私网 / 回环地址（生产必须 true） */
+        private boolean blockPrivate = true;
+        /** 出口白名单主机，逗号分隔，支持 *.example.com */
+        private String allowHosts = "";
+        /** 禁用端口黑名单（远程控制类），逗号分隔 */
+        private String blockedPorts = "3389,5900,22,445,139";
+
+        public String getRuntime() {
+            return runtime;
+        }
+
+        public void setRuntime(String runtime) {
+            this.runtime = runtime;
+        }
+
+        public String getNamespace() {
+            return namespace;
+        }
+
+        public void setNamespace(String namespace) {
+            this.namespace = namespace;
+        }
+
+        public String getImage() {
+            return image;
+        }
+
+        public void setImage(String image) {
+            this.image = image;
+        }
+
+        public String getRuntimeClass() {
+            return runtimeClass;
+        }
+
+        public void setRuntimeClass(String runtimeClass) {
+            this.runtimeClass = runtimeClass;
+        }
+
+        public int getProbeTimeoutMs() {
+            return probeTimeoutMs;
+        }
+
+        public void setProbeTimeoutMs(int probeTimeoutMs) {
+            this.probeTimeoutMs = probeTimeoutMs;
+        }
+
+        public int getCpuMilli() {
+            return cpuMilli;
+        }
+
+        public void setCpuMilli(int cpuMilli) {
+            this.cpuMilli = cpuMilli;
+        }
+
+        public int getMemoryMb() {
+            return memoryMb;
+        }
+
+        public void setMemoryMb(int memoryMb) {
+            this.memoryMb = memoryMb;
+        }
+
+        public int getDiskMb() {
+            return diskMb;
+        }
+
+        public void setDiskMb(int diskMb) {
+            this.diskMb = diskMb;
+        }
+
+        public int getMaxMinutes() {
+            return maxMinutes;
+        }
+
+        public void setMaxMinutes(int maxMinutes) {
+            this.maxMinutes = maxMinutes;
+        }
+
+        public long getIdleTimeoutSeconds() {
+            return idleTimeoutSeconds;
+        }
+
+        public void setIdleTimeoutSeconds(long idleTimeoutSeconds) {
+            this.idleTimeoutSeconds = idleTimeoutSeconds;
+        }
+
+        public long getReaperIntervalMs() {
+            return reaperIntervalMs;
+        }
+
+        public void setReaperIntervalMs(long reaperIntervalMs) {
+            this.reaperIntervalMs = reaperIntervalMs;
+        }
+
+        public int getMaxPerTenant() {
+            return maxPerTenant;
+        }
+
+        public void setMaxPerTenant(int maxPerTenant) {
+            this.maxPerTenant = maxPerTenant;
+        }
+
+        public int getMaxRecover() {
+            return maxRecover;
+        }
+
+        public void setMaxRecover(int maxRecover) {
+            this.maxRecover = maxRecover;
+        }
+
+        public boolean isBlockPrivate() {
+            return blockPrivate;
+        }
+
+        public void setBlockPrivate(boolean blockPrivate) {
+            this.blockPrivate = blockPrivate;
+        }
+
+        public String getAllowHosts() {
+            return allowHosts;
+        }
+
+        public void setAllowHosts(String allowHosts) {
+            this.allowHosts = allowHosts;
+        }
+
+        public String getBlockedPorts() {
+            return blockedPorts;
+        }
+
+        public void setBlockedPorts(String blockedPorts) {
+            this.blockedPorts = blockedPorts;
+        }
+    }
+
+    /**
+     * 工作空间文件中心配置（M1 / T-M1-07 ~ T-M1-12）。
+     *
+     * <p>存储后端二选一：</p>
+     * <ul>
+     *   <li>{@code minio}：S3 兼容对象存储，生产标准形态；</li>
+     *   <li>{@code local}：本地文件系统，未配置对象存储时降级（默认）。</li>
+     * </ul>
+     * 切换后端只需改 {@code backend}，业务代码通过 {@code WorkspaceStorage} 抽象不变。
+     */
+    public static class Workspace {
+        /** 存储后端：minio / local */
+        private String backend = "local";
+        /** 本地存储根目录（relative to 启动目录或绝对路径） */
+        private String localRoot = "data/workspace";
+        /** MinIO 服务地址 */
+        private String endpoint = "";
+        /** 访问密钥 */
+        private String accessKey = "";
+        /** 密钥 */
+        private String secretKey = "";
+        /** 桶名 */
+        private String bucket = "omnisynth-workspace";
+        /** 单文件大小上限（MB），超限直接拒绝（T-M1-08 校验） */
+        private int maxFileMb = 200;
+        /** 单次上传文件数上限 */
+        private int maxFilesPerUpload = 20;
+        /** 单文件预览内联返回的大小上限（MB），超过则要求下载否则分片加载 */
+        private int inlinePreviewMb = 5;
+        /** 默认工作空间配额（MB） */
+        private int defaultQuotaMb = 10240;
+        /** 是否允许创建默认空间之外的项目空间 */
+        private boolean projectSpaceEnabled = true;
+
+        public String getBackend() {
+            return backend;
+        }
+
+        public void setBackend(String backend) {
+            this.backend = backend;
+        }
+
+        public String getLocalRoot() {
+            return localRoot;
+        }
+
+        public void setLocalRoot(String localRoot) {
+            this.localRoot = localRoot;
+        }
+
+        public String getEndpoint() {
+            return endpoint;
+        }
+
+        public void setEndpoint(String endpoint) {
+            this.endpoint = endpoint;
+        }
+
+        public String getAccessKey() {
+            return accessKey;
+        }
+
+        public void setAccessKey(String accessKey) {
+            this.accessKey = accessKey;
+        }
+
+        public String getSecretKey() {
+            return secretKey;
+        }
+
+        public void setSecretKey(String secretKey) {
+            this.secretKey = secretKey;
+        }
+
+        public String getBucket() {
+            return bucket;
+        }
+
+        public void setBucket(String bucket) {
+            this.bucket = bucket;
+        }
+
+        public int getMaxFileMb() {
+            return maxFileMb;
+        }
+
+        public void setMaxFileMb(int maxFileMb) {
+            this.maxFileMb = maxFileMb;
+        }
+
+        public int getMaxFilesPerUpload() {
+            return maxFilesPerUpload;
+        }
+
+        public void setMaxFilesPerUpload(int maxFilesPerUpload) {
+            this.maxFilesPerUpload = maxFilesPerUpload;
+        }
+
+        public int getInlinePreviewMb() {
+            return inlinePreviewMb;
+        }
+
+        public void setInlinePreviewMb(int inlinePreviewMb) {
+            this.inlinePreviewMb = inlinePreviewMb;
+        }
+
+        public int getDefaultQuotaMb() {
+            return defaultQuotaMb;
+        }
+
+        public void setDefaultQuotaMb(int defaultQuotaMb) {
+            this.defaultQuotaMb = defaultQuotaMb;
+        }
+
+        public boolean isProjectSpaceEnabled() {
+            return projectSpaceEnabled;
+        }
+
+        public void setProjectSpaceEnabled(boolean projectSpaceEnabled) {
+            this.projectSpaceEnabled = projectSpaceEnabled;
         }
     }
 }
