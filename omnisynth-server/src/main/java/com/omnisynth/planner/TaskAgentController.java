@@ -18,14 +18,14 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * 通用任务智能体接口（T-M2-01 任务实体与状态机，入口骨架）。
+ * 通用任务智能体接口（M2）。
  *
  * <p>路径约定：{@code /api/v1/tasks}。</p>
  *
- * <p>本类在 T-M2-01 阶段只提供「任务创建 / 详情 / 列表」三件事，
- * 计划预览与干预（T-M2-03）、启动与断点续跑（T-M2-04 / 13）、
- * 分支（T-M2-12）、产物下载（T-M2-10）在后续任务中增量补齐，
- * 保证每个小任务独立可提交、可验证。</p>
+ * <p>已完成能力：任务创建与自动规划（T-M2-01 / 02）、计划预览与干预（T-M2-03）；
+ * 启动与断点续跑（T-M2-04 / 13）、步骤流 SSE（T-M2-06）、
+ * HITL 确认（T-M2-08）、产物下载（T-M2-10）、分支（T-M2-12）
+ * 在后续小任务中增量补齐，保证每个小任务独立可提交、可验证。</p>
  */
 @RestController
 @RequestMapping("/api/v1/tasks")
@@ -34,17 +34,20 @@ public class TaskAgentController {
     private final TaskStore taskStore;
     private final TaskViewAssembler assembler;
     private final PlannerService plannerService;
+    private final PlanEditor planEditor;
     private final WorkspaceService workspaceService;
     private final AuditService auditService;
 
     public TaskAgentController(TaskStore taskStore,
                                TaskViewAssembler assembler,
                                PlannerService plannerService,
+                               PlanEditor planEditor,
                                WorkspaceService workspaceService,
                                AuditService auditService) {
         this.taskStore = taskStore;
         this.assembler = assembler;
         this.plannerService = plannerService;
+        this.planEditor = planEditor;
         this.workspaceService = workspaceService;
         this.auditService = auditService;
     }
@@ -128,5 +131,37 @@ public class TaskAgentController {
     @GetMapping("/whoami")
     public ApiResult<String> whoami() {
         return ApiResult.ok(ActorContext.get());
+    }
+
+    /**
+     * 计划干预（T-M2-03）：修改 / 重排 / 确认。
+     *
+     * <p>三种动作共用一个入口，降低前端拼装成本；服务端按 action 分派并各自校验，
+     * 非法状态一律 409，参数问题一律 400。</p>
+     */
+    @PostMapping("/{taskId}/plan/edit")
+    public ApiResult<TaskDtos.TaskView> editPlan(@PathVariable String taskId,
+                                                 @RequestBody TaskDtos.PlanEditRequest request) {
+        ExecutionEntity task = taskStore.require(taskId);
+        planEditor.apply(task, request);
+        return ApiResult.ok(assembler.toView(taskStore.require(taskId)));
+    }
+
+    /**
+     * 取消任务（T-M2-01 状态机出口）。
+     *
+     * <p>取消后执行线程在下一个步骤边界感知并退出（执行器每步重读状态），
+     * 已完成的步骤结果保留，便于追溯。</p>
+     */
+    @PostMapping("/{taskId}/cancel")
+    public ApiResult<TaskDtos.TaskView> cancel(@PathVariable String taskId) {
+        ExecutionEntity task = taskStore.require(taskId);
+        if (TaskStatus.parse(task.getStatus()).terminal()) {
+            // 幂等：已结束的任务重复取消直接返回当前视图，不报错
+            return ApiResult.ok(assembler.toView(task));
+        }
+        taskStore.transition(task, TaskStatus.CANCELLED, "用户主动取消任务");
+        auditService.success("取消任务", taskId, "任务", "用户主动取消");
+        return ApiResult.ok(assembler.toView(taskStore.require(taskId)));
     }
 }

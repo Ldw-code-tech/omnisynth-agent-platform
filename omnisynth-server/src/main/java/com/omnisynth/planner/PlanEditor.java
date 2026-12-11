@@ -1,0 +1,233 @@
+package com.omnisynth.planner;
+
+import com.omnisynth.audit.AuditService;
+import com.omnisynth.common.BizException;
+import com.omnisynth.engine.ExecutionEntity;
+import com.omnisynth.engine.ExecutionNodeEntity;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 计划干预服务（T-M2-03）。
+ *
+ * <p>Planner 产出的计划默认是 <b>草稿</b>，用户必须显式确认后才会被执行。
+ * 本服务提供三类干预能力，全部只作用于草稿/已确认计划，不允许在执行中改动：</p>
+ * <ol>
+ *   <li><b>修改（UPDATE）</b>：整体覆盖步骤清单（改内容、改参数、加删步骤）；</li>
+ *   <li><b>重排（REORDER）</b>：只调整顺序，内容不变；</li>
+ *   <li><b>确认（CONFIRM）</b>：把关，确认后才能进入执行。</li>
+ * </ol>
+ *
+ * <h3>为什么要拦执行中的干预</h3>
+ * <p>执行器按 seq 顺序推进并实时写节点行；若中途允许重排，
+ * 「已完成第 3 步、新计划把第 3 步挪到第 1 位」会导致断点续跑语义全乱。
+ * 因此执行中只允许「暂停 → 改 → 再续跑」这条路径（T-M2-11 / T-M2-13）。</p>
+ */
+@Service
+public class PlanEditor {
+
+    private final TaskStore taskStore;
+    private final AuditService auditService;
+
+    public PlanEditor(TaskStore taskStore, AuditService auditService) {
+        this.taskStore = taskStore;
+        this.auditService = auditService;
+    }
+
+    /**
+     * 统一干预入口，按 {@code action} 分派。
+     *
+     * @throws BizException 400 参数非法 / 409 状态不允许
+     */
+    @Transactional
+    public TaskPlan apply(ExecutionEntity task, TaskDtos.PlanEditRequest request) {
+        if (request == null || request.action() == null || request.action().isBlank()) {
+            throw BizException.badRequest("请指定干预动作：UPDATE / REORDER / CONFIRM");
+        }
+        TaskPlan current = taskStore.readPlan(task)
+                .orElseThrow(() -> BizException.conflict("任务尚无计划，请先生成计划"));
+        String action = request.action().strip().toUpperCase();
+        TaskPlan next = switch (action) {
+            case "UPDATE" -> update(task, current, request);
+            case "REORDER" -> reorder(task, current, request);
+            case "CONFIRM" -> confirm(task, current, request);
+            default -> throw BizException.badRequest("不支持的干预动作：" + request.action());
+        };
+        return next;
+    }
+
+    /** 修改：用请求步骤整体覆盖，重新校验依赖与工具白名单 */
+    private TaskPlan update(ExecutionEntity task, TaskPlan current, TaskDtos.PlanEditRequest request) {
+        requireEditable(task);
+        List<TaskPlan.PlanStep> steps = request.steps();
+        if (steps == null || steps.isEmpty()) {
+            throw BizException.badRequest("修改计划时步骤不能为空；如需清空请重新规划");
+        }
+        if (steps.size() > current.stepsOrEmpty().size() + 20) {
+            throw BizException.badRequest("新增步骤过多，请分批修改或重新规划");
+        }
+        List<TaskPlan.PlanStep> normalized = normalize(steps);
+        TaskPlan next = new TaskPlan(current.goal(), summary(current, normalized),
+                current.version() + 1, normalized);
+        taskStore.savePlan(task, next);
+        // 改了计划必须重新确认：避免用户改完就自动跑起来
+        if (!PlanStatus.DRAFT.equals(task.getPlanStatus())) {
+            task.setPlanStatus(PlanStatus.DRAFT);
+            taskStore.save(task);
+        }
+        auditService.success("修改任务计划", task.getId(), "任务",
+                "第 " + next.version() + " 版 · " + normalized.size() + " 步"
+                        + (request.comment() == null ? "" : " · 备注：" + request.comment()));
+        return next;
+    }
+
+    /** 重排：按 order 重新排序，未列出的步骤按原顺序追加在后 */
+    private TaskPlan reorder(ExecutionEntity task, TaskPlan current, TaskDtos.PlanEditRequest request) {
+        requireEditable(task);
+        List<String> order = request.order();
+        if (order == null || order.isEmpty()) {
+            throw BizException.badRequest("重排计划时请提供目标顺序 order");
+        }
+        Map<String, TaskPlan.PlanStep> byId = new LinkedHashMap<>();
+        for (TaskPlan.PlanStep step : current.stepsOrEmpty()) {
+            byId.put(step.stepId(), step);
+        }
+        List<TaskPlan.PlanStep> sorted = new ArrayList<>();
+        for (String stepId : order) {
+            TaskPlan.PlanStep step = byId.remove(stepId);
+            if (step == null) {
+                throw BizException.badRequest("顺序中包含不存在的步骤：" + stepId);
+            }
+            sorted.add(step);
+        }
+        sorted.addAll(byId.values());
+        // 重排后依赖可能变成「依赖后面的步骤」，必须重新修剪，保持依赖只能指向更早步骤
+        List<TaskPlan.PlanStep> normalized = normalize(sorted);
+        TaskPlan next = new TaskPlan(current.goal(), current.summary(), current.version() + 1, normalized);
+        taskStore.savePlan(task, next);
+        if (!PlanStatus.DRAFT.equals(task.getPlanStatus())) {
+            task.setPlanStatus(PlanStatus.DRAFT);
+            taskStore.save(task);
+        }
+        auditService.success("重排任务计划", task.getId(), "任务",
+                "第 " + next.version() + " 版 · 新顺序：" + String.join(" → ",
+                        normalized.stream().map(TaskPlan.PlanStep::stepId).toList()));
+        return next;
+    }
+
+    /** 确认：草稿 → 已确认，这是「计划预览」到「可执行」的唯一闸门 */
+    private TaskPlan confirm(ExecutionEntity task, TaskPlan current, TaskDtos.PlanEditRequest request) {
+        if (!current.executable()) {
+            throw BizException.conflict("计划不完整，无法确认：请保证至少一步且步骤 ID 唯一");
+        }
+        PlanStatus.requireTransition(task.getPlanStatus(), PlanStatus.CONFIRMED);
+        task.setPlanStatus(PlanStatus.CONFIRMED);
+        taskStore.save(task);
+        auditService.success("确认任务计划", task.getId(), "任务",
+                "第 " + current.version() + " 版 · " + current.stepsOrEmpty().size() + " 步"
+                        + (request == null || request.comment() == null ? "" : " · 意见：" + request.comment()));
+        return current;
+    }
+
+    /** 可编辑守卫：只在草稿或已确认状态下允许改计划 */
+    private void requireEditable(ExecutionEntity task) {
+        String planStatus = task.getPlanStatus();
+        if (PlanStatus.EXECUTING.equals(planStatus)) {
+            throw BizException.conflict("任务执行中，请先暂停再修改计划");
+        }
+        if (TaskStatus.parse(task.getStatus()).terminal()) {
+            throw BizException.conflict("任务已结束，无法修改计划");
+        }
+    }
+
+    /**
+     * 规范化：剔除重复 stepId、校验 stepType、工具白名单、依赖只指向更早步骤。
+     *
+     * <p>与 PlannerService 的规范化口径保持一致，因为用户手改的计划同样可能
+     * 出现非法依赖或编造工具名。</p>
+     */
+    private List<TaskPlan.PlanStep> normalize(List<TaskPlan.PlanStep> steps) {
+        List<TaskPlan.PlanStep> result = new ArrayList<>();
+        Set<String> known = new LinkedHashSet<>();
+        int index = 0;
+        for (TaskPlan.PlanStep step : steps) {
+            index++;
+            if (step == null || step.title() == null || step.title().isBlank()) {
+                continue;
+            }
+            String stepId = step.stepId() == null || step.stepId().isBlank() ? "s" + index : step.stepId().strip();
+            if (!known.add(stepId)) {
+                stepId = "s" + index;
+                if (!known.add(stepId)) {
+                    continue;
+                }
+            }
+            String stepType = step.stepType();
+            if (stepType == null || stepType.isBlank()) {
+                stepType = TaskPlan.PlanStep.TYPE_MODEL;
+            }
+            String toolName = step.toolName();
+            if (TaskPlan.PlanStep.TYPE_TOOL.equals(stepType)) {
+                if (toolName == null || !PlannerService.BUILTIN_TOOLS.containsKey(toolName)) {
+                    // 工具步骤但工具非法：降级为模型生成，避免执行期必然失败
+                    stepType = TaskPlan.PlanStep.TYPE_MODEL;
+                    toolName = null;
+                }
+            } else {
+                toolName = null;
+            }
+            List<String> depends = new ArrayList<>();
+            for (String dep : step.dependsOnOrEmpty()) {
+                if (dep != null && known.contains(dep) && !dep.equals(stepId) && !depends.contains(dep)) {
+                    depends.add(dep);
+                }
+            }
+            result.add(new TaskPlan.PlanStep(stepId, step.title().strip(), step.detail(), stepType, toolName,
+                    step.toolArgs(), step.modelRef(), step.prompt(), step.knowledgeIdsOrEmpty(), depends,
+                    step.phase(), step.risky() || TaskPlan.PlanStep.TYPE_DELIVER.equals(stepType),
+                    Math.max(0, Math.min(step.retries(), 4))));
+        }
+        if (result.isEmpty()) {
+            throw BizException.badRequest("计划中没有一个合法步骤（需至少包含标题）");
+        }
+        return result;
+    }
+
+    /** 摘要：用户手改后不信任模型摘要，按步骤数重新生成一句 */
+    private String summary(TaskPlan current, List<TaskPlan.PlanStep> steps) {
+        String phases = steps.stream()
+                .map(TaskPlan.PlanStep::phase)
+                .filter(p -> p != null && !p.isBlank())
+                .distinct()
+                .reduce((a, b) -> a + " → " + b)
+                .orElse("");
+        return phases.isBlank() ? "共 " + steps.size() + " 步" : phases + "（共 " + steps.size() + " 步）";
+    }
+
+    /** 供执行器校验：所有依赖步骤是否已成功（断点续跑前置检查，T-M2-13） */
+    public List<String> unfinishedDependencies(List<ExecutionNodeEntity> nodes, String stepId) {
+        ExecutionNodeEntity self = nodes.stream()
+                .filter(n -> stepId.equals(n.getNodeId()))
+                .findFirst().orElse(null);
+        if (self == null) {
+            return List.of();
+        }
+        List<String> pending = new ArrayList<>();
+        for (String dep : TaskViewAssembler.splitDepends(self.getStepDependsOn())) {
+            ExecutionNodeEntity depNode = nodes.stream()
+                    .filter(n -> dep.equals(n.getNodeId()))
+                    .findFirst().orElse(null);
+            if (depNode == null || !"SUCCESS".equals(depNode.getStatus())) {
+                pending.add(dep);
+            }
+        }
+        return pending;
+    }
+}
