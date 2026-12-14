@@ -1,8 +1,11 @@
 package com.omnisynth.planner;
 
+import com.omnisynth.common.Ids;
 import com.omnisynth.engine.ExecutionEntity;
 import com.omnisynth.engine.ExecutionNodeEntity;
 import com.omnisynth.engine.ExecutionRepository;
+import com.omnisynth.engine.HitlTaskEntity;
+import com.omnisynth.engine.HitlTaskRepository;
 import com.omnisynth.planner.tools.ToolResult;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,12 +34,15 @@ public class TaskExecutionState {
     private final ExecutionRepository executionRepository;
     /** 步骤流推送器（T-M2-06）：每次落库后推一条事件，前端无需轮询 */
     private final TaskEventPublisher eventPublisher;
+    /** 人工确认待办仓储（T-M2-08）：与一期工作流共用同一张 os_hitl_task 表 */
+    private final HitlTaskRepository hitlTaskRepository;
 
     public TaskExecutionState(TaskStore taskStore, ExecutionRepository executionRepository,
-                              TaskEventPublisher eventPublisher) {
+                              TaskEventPublisher eventPublisher, HitlTaskRepository hitlTaskRepository) {
         this.taskStore = taskStore;
         this.executionRepository = executionRepository;
         this.eventPublisher = eventPublisher;
+        this.hitlTaskRepository = hitlTaskRepository;
     }
 
     /**
@@ -46,8 +52,8 @@ public class TaskExecutionState {
      * 由配置类显式声明 Bean，避免被其它组件误注入后绕过执行器的调用时序。</p>
      */
     public static TaskExecutionState of(TaskStore taskStore, ExecutionRepository executionRepository,
-                                        TaskEventPublisher eventPublisher) {
-        return new TaskExecutionState(taskStore, executionRepository, eventPublisher);
+                                        TaskEventPublisher eventPublisher, HitlTaskRepository hitlTaskRepository) {
+        return new TaskExecutionState(taskStore, executionRepository, eventPublisher, hitlTaskRepository);
     }
 
     /**
@@ -111,7 +117,7 @@ public class TaskExecutionState {
         ExecutionNodeEntity row = taskStore.node(taskId, stepId).orElseGet(() -> {
             // 计划同步时理论上已建行；这里兜底，防止用户在执行中手工加了步骤
             ExecutionNodeEntity created = new ExecutionNodeEntity();
-            created.setId(com.omnisynth.common.Ids.next("taskn"));
+            created.setId(Ids.next("taskn"));
             created.setExecutionId(taskId);
             created.setNodeId(stepId);
             return created;
@@ -181,10 +187,20 @@ public class TaskExecutionState {
     }
 
     /**
-     * 进入人工确认停点：步骤置 WAITING、任务置 WAITING_HITL 并记录挂起步骤。
+     * 进入人工确认停点：步骤置 WAITING、任务置 WAITING_HITL 并记录挂起步骤，
+     * 同时向 {@code os_hitl_task} 写入一条待办（T-M2-08），
+     * 让确认人能在一期「我的待确认」列表里看到并处理。
      *
-     * <p>三步写入放在同一事务里，避免出现「步骤等待但任务已失败」这类矛盾状态。
-     * 确认/驳回的处理在 T-M2-08 增量补齐。</p>
+     * <p>本方法做了四件事，放在同一事务里，避免出现「步骤等待但任务已失败」
+     * 或「待办已建但任务状态没变」这类矛盾状态：</p>
+     * <ol>
+     *   <li>节点行置 WAITING 并写入拦截原因；</li>
+     *   <li>任务主记录置 WAITING_HITL，记录挂起步骤与续跑位点；</li>
+     *   <li>写 HitlTaskEntity 待办（关联 executionId=taskId、nodeId=stepId）；</li>
+     *   <li>推送步骤流事件。</li>
+     * </ol>
+     *
+     * @param reason 拦截原因（即 HitlGate 给出的风险说明，直接展示给确认人）
      */
     @Transactional
     public void waitForHitl(String taskId, TaskPlan.PlanStep step, String reason) {
@@ -202,10 +218,72 @@ public class TaskExecutionState {
             // 续跑位点指向挂起步骤：确认后从这里继续
             task.setResumeSeq(row.getSeq());
             executionRepository.save(task);
+
+            // 待办落库（T-M2-08）：复用一期 os_hitl_task，文件名/表结构完全一致，
+            // 只是 executionId 存放任务 ID —— 任务本身就复用 os_execution 表，
+            // 因此语义天然一致，不会造成「待办指向不存在的执行」。
+            createHitlTask(task, step, reason);
         });
-        // 步骤流：前端据此弹出人工确认卡片（完整确认交互在 T-M2-08）
+        // 步骤流：前端据此弹出人工确认卡片
         eventPublisher.step(taskId, step.stepId(), "WAITING");
         eventPublisher.task(taskId, "等待人工确认：" + step.title());
+    }
+
+    /**
+     * 写入人工确认待办（T-M2-08）。
+     *
+     * <p>同一任务同一步骤只允许一条「待确认」记录：重复调用时直接复用已存在的
+     * 那条，避免用户刷新页面或重复启动产生多条重复待办。</p>
+     */
+    private void createHitlTask(ExecutionEntity task, TaskPlan.PlanStep step, String reason) {
+        if (hitlTaskRepository == null) {
+            return;
+        }
+        boolean exists = hitlTaskRepository
+                .findByExecutionIdAndNodeIdAndStatus(task.getId(), step.stepId(), "待确认")
+                .isPresent();
+        if (exists) {
+            return;
+        }
+        HitlTaskEntity hitl = new HitlTaskEntity();
+        hitl.setId(Ids.next("hitl"));
+        hitl.setExecutionId(task.getId());
+        hitl.setNodeId(step.stepId());
+        hitl.setTitle("人工确认：" + step.title());
+        // 任务没有「智能体名称」概念，用工作空间归属留空，靠 workflowName 承载任务目标
+        hitl.setAgentName("");
+        hitl.setWorkflowName(task.getGoal());
+        // 所有进入这里的步骤都属于外部可见或不可逆动作，统一按「高」风险处理
+        hitl.setRisk("高");
+        hitl.setApplicant(task.getInitiator());
+        hitl.setCreatedAt(LocalDateTime.now());
+        // 待办有效期与任务超时预算解耦，给确认人留 24 小时，避免任务因等待确认而先被超时闸杀掉
+        hitl.setDeadline(LocalDateTime.now().plusHours(24));
+        hitl.setPayload(payloadOf(step, reason));
+        hitl.setStatus("待确认");
+        hitlTaskRepository.save(hitl);
+    }
+
+    /**
+     * 待办载荷：确认人据此判断「这一步到底要做什么」。
+     *
+     * <p>刻意用纯文本拼接而不是 JSON：一期确认页按文本渲染，
+     * 保持格式一致才能让同一个页面同时展示工作流待办与任务待办。</p>
+     */
+    private String payloadOf(TaskPlan.PlanStep step, String reason) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("拦截原因：").append(reason == null ? "高风险动作" : reason).append('\n');
+        sb.append("步骤：").append(step.title()).append('\n');
+        if (step.stepType() != null) {
+            sb.append("类型：").append(step.stepType()).append('\n');
+        }
+        if (step.toolName() != null && !step.toolName().isBlank()) {
+            sb.append("工具：").append(step.toolName()).append('\n');
+        }
+        if (step.detail() != null && !step.detail().isBlank()) {
+            sb.append("说明：").append(step.detail()).append('\n');
+        }
+        return sb.toString().strip();
     }
 
     /** 任务主记录同步：已确认 / 已停止 */

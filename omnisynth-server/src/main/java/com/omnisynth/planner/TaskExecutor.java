@@ -6,6 +6,7 @@ import com.omnisynth.common.BizException;
 import com.omnisynth.engine.ExecutionEntity;
 import com.omnisynth.engine.ExecutionNodeEntity;
 import com.omnisynth.engine.ExecutionRepository;
+import com.omnisynth.engine.HitlGate;
 import com.omnisynth.knowledge.KnowledgeDtos;
 import com.omnisynth.knowledge.KnowledgeService;
 import com.omnisynth.model.ModelDtos;
@@ -82,6 +83,8 @@ public class TaskExecutor {
     private final TaskExecutionState state;
     /** 控制闸（T-M2-07）：步数 / Token / 超时三道闸的统一判定入口 */
     private final TaskBudgetGuard budgetGuard;
+    /** 人工确认闸（T-M14-06）：判定哪些动作必须先经人工确认 */
+    private final HitlGate hitlGate;
     private final BuiltinToolRegistry toolRegistry;
     private final ModelRouterService modelRouterService;
     private final KnowledgeService knowledgeService;
@@ -96,6 +99,7 @@ public class TaskExecutor {
                         TaskViewAssembler assembler,
                         TaskExecutionState state,
                         TaskBudgetGuard budgetGuard,
+                        HitlGate hitlGate,
                         BuiltinToolRegistry toolRegistry,
                         ModelRouterService modelRouterService,
                         KnowledgeService knowledgeService,
@@ -107,6 +111,7 @@ public class TaskExecutor {
         this.assembler = assembler;
         this.state = state;
         this.budgetGuard = budgetGuard;
+        this.hitlGate = hitlGate;
         this.toolRegistry = toolRegistry;
         this.modelRouterService = modelRouterService;
         this.knowledgeService = knowledgeService;
@@ -280,9 +285,10 @@ public class TaskExecutor {
         String taskId = ctx.taskId;
         String stepType = step.stepType() == null ? TaskPlan.PlanStep.TYPE_MODEL : step.stepType();
 
-        // 高风险 / 不可逆动作：执行前强制停在人工确认点（T-M2-08）
-        if (requiresHitl(step)) {
-            state.waitForHitl(taskId, step, "该步骤为高风险动作（" + riskLabel(step) + "），需要人工确认后继续");
+        // 高风险 / 外部发送 / 不可逆动作：执行前强制停在人工确认点（T-M14-06 + T-M2-08）
+        HitlGate.RiskVerdict risk = evaluateRisk(step);
+        if (risk.hitlRequired()) {
+            state.waitForHitl(taskId, step, risk.reason());
             return true;
         }
 
@@ -451,23 +457,19 @@ public class TaskExecutor {
      * 辅助
      * ============================================================ */
 
-    /** 高风险判定：计划标记 risky，或工具本身声明不可逆 */
-    private boolean requiresHitl(TaskPlan.PlanStep step) {
-        if (step.risky()) {
-            return true;
-        }
+    /**
+     * 高风险判定（T-M14-06 + T-M2-08）。
+     *
+     * <p>判定统一走 {@link HitlGate}：计划标记、工具不可逆、工具名属外部发送、
+     * 参数含外部发送字段，任一命中都要求人工确认。此前的实现只看两个条件，
+     * 会漏掉「名字叫 mail_send 但没标 irreversible」这类对外动作。</p>
+     */
+    private HitlGate.RiskVerdict evaluateRisk(TaskPlan.PlanStep step) {
+        boolean irreversible = false;
         if (TaskPlan.PlanStep.TYPE_TOOL.equals(step.stepType()) && step.toolName() != null) {
-            return toolRegistry.get(step.toolName()).map(BuiltinTool::irreversible).orElse(false);
+            irreversible = toolRegistry.get(step.toolName()).map(BuiltinTool::irreversible).orElse(false);
         }
-        return false;
-    }
-
-    /** 风险描述：给人工确认卡片展示「为什么拦下来」 */
-    private String riskLabel(TaskPlan.PlanStep step) {
-        if (step.risky()) {
-            return "计划标记为高风险";
-        }
-        return step.toolName() == null ? "不可逆动作" : "工具 " + step.toolName() + " 属不可逆动作";
+        return hitlGate.evaluate(step, irreversible, step.toolArgs());
     }
 
     /** 依赖校验：返回尚未成功的依赖步骤 ID */

@@ -230,4 +230,62 @@ public class PlanEditor {
         }
         return pending;
     }
+
+    /* ============================================================
+     * 人工确认决策（T-M2-08）
+     * ============================================================ */
+
+    /**
+     * 人工确认「通过」：把挂起步骤置为成功，任务回到 RUNNING 等待执行器续跑。
+     *
+     * <p>为什么把步骤直接置成功而不是重新执行：这个步骤本身是「需要人确认才放行」
+     * 的动作，人工点通过就已经完成了它的语义 —— 放行决策已由人做出。
+     * 真正的对外动作如果还需要执行，应把它拆成确认步骤之后的下一个步骤。</p>
+     *
+     * <p>注意这里不启动执行线程：启停由 Controller 决定，
+     * 保证「状态落库」与「线程调度」两步职责清晰、可以分别测试。</p>
+     */
+    @Transactional
+    public void markHitlApproved(ExecutionEntity task, String stepId, String opinion) {
+        ExecutionNodeEntity row = taskStore.node(task.getId(), stepId)
+                .orElseThrow(() -> BizException.conflict("待确认步骤已不存在，无法放行：" + stepId));
+        row.setStatus("SUCCESS");
+        row.setOutputJson("人工确认通过" + (opinion == null || opinion.isBlank() ? "" : "：" + opinion));
+        row.setErrorMessage(null);
+        row.setFinishedAt(java.time.LocalDateTime.now());
+        taskStore.nodeRepository().save(row);
+        // 清理挂起标记：步骤已放行，任务从该步之后继续
+        task.setStatus(TaskStatus.RUNNING.name());
+        task.setPlanStatus(PlanStatus.EXECUTING);
+        task.setHitlNodeId(null);
+        task.setHitlApproved(true);
+        task.setHitlOpinion(opinion);
+        task.setCurrentNodeLabel(null);
+        taskStore.save(task);
+    }
+
+    /**
+     * 人工确认「驳回」：挂起步骤记失败，任务终止为已取消。
+     *
+     * <p>驳回不是系统故障，而是用户的主动决策，所以状态用 CANCELLED 而不是 FAILED ——
+     * 前者在列表中代表「人决定不做了」，后者代表「出错了」，两者运维含义完全不同。
+     * 驳回意见写入 stop_reason，前端能看到是谁因为什么驳回的。</p>
+     */
+    @Transactional
+    public void markHitlRejected(ExecutionEntity task, String stepId, String opinion) {
+        ExecutionNodeEntity row = taskStore.node(task.getId(), stepId)
+                .orElseThrow(() -> BizException.conflict("待确认步骤已不存在，无法驳回：" + stepId));
+        String reason = "人工确认驳回" + (opinion == null || opinion.isBlank() ? "" : "：" + opinion);
+        row.setStatus("FAILED");
+        row.setErrorMessage(reason);
+        row.setFinishedAt(java.time.LocalDateTime.now());
+        taskStore.nodeRepository().save(row);
+        task.setStatus(TaskStatus.CANCELLED.name());
+        task.setHitlApproved(false);
+        task.setHitlOpinion(opinion);
+        task.setHitlNodeId(null);
+        task.setStopReason(reason);
+        task.setFinishedAt(java.time.LocalDateTime.now());
+        taskStore.save(task);
+    }
 }

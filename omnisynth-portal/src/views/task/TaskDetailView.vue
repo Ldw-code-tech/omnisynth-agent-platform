@@ -28,6 +28,27 @@
       </div>
     </div>
 
+    <!-- 人工确认卡片（T-M2-08）：高风险 / 外部发送动作必须人工放行 -->
+    <div v-if="canDecideHitl" class="hitl-card">
+      <div class="hitl-head">
+        <span class="hitl-badge">需人工确认</span>
+        <strong>{{ hitlStepTitle }}</strong>
+      </div>
+      <p class="hitl-reason">{{ hitlReason }}</p>
+      <p class="hitl-tip">
+        通过后该步骤记为已放行并从下一步继续；驳回则立即终止任务，下游步骤不再执行。
+      </p>
+      <a-input
+        v-model="hitlOpinion"
+        placeholder="填写确认意见（可选，驳回时建议说明原因）"
+        allow-clear
+      />
+      <div class="hitl-acts">
+        <a-button type="primary" :loading="acting" @click="decideHitl(true)">通过并继续</a-button>
+        <a-button status="danger" :loading="acting" @click="decideHitl(false)">驳回并终止</a-button>
+      </div>
+    </div>
+
     <!-- 概览：进度 / 步骤 / Token / 耗时 -->
     <div class="stats">
       <div class="stat-card">
@@ -184,6 +205,23 @@ function formatElapsed(seconds: number) {
   const s = total % 60
   return m > 0 ? `${m} 分 ${s} 秒` : `${s} 秒`
 }
+
+/** 确认意见草稿（T-M2-08） */
+const hitlOpinion = ref('')
+
+/** 是否处于待人工确认状态：仅当任务停在 WAITING_HITL 且记录了挂起步骤 */
+const canDecideHitl = computed(
+  () => task.value?.status === 'WAITING_HITL' && !!task.value?.hitlStepId
+)
+
+/** 挂起步骤的标题与拦截原因：从步骤列表里按 stepId 反查 */
+const hitlStep = computed(() =>
+  task.value?.steps?.find((s: TaskStepView) => s.stepId === task.value?.hitlStepId)
+)
+const hitlStepTitle = computed(() => hitlStep.value?.title || task.value?.hitlStepId || '高风险步骤')
+const hitlReason = computed(
+  () => hitlStep.value?.errorMessage || task.value?.currentNodeLabel || '该步骤属高风险或外部发送动作，需要人工确认后继续'
+)
 
 /** SSE 连接状态：open 已连上 / closed 已结束 / idle 未连接 */
 const streamState = ref<'idle' | 'open' | 'closed'>('idle')
@@ -388,6 +426,26 @@ async function cancelTask() {
   }
 }
 
+/** 人工确认（T-M2-08）：通过则续跑，驳回则终止 */
+async function decideHitl(approved: boolean) {
+  acting.value = true
+  try {
+    task.value = await taskApi.decideHitl(taskId.value, approved, hitlOpinion.value)
+    if (approved) {
+      Message.success('已确认通过，任务从下一步继续执行')
+      // 续跑后会重新产生步骤事件，重连以接收后续推送
+      reconnect()
+    } else {
+      Message.success('已驳回，任务已终止')
+    }
+    hitlOpinion.value = ''
+  } catch (e) {
+    Message.error((e as Error).message || '提交确认结论失败')
+  } finally {
+    acting.value = false
+  }
+}
+
 function back() {
   router.push({ name: 'task-list' })
 }
@@ -470,6 +528,31 @@ onBeforeUnmount(disconnect)
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+/* 人工确认卡片（T-M2-08）：橙黄警示色，与普通信息卡明显区分，避免误点放行 */
+.hitl-card {
+  background: #fffbf0;
+  border: 1px solid #ffd591;
+  border-left: 4px solid #fa8c16;
+  border-radius: 12px;
+  padding: 16px 18px;
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.hitl-head { display: flex; align-items: center; gap: 10px; }
+.hitl-badge {
+  background: #fa8c16;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+.hitl-reason { margin: 0; color: #ad4e00; font-weight: 500; }
+.hitl-tip { margin: 0; color: var(--ink-3); font-size: 12px; line-height: 1.7; }
+.hitl-acts { display: flex; gap: 10px; }
+
 .stat-card { background: #fff; border: 1px solid #e8edf4; border-radius: 12px; padding: 14px 16px; box-shadow: 0 2px 10px rgba(31, 56, 88, .04); }
 .stat-card .k { font-size: 13px; color: var(--ink-3); }
 .stat-card .v { font-size: 24px; font-weight: 700; margin: 6px 0 4px; }

@@ -2368,5 +2368,18 @@ export const taskApi = {
   /** 控制闸快照（T-M2-07）：实时额度，用于触顶前预警 */
   budget(taskId: string) {
     return request<TaskBudgetView>(`/v1/tasks/${encodeURIComponent(taskId)}/budget`)
+  },
+
+  /**
+   * 人工确认决策（T-M2-08）。
+   *
+   * @param approved true 通过并续跑；false 驳回并终止任务
+   * @param opinion  确认意见（可选，驳回时建议说明原因）
+   */
+  decideHitl(taskId: string, approved: boolean, opinion?: string) {
+    return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}/hitl`, {
+      method: 'POST',
+      body: { approved, opinion: opinion || '' }
+    })
   }
 }

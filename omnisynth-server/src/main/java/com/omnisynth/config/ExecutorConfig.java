@@ -41,8 +41,10 @@ public class ExecutorConfig {
     public com.omnisynth.planner.TaskExecutionState taskExecutionState(
             com.omnisynth.planner.TaskStore taskStore,
             com.omnisynth.engine.ExecutionRepository executionRepository,
-            com.omnisynth.planner.TaskEventPublisher eventPublisher) {
-        return com.omnisynth.planner.TaskExecutionState.of(taskStore, executionRepository, eventPublisher);
+            com.omnisynth.planner.TaskEventPublisher eventPublisher,
+            com.omnisynth.engine.HitlTaskRepository hitlTaskRepository) {
+        return com.omnisynth.planner.TaskExecutionState.of(
+                taskStore, executionRepository, eventPublisher, hitlTaskRepository);
     }
 
     /**

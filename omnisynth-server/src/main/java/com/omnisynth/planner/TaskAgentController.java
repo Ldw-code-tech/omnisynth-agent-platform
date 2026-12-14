@@ -5,6 +5,7 @@ import com.omnisynth.common.ActorContext;
 import com.omnisynth.common.ApiResult;
 import com.omnisynth.common.BizException;
 import com.omnisynth.engine.ExecutionEntity;
+import com.omnisynth.engine.HitlTaskRepository;
 import com.omnisynth.workspace.WorkspaceDtos;
 import com.omnisynth.workspace.WorkspaceService;
 import org.springframework.http.MediaType;
@@ -43,6 +44,8 @@ public class TaskAgentController {
     private final TaskEventPublisher eventPublisher;
     /** 控制闸（T-M2-07）：预算快照查询入口 */
     private final TaskBudgetGuard budgetGuard;
+    /** 人工确认待办（T-M2-08）：决策时同步待办状态 */
+    private final HitlTaskRepository hitlTaskRepository;
 
     public TaskAgentController(TaskStore taskStore,
                                TaskViewAssembler assembler,
@@ -52,7 +55,8 @@ public class TaskAgentController {
                                WorkspaceService workspaceService,
                                AuditService auditService,
                                TaskEventPublisher eventPublisher,
-                               TaskBudgetGuard budgetGuard) {
+                               TaskBudgetGuard budgetGuard,
+                               HitlTaskRepository hitlTaskRepository) {
         this.taskStore = taskStore;
         this.assembler = assembler;
         this.plannerService = plannerService;
@@ -62,6 +66,7 @@ public class TaskAgentController {
         this.auditService = auditService;
         this.eventPublisher = eventPublisher;
         this.budgetGuard = budgetGuard;
+        this.hitlTaskRepository = hitlTaskRepository;
     }
 
     /**
@@ -215,6 +220,57 @@ public class TaskAgentController {
         auditService.success("取消任务", taskId, "任务", "用户主动取消");
         // 步骤流：取消是终态，推完终态事件即关闭连接（执行线程在下一步边界自行退出）
         eventPublisher.done(taskId, "用户主动取消任务");
+        return ApiResult.ok(assembler.toView(taskStore.require(taskId)));
+    }
+
+    /**
+     * 人工确认决策（T-M2-08）：高风险步骤的唯一放行通道。
+     *
+     * <p>通过：把挂起步骤置成功并从该步续跑（续跑位点已由 waitForHitl 记好）；
+     * 驳回：任务终止为已取消，下游步骤全部跳过，不留「半截执行」。</p>
+     *
+     * <p>并发安全：决策前重读任务确认仍处于 WAITING_HITL。
+     * 若两人同时点通过，第二个人会收到 409 而不是重复启动执行线程。</p>
+     */
+    @PostMapping("/{taskId}/hitl")
+    public ApiResult<TaskDtos.TaskView> decideHitl(@PathVariable String taskId,
+                                                   @RequestBody(required = false) TaskDtos.TaskHitlDecision decision) {
+        ExecutionEntity task = taskStore.require(taskId);
+        if (!TaskStatus.WAITING_HITL.name().equals(task.getStatus())) {
+            throw BizException.conflict("任务当前不在待确认状态，无法提交决策");
+        }
+        String stepId = task.getHitlNodeId();
+        if (stepId == null || stepId.isBlank()) {
+            throw BizException.conflict("任务未记录待确认步骤，请刷新后重试");
+        }
+        boolean approved = decision != null && decision.approved();
+        String opinion = decision == null || decision.opinion() == null ? "" : decision.opinion().strip();
+
+        // 同步更新待办状态：确认人在「我的待确认」列表点的按钮，与该接口共用同一条记录
+        hitlTaskRepository.findByExecutionIdAndNodeIdAndStatus(taskId, stepId, "待确认")
+                .ifPresent(hitl -> {
+                    hitl.setStatus(approved ? "已确认" : "已驳回");
+                    hitl.setOpinion(opinion);
+                    hitl.setDecidedBy(ActorContext.get());
+                    hitl.setDecidedAt(java.time.LocalDateTime.now());
+                    hitlTaskRepository.save(hitl);
+                });
+
+        if (!approved) {
+            // 驳回：挂起步骤记失败，任务终止为已取消（用户主动决策，不是系统故障）
+            planEditor.markHitlRejected(task, stepId, opinion);
+            auditService.success("人工确认驳回", taskId, "任务",
+                    "步骤 " + stepId + (opinion.isBlank() ? "" : " · 意见：" + opinion));
+            eventPublisher.done(taskId, "人工确认驳回" + (opinion.isBlank() ? "" : "：" + opinion));
+            return ApiResult.ok(assembler.toView(taskStore.require(taskId)));
+        }
+
+        // 通过：挂起步骤置成功，清理挂起标记后从该步续跑
+        planEditor.markHitlApproved(task, stepId, opinion);
+        auditService.success("人工确认通过", taskId, "任务",
+                "步骤 " + stepId + (opinion.isBlank() ? "" : " · 意见：" + opinion));
+        // fromSeq 传 null 走执行器自动推断：续跑位点就是挂起步骤的序号
+        taskExecutor.start(taskId, null);
         return ApiResult.ok(assembler.toView(taskStore.require(taskId)));
     }
 }
