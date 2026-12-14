@@ -168,6 +168,22 @@ public class WorkspaceService {
      */
     @Transactional
     public WorkspaceDtos.FileView upload(String workspaceId, String rawPath, String fileName, byte[] content) {
+        return upload(workspaceId, rawPath, fileName, content, "UPLOAD", null);
+    }
+
+    /**
+     * 上传文件并显式指定来源。
+     *
+     * <p>来源用于「文件从哪来」的追溯：用户手动上传为 {@code UPLOAD}，
+     * 任务执行期自动落盘为 {@code TASK_OUTPUT} 并记录所属任务 ID。
+     * 此前任务交付复用普通上传，产物来源一律显示 UPLOAD，导致交付物无法回溯到任务。</p>
+     *
+     * @param source    来源标识，空则按 UPLOAD 处理
+     * @param sourceRef 来源引用（如任务 ID），无则传 null
+     */
+    @Transactional
+    public WorkspaceDtos.FileView upload(String workspaceId, String rawPath, String fileName,
+                                        byte[] content, String source, String sourceRef) {
         WorkspaceEntity workspace = requireWorkspace(workspaceId);
         paths.validateSize(content.length);
         String dir = paths.normalize(rawPath);
@@ -193,7 +209,8 @@ public class WorkspaceService {
 
         WorkspaceFileEntity entity = buildFile(workspace, fileId, dir, name, fullPath, ext,
                 content.length, key, checksum);
-        entity.setSource("UPLOAD");
+        entity.setSource(source == null || source.isBlank() ? "UPLOAD" : source);
+        entity.setSourceRef(sourceRef);
         fileRepository.save(entity);
         touch(workspace, (int) Math.min(sizeMb, Integer.MAX_VALUE), 1, storage.name());
         // 文件写入代表用户活跃：刷新挂载该空间的沙箱心跳，避免被空闲回收

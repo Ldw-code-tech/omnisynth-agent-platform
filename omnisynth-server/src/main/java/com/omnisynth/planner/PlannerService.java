@@ -95,11 +95,13 @@ public class PlannerService {
         // 规划步数上限 = min(控制闸最大步数, 规划器硬上限)，保证计划不会一出生就越界
         int stepLimit = Math.min(budget.maxSteps(), MAX_PLAN_STEPS);
 
+        // 输出预算要覆盖推理模型的思考链：思考内容同样计入 max_tokens，
+        // 预算不足会让 JSON 计划被截断，表现为「模型未输出可执行的结构化步骤计划」
         ModelDtos.ChatResult result = modelRouterService.chat(
                 modelRef,
                 systemPrompt(stepLimit),
                 userPrompt(task.getGoal()),
-                List.of(), 0, 0.2, 4000);
+                List.of(), 0, 0.2, 8000);
 
         // Token 计量：规划消耗同样计入任务预算（T-M2-07 口径：任务全链路的模型消耗都算）
         long tokens = result.usage() == null ? 0 : result.usage().totalTokens();
@@ -397,22 +399,52 @@ public class PlannerService {
         if (args == null || args.isEmpty()) {
             return false;
         }
-        if (!"code_run".equals(toolName)) {
-            // 其余内置工具只要求有入参，具体参数校验由工具自身在调用时给出明确报错
-            return true;
-        }
+        // 这些参数必须是真实的路径/命令，混入自然语言说明就必然执行失败
         Object code = args.getOrDefault("code", args.get("command"));
-        String script = code == null ? "" : String.valueOf(code).strip();
+        if ("code_run".equals(toolName)) {
+            return isExecutableScript(code);
+        }
+        if ("file_read".equals(toolName) || "file_write".equals(toolName)) {
+            return isRealPath(args.get("path"));
+        }
+        // 其余内置工具只要求有入参，具体参数校验由工具自身在调用时给出明确报错
+        return true;
+    }
+
+    /** 判断入参是否为可直接执行的脚本（不含中文等自然语言描述） */
+    private boolean isExecutableScript(Object value) {
+        String script = value == null ? "" : String.valueOf(value).strip();
         if (script.isEmpty()) {
             return false;
         }
-        // 伪脚本识别：出现中文字符说明混入了自然语言描述，不是可直接执行的命令
-        for (int i = 0; i < script.length(); i++) {
-            if (Character.UnicodeScript.of(script.charAt(i)) == Character.UnicodeScript.HAN) {
-                return false;
+        return !containsHan(script);
+    }
+
+    /**
+     * 判断入参是否为真实路径。
+     *
+     * <p>模型常把「要读哪个文件」写成说明性文字填进 path，例如
+     * {@code /（s1 清单中的检查记录文件路径，逐个读取）}。这类值交给文件系统
+     * 只会得到「文件不存在」，因此规划阶段就降级，避免白跑一步。</p>
+     */
+    private boolean isRealPath(Object value) {
+        String path = value == null ? "" : String.valueOf(value).strip();
+        if (path.isEmpty() || containsHan(path)) {
+            return false;
+        }
+        // 含通配符、省略号或多路径描述的都不是单一可读路径
+        return !path.contains("*") && !path.contains("…") && !path.contains("...")
+                && !path.contains(",") && !path.contains("；");
+    }
+
+    /** 是否含中文字符（自然语言说明的判定依据） */
+    private boolean containsHan(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (Character.UnicodeScript.of(text.charAt(i)) == Character.UnicodeScript.HAN) {
+                return true;
             }
         }
-        return true;
+        return false;
     }
 
     /** 重试次数夹紧到 0~4：过多重试只会浪费预算 */

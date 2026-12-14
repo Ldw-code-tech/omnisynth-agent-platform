@@ -520,8 +520,11 @@ public class TaskExecutor {
         String system = "你是任务执行助手，正在完成自主规划任务中的第「" + step.title() + "」步。"
                 + "请直接输出这一步的成果，不要输出与任务无关的解释。";
         try {
+            // 输出预算需覆盖「推理模型」的思考链：DeepSeek V4.1 等启用深度思考的模型，
+            // 思考内容同样计入 max_tokens，预算过小时 content 会被截断为空，
+            // 步骤虽标记成功却把空产物传给下游，导致后续报告全是空白占位符。
             ModelDtos.ChatResult result = modelRouterService.chat(
-                    step.modelRef(), system, rendered, step.knowledgeIdsOrEmpty(), 5, 0.3, 2000);
+                    step.modelRef(), system, rendered, step.knowledgeIdsOrEmpty(), 5, 0.3, 8000);
             long tokens = result.usage() == null ? 0 : result.usage().totalTokens();
             ExecutionEntity fresh = taskStore.require(ctx.taskId);
             state.addTokens(fresh, tokens);
@@ -536,6 +539,13 @@ public class TaskExecutor {
             }
 
             String content = result.content() == null ? "" : result.content().strip();
+            if (content.isEmpty()) {
+                // 空产物绝不能当成功写库：下游步骤会据「上游有输出」继续推进，
+                // 最终交付一份全是占位符的报告，且失败点被推到很远的地方难以定位。
+                String hint = result.thinking() == null || result.thinking().isBlank()
+                        ? "模型未返回内容" : "模型仅返回思考过程，正文被截断";
+                throw ToolException.retryable("模型步骤产出为空（" + hint + "），请重试或调高输出预算");
+            }
             return ToolResult.of(content, List.of(),
                     Map.of("model", result.modelName() == null ? "" : result.modelName(), "tokens", tokens));
         } catch (BizException e) {
