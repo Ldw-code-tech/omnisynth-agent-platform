@@ -177,6 +177,8 @@ public class TaskExecutor {
 
         // 先同步落库为 EXECUTING：保证前端「点执行」的响应里就能看到状态变化
         state.markExecuting(taskId, resumeSeq);
+        // 新线程起跑即清掉上一轮留下的「请停止」标记，否则本轮会在第一个检查点直接退出
+        cancelFlags.remove(taskId);
         String actor = ActorContext.get();
         ExecutionEntity fresh = taskStore.require(taskId);
 
@@ -216,9 +218,15 @@ public class TaskExecutor {
         cancelFlags.add(taskId);
     }
 
-    /** 是否已被要求停止（执行线程在步骤边界消费该标记） */
+    /**
+     * 是否已被要求停止。
+     *
+     * <p>只读不移除：旧线程可能在多处检查点反复判定，若首次检查就把标记消费掉，
+     * 后面的检查点会以为「没被叫停」而继续把任务收口成终态。
+     * 标记由新线程在 {@code start} 时清空。</p>
+     */
     private boolean cancelled(String taskId) {
-        return cancelFlags.remove(taskId);
+        return cancelFlags.contains(taskId);
     }
 
     /**
@@ -270,6 +278,7 @@ public class TaskExecutor {
                 // ②' 幂等：已成功的步骤不再执行。续跑位点是「按 seq 推出来的」，
                 //     人工确认通过等路径无法保证位点与节点状态严格一致；
                 //     这里以节点真实状态兜底，避免「已经 SUCCESS 的步骤被再跑一遍」。
+                //     必须在「高风险 → 等确认」之前生效，否则放行过的 risky 步骤会再挂一次确认。
                 ExecutionNodeEntity existing = taskStore.node(taskId, step.stepId()).orElse(null);
                 if (existing != null && "SUCCESS".equals(existing.getStatus())) {
                     continue;
@@ -299,10 +308,10 @@ public class TaskExecutor {
 
                 // ⑤ 执行该步
                 state.currentStep(taskId, step.title());
-                // 注意：executeStep 返回 true 有两种语义 —— 高风险步骤暂停等确认，
-                // 或失败后已升级为人工决策（节点 FAILED）。此前两种情况都直接 return，
-                // 导致「降级全部失败」之后任务主状态永远停在 WAITING_HITL 无人推进。
-                // 这里改为按任务主状态区分：真在等确认才退出，否则带失败结论继续收口。
+                // executeStep 返回 true 表示「本步让主循环停下」，有两种成因：
+                //   a) 高风险步骤已停在 WAITING_HITL 等确认 —— 应原地退出，等放行后续跑；
+                //   b) 重试与降级都没挽回，节点已 FAILED —— 应带失败结论收口。
+                // 旧实现把两者都当成「暂停等确认」直接 return，任务因此永远停在执行中。
                 boolean paused = executeStep(ctx, step, outputs);
                 if (paused) {
                     ExecutionEntity after = taskStore.find(taskId).orElse(null);
@@ -386,6 +395,12 @@ public class TaskExecutor {
             state.waitForHitl(taskId, step, risk.reason());
             return true;
         }
+        // 已因人工确认放行而成功的步骤不再执行：放行接口会同时启动新线程，
+        // 旧线程若正好走到这里，会把这步重跑一遍并覆盖人工结论。
+        if (state.succeeded(taskId, step.stepId())) {
+            log.info("步骤已被人工放行，跳过重复执行：taskId={} stepId={}", taskId, step.stepId());
+            return false;
+        }
 
         state.startNode(taskId, step.stepId(), step.title());
         ToolResult result;
@@ -398,6 +413,8 @@ public class TaskExecutor {
             throw e;
         } catch (RuntimeException e) {
             // 执行失败（ToolException 也是 RuntimeException）：先落 FAILED，再走「重试 → 降级」链路
+            // 注意节点此时可能已是 SUCCESS（高风险步骤刚被人工放行，旧线程才跑回来看到异常），
+            // failNode 内部会保护已成功节点，不会把放行结果改回失败。
             state.failNode(taskId, step.stepId(), lastFailure(e), 0);
             StepOutcome outcome = handleFailure(ctx, step, stepType, outputs, e);
             if (outcome == null) {
@@ -451,6 +468,26 @@ public class TaskExecutor {
     private record RetryOutcome(StepOutcome succeeded, String lastMessage) {
     }
 
+    /**
+     * 该步骤是否还值得继续重试。
+     *
+     * <p>返回 false 的两种情况：节点已 SUCCESS（人工放行把挂起步骤直接置成功），
+     * 或任务主状态已不在执行中（用户取消、任务收口）。
+     * 二者任一成立时继续重试都是有害的：前者会覆盖人工结论，后者会写出终态之后的数据。</p>
+     */
+    private boolean stillExecutable(String taskId, String stepId) {
+        if (cancelled(taskId)) {
+            return false;
+        }
+        if ("SUCCESS".equals(taskStore.node(taskId, stepId)
+                .map(ExecutionNodeEntity::getStatus).orElse(null))) {
+            return false;
+        }
+        return taskStore.find(taskId)
+                .map(t -> TaskStatus.RUNNING.name().equals(t.getStatus()))
+                .orElse(false);
+    }
+
     /** 取失败原因文案：ToolException 优先，其余退回异常消息 */
     private String lastFailure(RuntimeException error) {
         if (error == null) {
@@ -481,6 +518,11 @@ public class TaskExecutor {
                 Thread.currentThread().interrupt();
                 state.failNode(ctx.taskId, step.stepId(), "执行被中断", i - 1);
                 throw BizException.conflict("任务执行被中断");
+            }
+            // 休眠期间任务可能已被人工放行（挂起步骤直接置成功）或被叫停：
+            // 此时重试只会把「人工已放行的结果」覆盖掉，必须立刻收手。
+            if (!stillExecutable(ctx.taskId, step.stepId())) {
+                throw BizException.conflict("步骤已被人工放行或任务已停止，不再重试");
             }
             try {
                 ToolResult result = dispatch(ctx, step, stepType, outputs);

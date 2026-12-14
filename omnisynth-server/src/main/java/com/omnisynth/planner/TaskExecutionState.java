@@ -108,6 +108,15 @@ public class TaskExecutionState {
     }
 
     /**
+     * 该步骤是否已成功。人工确认放行会把挂起步骤直接置 SUCCESS，
+     * 执行线程据此判断「是否还应执行这一步」。
+     */
+    public boolean succeeded(String taskId, String stepId) {
+        return "SUCCESS".equals(taskStore.node(taskId, stepId)
+                .map(ExecutionNodeEntity::getStatus).orElse(null));
+    }
+
+    /**
      * 把步骤置为执行中：分配节点行 ID（若是首次执行）、刷新开始时间。
      *
      * @return 真正落库的节点行（可能带新分配的 id）
@@ -142,6 +151,10 @@ public class TaskExecutionState {
     public ExecutionNodeEntity succeedNode(String taskId, String stepId, ToolResult result, int retryCount) {
         ExecutionNodeEntity row = requireRow(taskId, stepId);
         row.setStatus("SUCCESS");
+        if (row.getErrorMessage() != null && row.getErrorMessage().contains("计划已标记为高风险步骤")) {
+            // 高风险拦截原因只属于「等待确认」阶段，成功后保留会让人误以为这步失败了
+            row.setErrorMessage(null);
+        }
         row.setRetryCount(retryCount);
         row.setOutputJson(result.summary());
         row.setArtifactsJson(toJson(result.artifacts()));
