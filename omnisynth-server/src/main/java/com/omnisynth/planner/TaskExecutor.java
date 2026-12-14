@@ -101,6 +101,14 @@ public class TaskExecutor {
      * 没有这个标记时两条线程会并发写同一批节点行，把已成功的步骤改成失败。</p>
      */
     private final java.util.Set<String> cancelFlags = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /**
+     * 正在跑的任务 ID：本进程内真实持有执行线程的任务。
+     *
+     * <p>数据库里的 {@code plan_status=EXECUTING} 只是「曾经启动过」的痕迹，
+     * 线程可能已经退出（异常、重启）。判断「请勿重复启动」必须以这张内存表为准，
+     * 否则残留状态会把任务永久锁死。</p>
+     */
+    private final java.util.Set<String> activeTasks = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     public TaskExecutor(TaskStore taskStore,
                         TaskViewAssembler assembler,
@@ -150,7 +158,13 @@ public class TaskExecutor {
         if (PlanStatus.DRAFT.equals(task.getPlanStatus())) {
             throw BizException.conflict("计划尚未确认，请先确认计划后再执行");
         }
-        if (PlanStatus.EXECUTING.equals(task.getPlanStatus()) && TaskStatus.RUNNING.name().equals(task.getStatus())) {
+        // 真·重复启动判定：必须「状态为执行中」且「本进程确有一条线程在跑」。
+        // 只看 planStatus=EXECUTING 会把已经没有任何线程的任务永久锁死——
+        // 例如放行后线程意外退出、进程重启后状态残留在 EXECUTING，
+        // 此时用户再点执行只会一直拿到 409，任务永远收不了口。
+        if (PlanStatus.EXECUTING.equals(task.getPlanStatus())
+                && TaskStatus.RUNNING.name().equals(task.getStatus())
+                && activeTasks.contains(taskId)) {
             throw BizException.conflict("任务正在执行中，请勿重复启动");
         }
         // 断点续跑（T-M2-13）：被取消的任务允许恢复执行，其余终态（成功/失败）仍拒绝重启。
@@ -183,6 +197,7 @@ public class TaskExecutor {
         ExecutionEntity fresh = taskStore.require(taskId);
 
         // 后台推进：用任务发起人身份运行，审计与配额归属才正确
+        activeTasks.add(taskId);
         enginePool.execute(() -> {
             ActorContext.set(actor);
             try {
@@ -191,6 +206,7 @@ public class TaskExecutor {
                 log.error("任务执行线程异常退出，taskId={}", taskId, e);
                 failSafe(taskId, "执行线程异常：" + e.getMessage());
             } finally {
+                activeTasks.remove(taskId);
                 ActorContext.clear();
             }
         });

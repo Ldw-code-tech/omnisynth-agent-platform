@@ -291,8 +291,11 @@ public class PlanEditor {
             taskStore.nodeRepository().save(row);
         }
         // 清理挂起标记：步骤已放行，任务从该步之后继续
+        // 计划状态必须回到 CONFIRMED：放行后紧接着调用 TaskExecutor.start 续跑，
+        // 而 start 的守卫是「planStatus=EXECUTING 且 status=RUNNING 即视为重复启动」。
+        // 这里若继续保留 EXECUTING，续跑会被 409 拒掉，任务就永远停在 RUNNING。
         task.setStatus(TaskStatus.RUNNING.name());
-        task.setPlanStatus(PlanStatus.EXECUTING);
+        task.setPlanStatus(PlanStatus.CONFIRMED);
         task.setHitlNodeId(null);
         task.setHitlApproved(true);
         task.setHitlOpinion(opinion);
