@@ -1529,6 +1529,28 @@ export const api = {
     return toMessage(row)
   },
 
+  /**
+   * 语音转写（T-M5-04）。
+   *
+   * <p>服务端未配置 ASR 时返回 {@code degraded=true}，前端据此回退浏览器识别。</p>
+   */
+  async chatAsr(file: File): Promise<{ text: string | null; provider: string; degraded: boolean; message: string | null }> {
+    const form = new FormData()
+    form.append('file', file)
+    return request('/v1/chat/asr', { method: 'POST', body: form }, 60000)
+  },
+
+  /** 输入约束（T-M5-05）：单文件上限、文件数上限与允许类型 */
+  async chatInputLimits(): Promise<{
+    maxBytes: number
+    maxFiles: number
+    allowedImageTypes: string[]
+    allowedFileTypes: string[]
+    maxParts: number
+  }> {
+    return request('/v1/chat/input-limits')
+  },
+
   /* ============ 模型 Token 计量与成本 ============ */
   async modelUsage(): Promise<ModelUsageView[]> {
     return request<ModelUsageView[]>('/v1/models/usage')

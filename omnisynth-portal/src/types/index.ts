@@ -552,6 +552,31 @@ export interface ChatMessage {
   feedback?: 'up' | 'down' | ''
   /** 点踩原因 */
   feedbackText?: string
+  /** 多模态内容片段（T-M5-01）：图片 / 文件 / 语音；纯文本消息为空 */
+  parts?: ChatContentPart[]
+}
+
+/**
+ * 多模态内容片段（T-M5-01）。
+ *
+ * <p>与服务端 {@code ChatDtos.ContentPart} 字段一一对应，
+ * {@code url} 在工作空间附件里是下载地址，本地选择时是 blob 预览地址。</p>
+ */
+export interface ChatContentPart {
+  /** text / image / file / audio */
+  type: 'text' | 'image' | 'file' | 'audio'
+  /** 文本片段内容，或对附件的一句说明 */
+  text?: string | null
+  /** 可访问地址（图片 / 音频预览与下载） */
+  url?: string | null
+  /** 原始文件名 */
+  name?: string | null
+  /** MIME 类型 */
+  mimeType?: string | null
+  /** 字节数 */
+  size?: number | null
+  /** 附件在工作空间内的路径 */
+  workspacePath?: string | null
 }
 
 /** 我的工作：会话 */

@@ -32,8 +32,25 @@ public class ChatMessageEntity {
     @Column(nullable = false, length = 12)
     private String role;
 
+    /**
+     * 纯文本内容（存量字段，保留不动）。
+     *
+     * <p>多模态消息（T-M5-01）在此只存「文本部分」，图片、文件、语音的结构化描述
+     * 放在 {@link #partsJson} 里。这样一期存量消息零迁移即可正常读，
+     * 二期新消息即使落到老前端也至少能看到文字。</p>
+     */
     @Column(columnDefinition = "TEXT")
     private String content;
+
+    /**
+     * 多模态内容数组（T-M5-01），存 JSON，形如：
+     * {@code [{"type":"text","text":"..."},{"type":"image","url":"/api/v1/workspace/..."}]}。
+     *
+     * <p>为 {@code null} 或空表示「纯文本消息」，前端按 {@link #content} 渲染即可，
+     * 因此存量数据无需回填（数据一体验收口径）。</p>
+     */
+    @Column(columnDefinition = "TEXT")
+    private String partsJson;
 
     private int tokens;
 

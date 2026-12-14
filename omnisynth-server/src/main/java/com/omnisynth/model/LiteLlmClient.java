@@ -15,9 +15,11 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
@@ -133,9 +135,7 @@ public class LiteLlmClient {
         try {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("model", modelRef(model));
-            body.put("messages", messages.stream()
-                    .map(item -> Map.of("role", item.role(), "content", item.content()))
-                    .toList());
+            body.put("messages", toWireMessages(messages));
             body.put("temperature", temperature == null ? properties.getLlm().getTemperature() : temperature);
             body.put("max_tokens", maxTokens == null ? properties.getLlm().getMaxTokens() : maxTokens);
             body.put("stream", true);
@@ -379,9 +379,7 @@ public class LiteLlmClient {
         try {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("model", modelRef(model));
-            body.put("messages", messages.stream()
-                    .map(item -> Map.of("role", item.role(), "content", item.content()))
-                    .toList());
+            body.put("messages", toWireMessages(messages));
             body.put("temperature", temperature == null ? properties.getLlm().getTemperature() : temperature);
             body.put("max_tokens", maxTokens == null ? properties.getLlm().getMaxTokens() : maxTokens);
             body.put("stream", false);
@@ -505,6 +503,51 @@ public class LiteLlmClient {
         return model.getModelId() == null || model.getModelId().isBlank()
                 ? model.getName() : model.getModelId();
     }
+
+    /**
+     * 把内部消息转成上游 wire 格式（T-M5-01 多模态）。
+     *
+     * <p>纯文本消息保持 {@code content} 为字符串，行为与一期完全一致；
+     * 带图片标记的消息切成 OpenAI 视觉格式的 content 数组：</p>
+     * <pre>
+     * content: [
+     *   {"type":"text","text":"..."},
+     *   {"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}
+     * ]
+     * </pre>
+     *
+     * <p>标记由 {@code MultimodalComposer} 注入（见其 IMAGE_MARKER 常量），
+     * 这样所有既有调用方（工作流、任务、调试台）无需改动。</p>
+     */
+    private List<Map<String, Object>> toWireMessages(List<ModelDtos.ChatMessage> messages) {
+        List<Map<String, Object>> wire = new ArrayList<>(messages.size());
+        for (ModelDtos.ChatMessage item : messages) {
+            String content = item.content() == null ? "" : item.content();
+            int marker = content.indexOf(IMAGE_MARKER);
+            if (marker < 0) {
+                wire.add(Map.of("role", item.role(), "content", content));
+                continue;
+            }
+            // 标记之前是正文，之后是 data URL 列表
+            String text = content.substring(0, marker).trim();
+            String imagePart = content.substring(marker + IMAGE_MARKER.length());
+            List<Map<String, Object>> parts = new ArrayList<>();
+            if (!text.isEmpty()) {
+                parts.add(Map.of("type", "text", "text", text));
+            }
+            for (String url : imagePart.split(Pattern.quote(IMAGE_SEPARATOR))) {
+                if (!url.isBlank()) {
+                    parts.add(Map.of("type", "image_url", "image_url", Map.of("url", url.trim())));
+                }
+            }
+            wire.add(Map.of("role", item.role(), "content", parts));
+        }
+        return wire;
+    }
+
+    /** 与 {@code MultimodalComposer} 保持一致的图片标记（此处置一份，避免 model 包反向依赖 chat 包） */
+    private static final String IMAGE_MARKER = "\u0000IMAGES\u0000";
+    private static final String IMAGE_SEPARATOR = "\u0000|\u0000";
 
     private String joinUrl(String base, String path) {
         String normalized = base == null ? "" : base.trim();
