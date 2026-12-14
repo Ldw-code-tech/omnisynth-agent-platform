@@ -52,6 +52,10 @@ public class TaskAgentController {
     private final HitlTaskRepository hitlTaskRepository;
     /** 产物交付（T-M2-10）：汇总产物清单、一键交付与下载 */
     private final TaskArtifactService artifactService;
+    /** 阶段重跑（T-M2-11）：同一任务内编辑后重跑当前阶段，产物覆盖原文件 */
+    private final TaskRerunService rerunService;
+    /** 任务分支（T-M2-12）：派生分支并继承记忆与工作空间 */
+    private final TaskBranchService branchService;
 
     public TaskAgentController(TaskStore taskStore,
                                TaskViewAssembler assembler,
@@ -63,7 +67,9 @@ public class TaskAgentController {
                                TaskEventPublisher eventPublisher,
                                TaskBudgetGuard budgetGuard,
                                HitlTaskRepository hitlTaskRepository,
-                               TaskArtifactService artifactService) {
+                               TaskArtifactService artifactService,
+                               TaskRerunService rerunService,
+                               TaskBranchService branchService) {
         this.taskStore = taskStore;
         this.assembler = assembler;
         this.plannerService = plannerService;
@@ -75,6 +81,8 @@ public class TaskAgentController {
         this.budgetGuard = budgetGuard;
         this.hitlTaskRepository = hitlTaskRepository;
         this.artifactService = artifactService;
+        this.rerunService = rerunService;
+        this.branchService = branchService;
     }
 
     /**
@@ -279,6 +287,49 @@ public class TaskAgentController {
                 "步骤 " + stepId + (opinion.isBlank() ? "" : " · 意见：" + opinion));
         // fromSeq 传 null 走执行器自动推断：续跑位点就是挂起步骤的序号
         taskExecutor.start(taskId, null);
+        return ApiResult.ok(assembler.toView(taskStore.require(taskId)));
+    }
+
+    /* ============================================================
+     * 任务分支与血缘（T-M2-12）
+     * ============================================================ */
+
+    /**
+     * 从当前任务派生分支（T-M2-12）。
+     *
+     * <p>分叉点之前的成功步骤连同产物一起继承，下游步骤由用户自由改方向；
+     * 分支复用父任务工作空间，因此继承的产物路径可直接读取。</p>
+     */
+    @PostMapping("/{taskId}/branch")
+    public ApiResult<TaskDtos.TaskView> branch(@PathVariable String taskId,
+                                               @RequestBody(required = false) TaskDtos.BranchTaskRequest request) {
+        ExecutionEntity parent = taskStore.require(taskId);
+        ExecutionEntity child = branchService.branch(parent, request);
+        return ApiResult.ok(assembler.toView(taskStore.require(child.getId())));
+    }
+
+    /** 分支血缘（T-M2-12）：列出该任务派生出的全部分支 */
+    @GetMapping("/{taskId}/branches")
+    public ApiResult<List<TaskDtos.BranchView>> branches(@PathVariable String taskId) {
+        ExecutionEntity parent = taskStore.require(taskId);
+        return ApiResult.ok(branchService.descendants(parent));
+    }
+
+    /* ============================================================
+     * 任务编辑：阶段重跑（T-M2-11）
+     * ============================================================ */
+
+    /**
+     * 重跑指定阶段（T-M2-11）：把该阶段及其下游步骤回滚为待执行，前面的成功步骤保留。
+     *
+     * <p>回滚后任务回到可执行态，用户点「开始执行」即从该阶段续跑；
+     * 交付步骤重写同一路径文件时走工作空间覆盖语义，因此不会产生重复产物。</p>
+     */
+    @PostMapping("/{taskId}/rerun")
+    public ApiResult<TaskDtos.TaskView> rerun(@PathVariable String taskId,
+                                              @RequestBody TaskDtos.RerunStageRequest request) {
+        ExecutionEntity task = taskStore.require(taskId);
+        rerunService.rerunStage(task, request);
         return ApiResult.ok(assembler.toView(taskStore.require(taskId)));
     }
 

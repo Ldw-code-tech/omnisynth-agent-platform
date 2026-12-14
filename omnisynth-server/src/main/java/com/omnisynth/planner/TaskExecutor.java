@@ -146,11 +146,22 @@ public class TaskExecutor {
         if (PlanStatus.EXECUTING.equals(task.getPlanStatus()) && TaskStatus.RUNNING.name().equals(task.getStatus())) {
             throw BizException.conflict("任务正在执行中，请勿重复启动");
         }
-        if (TaskStatus.parse(task.getStatus()).terminal()) {
-            throw BizException.conflict("任务已结束（" + TaskStatus.parse(task.getStatus()).text()
-                    + "），请重新发起任务或从失败处派生分支");
+        // 断点续跑（T-M2-13）：被取消的任务允许恢复执行，其余终态（成功/失败）仍拒绝重启。
+        // 失败任务应走「阶段重跑」（T-M2-11），成功的任务没有续跑意义。
+        TaskStatus current = TaskStatus.parse(task.getStatus());
+        // 恢复标记：用于审计与 SSE 文案，必须在改写状态之前确定
+        boolean resumed = TaskStatus.CANCELLED == current;
+        if (resumed) {
+            task.setStatus(TaskStatus.RUNNING.name());
+            task.setStopReason(null);
+            task.setFinishedAt(null);
+            task.setDurationMs(0L);
+            taskStore.save(task);
+            log.info("恢复已取消的任务（断点续跑）：taskId={}", taskId);
+        } else if (current.terminal()) {
+            throw BizException.conflict("任务已结束（" + current.text()
+                    + "），请重新发起任务、重跑指定阶段或从失败处派生分支");
         }
-
         int resumeSeq = fromSeq != null && fromSeq > 0 ? fromSeq : nextResumeSeq(task, plan);
         TaskBudget budget = assembler.readBudget(task);
         // 控制闸预检（T-M2-07）：步数 / Token / 超时任一触顶即拒绝启动，并写明是哪一闸
@@ -174,8 +185,11 @@ public class TaskExecutor {
             }
         });
         auditService.success("启动任务", taskId, "任务",
-                "从第 " + resumeSeq + " 步开始 · 共 " + plan.stepsOrEmpty().size() + " 步 · 操作人 " + actor);
-        eventPublisher.task(taskId, "任务已启动，从第 " + resumeSeq + " 步开始执行");
+                "从第 " + resumeSeq + " 步开始 · 共 " + plan.stepsOrEmpty().size() + " 步 · 操作人 " + actor
+                        + (resumed ? " · 断点续跑" : ""));
+        eventPublisher.task(taskId, resumed
+                ? "任务已恢复，从第 " + resumeSeq + " 步继续执行（已完成的步骤不会重复执行）"
+                : "任务已启动，从第 " + resumeSeq + " 步开始执行（已完成的步骤不会重复执行）");
         return assembler.toView(taskStore.require(taskId));
     }
 
@@ -679,14 +693,24 @@ public class TaskExecutor {
     }
 
     /** 断点续跑位点：取第一个未成功的步骤序号；全部成功时从头开始（重新执行场景） */
+    /**
+     * 推断断点续跑位点（T-M2-13）：返回第一个「未成功且未跳过」节点的序号。
+     *
+     * <p>步骤按 seq 升序推进，第一个未成功步骤之前的步骤必然全部成功，
+     * 因此它自己就是最合理的续跑起点；全部完成时返回 1，由上层决定是否拒绝启动。</p>
+     */
     private int nextResumeSeq(ExecutionEntity task, TaskPlan plan) {
         List<ExecutionNodeEntity> rows = taskStore.nodes(task.getId());
+        int maxSeq = 0;
         for (ExecutionNodeEntity row : rows) {
+            maxSeq = Math.max(maxSeq, row.getSeq());
             if (!"SUCCESS".equals(row.getStatus()) && !"SKIPPED".equals(row.getStatus())) {
                 return Math.max(1, row.getSeq());
             }
         }
-        return 1;
+        // 所有节点都已完成：续跑位点指向计划末尾之后（计划步数 + 1），
+        // 保证主循环不会因为「resumeSeq 回落到 1」而把已成功的步骤全部重跑。
+        return maxSeq + 1;
     }
 
     /** 兜底失败收口：执行线程异常时也必须把任务置为 FAILED，禁止停在 RUNNING */

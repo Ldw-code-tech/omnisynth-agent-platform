@@ -24,6 +24,8 @@
         </a-button>
         <a-button v-if="canConfirm" type="primary" :loading="acting" @click="confirmPlan">确认计划</a-button>
         <a-button v-if="canStart" type="primary" :loading="acting" @click="startTask">开始执行</a-button>
+        <a-button v-if="canRerun" :loading="acting" @click="openRerun">重跑阶段</a-button>
+        <a-button v-if="canBranch" :loading="acting" @click="openBranch">派生分支</a-button>
         <a-button v-if="canCancel" status="danger" :loading="acting" @click="cancelTask">取消任务</a-button>
       </div>
     </div>
@@ -94,6 +96,62 @@
     <a-alert v-if="task?.errorMessage || task?.stopReason" type="error" class="reason-alert">
       {{ task?.errorMessage || task?.stopReason }}
     </a-alert>
+
+    <!-- 任务分支血缘（T-M2-12）：展示本任务派生出的子任务，点击可跳转查看 -->
+    <div v-if="branches.length" class="panel branch-panel">
+      <div class="panel-head">
+        <b>派生分支（{{ branches.length }}）</b>
+        <span class="tbl-sub">从本任务某一步分叉出的新任务，继承此前的计划与成果</span>
+      </div>
+      <div class="branch-list">
+        <div v-for="b in branches" :key="b.taskId" class="branch-row" @click="openBranchTask(b.taskId)">
+          <span class="chip" :class="statusClass(b.status)">{{ b.statusText }}</span>
+          <span class="branch-title">{{ b.title || b.goal }}</span>
+          <span class="branch-from">分叉点：第 {{ b.branchFromSeq }} 步</span>
+          <span class="branch-time">{{ b.startedAt || '—' }}</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 阶段重跑（T-M2-11）：回滚目标阶段，任务回到已确认，再由用户手动启动 -->
+    <a-modal v-model:visible="rerunVisible" title="重跑阶段" :ok-loading="acting" @ok="submitRerun">
+      <p class="modal-tip">
+        将所选阶段及其下游步骤回滚为待执行，任务回到「已确认」状态；
+        点确定后需再点「开始执行」才真正重跑，产物同名文件会被覆盖。
+      </p>
+      <div class="modal-field">
+        <span class="field-label">重跑起点</span>
+        <a-select v-model="rerunStepId" placeholder="选择要重跑的步骤（默认第一个失败步骤）">
+          <a-option v-for="step in task?.steps || []" :key="step.stepId" :value="step.stepId">
+            {{ step.seq }}. {{ step.title }}<template v-if="step.phase"> · {{ step.phase }}</template>
+          </a-option>
+        </a-select>
+      </div>
+      <div class="modal-field">
+        <span class="field-label">重跑原因</span>
+        <a-input v-model="rerunReason" placeholder="填写重跑原因（写入审计，可选）" allow-clear />
+      </div>
+    </a-modal>
+
+    <!-- 派生分支（T-M2-12）：从指定步骤分叉，新任务继承此前的步骤成果 -->
+    <a-modal v-model:visible="branchVisible" title="派生分支" :ok-loading="acting" @ok="submitBranch">
+      <p class="modal-tip">
+        新任务会继承分叉点之前已成功的步骤成果与工作空间文件，
+        之后的步骤可换一种思路继续推进，父任务不受影响。
+      </p>
+      <div class="modal-field">
+        <span class="field-label">分叉点</span>
+        <a-select v-model="branchFromSeq" placeholder="选择从第几步之后分叉（默认第一个未成功步骤）">
+          <a-option v-for="step in branchOptions" :key="step.stepId" :value="step.seq">
+            第 {{ step.seq }} 步 · {{ step.title }}
+          </a-option>
+        </a-select>
+      </div>
+      <div class="modal-field">
+        <span class="field-label">分支标题</span>
+        <a-input v-model="branchTitle" placeholder="填写分支标题（可选）" allow-clear />
+      </div>
+    </a-modal>
 
     <div class="layout">
       <!-- 左：步骤流 -->
@@ -194,7 +252,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import { IconArrowLeft, IconFile, IconRefresh } from '@arco-design/web-vue/es/icon'
 import { taskApi } from '@/api'
-import type { TaskBudgetView, TaskStepView, TaskView } from '@/api'
+import type { TaskBranchView, TaskBudgetView, TaskStepView, TaskView } from '@/api'
 
 const route = useRoute()
 const router = useRouter()
@@ -262,6 +320,96 @@ const canStart = computed(() =>
   && !['RUNNING', 'SUCCESS', 'FAILED', 'CANCELLED', 'WAITING_HITL'].includes(task.value.status))
 const canCancel = computed(() =>
   !!task.value && !['SUCCESS', 'FAILED', 'CANCELLED'].includes(task.value.status))
+/** 阶段重跑（T-M2-11）：非执行中、且已有步骤执行过才允许（否则直接改计划更合适） */
+const canRerun = computed(() =>
+  !!task.value && task.value.status !== 'RUNNING' && !!task.value.steps?.length)
+/** 派生分支（T-M2-12）：执行中不允许分叉（成果还在变动，继承会出现不一致） */
+const canBranch = computed(() =>
+  !!task.value && task.value.status !== 'RUNNING' && !!task.value.steps?.length)
+
+/** -------- 阶段重跑（T-M2-11） -------- */
+const rerunVisible = ref(false)
+const rerunStepId = ref<string>('')
+const rerunReason = ref('')
+
+function openRerun() {
+  // 默认定位到第一个失败步骤；没有失败则定位到最后一个步骤
+  const steps = task.value?.steps || []
+  const failed = steps.find(s => s.status === 'FAILED')
+  rerunStepId.value = failed?.stepId || steps[steps.length - 1]?.stepId || ''
+  rerunReason.value = ''
+  rerunVisible.value = true
+}
+
+async function submitRerun() {
+  if (!rerunStepId.value) {
+    Message.warning('请选择要重跑的步骤')
+    return
+  }
+  acting.value = true
+  try {
+    task.value = await taskApi.rerunStage(taskId.value, {
+      stepId: rerunStepId.value,
+      reason: rerunReason.value || null
+    })
+    rerunVisible.value = false
+    Message.success('已回滚到所选阶段，请确认后点「开始执行」重新运行')
+    await reloadBudget()
+  } catch (e) {
+    Message.error((e as Error).message || '重跑阶段失败')
+  } finally {
+    acting.value = false
+  }
+}
+
+/** -------- 派生分支（T-M2-12） -------- */
+const branchVisible = ref(false)
+const branchFromSeq = ref<number>(1)
+const branchTitle = ref('')
+const branches = ref<TaskBranchView[]>([])
+
+/** 可分叉的位点：每个步骤的序号，默认取第一个未成功步骤 */
+const branchOptions = computed(() => task.value?.steps || [])
+
+function openBranch() {
+  const steps = task.value?.steps || []
+  const pending = steps.find(s => s.status !== 'SUCCESS' && s.status !== 'SKIPPED')
+  branchFromSeq.value = pending?.seq ?? 1
+  branchTitle.value = ''
+  branchVisible.value = true
+}
+
+async function submitBranch() {
+  acting.value = true
+  try {
+    const child = await taskApi.branch(taskId.value, {
+      fromSeq: branchFromSeq.value,
+      title: branchTitle.value || null
+    })
+    branchVisible.value = false
+    Message.success(`已派生分支任务：${child.goal}`)
+    await reloadBranches()
+  } catch (e) {
+    Message.error((e as Error).message || '派生分支失败')
+  } finally {
+    acting.value = false
+  }
+}
+
+/** 拉取分支血缘；失败静默，不打断主流程 */
+async function reloadBranches() {
+  if (!taskId.value) return
+  try {
+    branches.value = await taskApi.branches(taskId.value)
+  } catch {
+    branches.value = []
+  }
+}
+
+/** 打开子任务详情 */
+function openBranchTask(id: string) {
+  router.push({ name: 'task-detail', params: { id } })
+}
 
 /** 拉取控制闸快照（T-M2-07）；失败不打断主流程，仅保持上一次数值 */
 async function reloadBudget() {
@@ -538,6 +686,7 @@ function evClass(type: string) {
 
 onMounted(async () => {
   await reload()
+  await reloadBranches()
   connect()
 })
 
@@ -551,6 +700,22 @@ onBeforeUnmount(disconnect)
 .page-head .sub { margin: 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--ink-3); }
 .acts { display: flex; gap: 8px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+/* 重跑 / 分支弹窗（T-M2-11 / T-M2-12） */
+.modal-tip { margin: 0 0 14px; font-size: 13px; color: var(--ink-3); line-height: 1.7; }
+.modal-field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.field-label { font-size: 12px; color: var(--ink-3); }
+/* 分支血缘面板 */
+.branch-panel { margin-bottom: 16px; }
+.branch-list { display: flex; flex-direction: column; gap: 8px; padding: 4px 0; }
+.branch-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px; border-radius: 8px; cursor: pointer;
+  background: var(--fill-1, #f7f8fa);
+}
+.branch-row:hover { background: var(--fill-2, #f2f3f5); }
+.branch-title { font-size: 13px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.branch-from, .branch-time { font-size: 12px; color: var(--ink-3); }
 
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
 /* 人工确认卡片（T-M2-08）：橙黄警示色，与普通信息卡明显区分，避免误点放行 */

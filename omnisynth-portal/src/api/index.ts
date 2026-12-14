@@ -2259,6 +2259,18 @@ export interface TaskArtifactView {
   downloadUrl?: string | null
 }
 
+/** 分支血缘视图（T-M2-12）：父任务详情里展示派生出的子任务 */
+export interface TaskBranchView {
+  taskId: string
+  title?: string | null
+  goal: string
+  status: string
+  statusText: string
+  /** 分叉点：子任务从父任务的第几步开始执行 */
+  branchFromSeq: number
+  startedAt?: string | null
+}
+
 /** 任务视图（列表与详情共用） */
 export interface TaskView {
   id: string
@@ -2425,5 +2437,31 @@ export const taskApi = {
    */
   deliver(taskId: string, body: { fileName?: string | null; content?: string | null; contentFormat?: string | null }) {
     return request<TaskArtifactView>(`/v1/tasks/${encodeURIComponent(taskId)}/deliver`, { method: 'POST', body })
+  },
+
+  /**
+   * 阶段重跑（T-M2-11）。
+   *
+   * <p>把目标阶段及其下游步骤回滚为待执行，任务回到「已确认」状态，
+   * 用户再点「开始执行」才真正烧 Token —— 避免误点立即重跑。</p>
+   *
+   * @param body.phase  按阶段名定位（如「资料收集」）
+   * @param body.stepId 按步骤 ID 精确定位（与 phase 二选一）
+   * @param body.reason 重跑原因（写入审计）
+   */
+  rerunStage(taskId: string, body: { phase?: string | null; stepId?: string | null; reason?: string | null }) {
+    return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}/rerun`, { method: 'POST', body })
+  },
+
+  /**
+   * 派生分支（T-M2-12）：从指定步骤处分叉出一个新任务，继承此前的计划与成果。
+   */
+  branch(taskId: string, body: { fromSeq?: number | null; title?: string | null }) {
+    return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}/branch`, { method: 'POST', body })
+  },
+
+  /** 分支血缘（T-M2-12）：本任务派生出的子任务列表 */
+  branches(taskId: string) {
+    return request<TaskBranchView[]>(`/v1/tasks/${encodeURIComponent(taskId)}/branches`)
   }
 }
