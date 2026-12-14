@@ -60,7 +60,9 @@ services:
       JPA_DDL_AUTO: ${JPA_DDL_AUTO:-update}
       OMNI_SEED_ENABLED: ${OMNI_SEED_ENABLED:-true}
       OMNI_MCP_ALLOW_PRIVATE_HOSTS: ${OMNI_MCP_ALLOW_PRIVATE_HOSTS:-false}
-      JAVA_OPTS: ${JAVA_OPTS:--Xms512m -Xmx1024m -Duser.timezone=Asia/Shanghai}
+      # preferIPv4Stack：容器内 IPv6 出网不通，而 api.deepseek.com 等域名优先返回 AAAA，
+      # JVM 默认会先试 IPv6 直到超时，导致自定义模型调用误报 request timed out
+      JAVA_OPTS: ${JAVA_OPTS:--Xms512m -Xmx1024m -Duser.timezone=Asia/Shanghai -Djava.net.preferIPv4Stack=true}
       TZ: Asia/Shanghai
     ports:
       - "${BACKEND_PORT:-8081}:8080"

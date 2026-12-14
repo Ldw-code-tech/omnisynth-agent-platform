@@ -96,6 +96,8 @@ public class DataInitializer implements CommandLineRunner {
         if (agentRepository.count() == 0) {
             seedAgents();
         }
+        // 预置智能体按 ID 幂等补齐：已有库升级时也能拿到可用的示范智能体
+        seedAgentPresets();
         // 知识库与 MCP 服务按各自表是否为空独立初始化，保证二期升级可增量补齐种子数据
         if (knowledgeBaseRepository.count() == 0) {
             seedKnowledge();
@@ -697,6 +699,104 @@ public class DataInitializer implements CommandLineRunner {
             agentRepository.save(agent);
             index++;
         }
+    }
+
+    /**
+     * 预置智能体：覆盖 6 种形态中除「流程执行型」之外的代表性场景。
+     *
+     * <p>与 {@link #seedAgents()} 的关键差异：这里显式写入 prompt、modelId、knowledgeIdsJson，
+     * 使智能体在对话与任务链路中真正可用；工作流派生的智能体这三项为空，只能作为台账演示，
+     * 会话时会回退平台默认系统提示词。modelId 统一取种子台账中的 deepseek-v3（优先级最高）。</p>
+     */
+    private void seedAgentPresets() {
+        String model = "deepseek-v3";
+        String tenant = "t-1";
+        String inputs = "[{\"name\":\"task_input\",\"type\":\"string\",\"required\":true,"
+                + "\"desc\":\"业务任务描述或待处理内容\"}]";
+
+        // 1) 检索问答型：绑定企业制度与流程库，验证 RAG 知识增强链路
+        if (!agentRepository.existsById("agent-preset-1")) {
+            AgentEntity kbQa = presetAgent("agent-preset-1", "企业制度问答助手", "知识库问答", "通用智能体",
+                    "检索问答型", "P1", model, tenant, inputs);
+            kbQa.setDescription("基于企业制度与流程库回答差旅报销、公文流转等制度问题，答案带引用出处。");
+            kbQa.setPrompt("你是「企业制度问答助手」。回答必须严格依据检索到的制度片段，"
+                    + "先给出结论，再列依据条款；检索不到依据时明确说明「制度库中未收录」，禁止编造金额、时限与审批层级。"
+                    + "涉及金额与时限时逐条列明。");
+            kbQa.setKnowledgeIdsJson("[\"kb-1\"]");
+            kbQa.setCapabilitiesJson("[\"检索增强\",\"制度问答\",\"引用溯源\"]");
+            agentRepository.save(kbQa);
+        }
+
+        // 2) 内容生成型：无知识库依赖，验证纯生成链路与流式输出
+        if (!agentRepository.existsById("agent-preset-2")) {
+            AgentEntity writer = presetAgent("agent-preset-2", "周报撰写助手", "办公协作", "通用智能体",
+                    "内容生成型", "P2", model, tenant, inputs);
+            writer.setDescription("把零散的工作记录整理成结构化周报，包含本周完成、风险与下周计划。");
+            writer.setPrompt("你是一位严谨的周报撰写助手。用户会提供零散工作记录，请整理为三段式周报："
+                    + "一、本周完成（按项目分组，动词开头，含量化结果）；二、风险与阻塞（无则写「无」）；"
+                    + "三、下周计划（每条带预期产出）。不要添加用户未提及的事实，缺失信息用「待补充」标注。");
+            writer.setCapabilitiesJson("[\"文本生成\",\"结构化输出\",\"润色改写\"]");
+            agentRepository.save(writer);
+        }
+
+        // 3) 审核校验型：需要人工确认，验证 HITL 控制闸
+        if (!agentRepository.existsById("agent-preset-3")) {
+            AgentEntity auditor = presetAgent("agent-preset-3", "合同条款审核员", "合同管理", "通用智能体",
+                    "审核校验型", "P0", model, tenant, inputs);
+            auditor.setDescription("审查合同关键条款，标注付款、违约、保密等风险点，结论需人工复核后生效。");
+            auditor.setPrompt("你是合同条款审核员。逐条审查用户提供的合同文本，按「风险等级（高/中/低）、"
+                    + "条款位置、问题描述、修改建议」四列输出。重点关注：付款节点与验收挂钩、违约责任对等性、"
+                    + "保密与知识产权归属、争议解决地。不要给出法律意见定论，结尾必须提示「结论需法务人工复核」。");
+            auditor.setCapabilitiesJson("[\"合规校验\",\"风险识别\",\"结构化输出\"]");
+            auditor.setHitl(true);
+            agentRepository.save(auditor);
+        }
+
+        // 4) 监测预警型：面向行业场景，验证专业智能体分类与研判输出
+        if (!agentRepository.existsById("agent-preset-4")) {
+            AgentEntity monitor = presetAgent("agent-preset-4", "生产设备异常研判助手", "智能制造", "专业智能体",
+                    "监测预警型", "P1", model, tenant,
+                    "[{\"name\":\"alarm_data\",\"type\":\"string\",\"required\":true,"
+                            + "\"desc\":\"设备告警信息、指标读数或巡检记录\"}]");
+            monitor.setDescription("根据设备告警与指标读数研判故障根因，输出处置建议与升级路径。");
+            monitor.setPrompt("你是生产设备异常研判助手。基于用户提供的告警数据，输出："
+                    + "一、现象归纳（按设备与时间排序）；二、可能根因（按可能性从高到低，每条附判断依据）；"
+                    + "三、立即处置动作（可直接执行的检查项）；四、升级条件（什么情况下必须停机或上报）。"
+                    + "不掌握的数据不得臆测，标注「需现场确认」。");
+            monitor.setCapabilitiesJson("[\"异常检测\",\"根因分析\",\"处置建议\"]");
+            agentRepository.save(monitor);
+        }
+    }
+
+    /** 预置智能体的公共字段，减少重复设置 */
+    private AgentEntity presetAgent(String id, String name, String domain, String agentType,
+                                    String form, String priority, String modelId,
+                                    String tenantId, String inputsJson) {
+        AgentEntity agent = new AgentEntity();
+        agent.setId(id);
+        agent.setName(name);
+        agent.setDomain(domain);
+        agent.setGroup(domain);
+        agent.setForm(form);
+        agent.setAgentType(agentType);
+        agent.setOwner("刘董");
+        agent.setPriority(priority);
+        agent.setStatus("已上线");
+        agent.setVersion("v1.0.0");
+        agent.setInputsJson(inputsJson);
+        agent.setModelId(modelId);
+        agent.setToolsJson("[]");
+        agent.setKnowledgeIdsJson("[]");
+        agent.setVisibleToJson("[\"全员\"]");
+        agent.setUsageScopesJson("[\"角色/部门/个人\"]");
+        agent.setManageScopesJson("[\"平台管理员/Owner\"]");
+        agent.setTenantId(tenantId);
+        agent.setCalls(0);
+        agent.setSuccessRate(0.0);
+        agent.setSatisfaction(0.0);
+        agent.setCreatedAt(LocalDateTime.now());
+        agent.setUpdatedAt(LocalDateTime.now());
+        return agent;
     }
 
     /** 构造节点：坐标按 index 横向排布 */
