@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.omnisynth.audit.AuditService;
 import com.omnisynth.common.BizException;
 import com.omnisynth.engine.ExecutionEntity;
+import com.omnisynth.knowledge.KnowledgeDtos;
+import com.omnisynth.knowledge.KnowledgeService;
 import com.omnisynth.model.ModelDtos;
 import com.omnisynth.model.ModelRouterService;
 import org.slf4j.Logger;
@@ -66,15 +68,19 @@ public class PlannerService {
     private final ModelRouterService modelRouterService;
     private final ObjectMapper objectMapper;
     private final AuditService auditService;
+    /** 知识库清单来源：规划 knowledge 步骤时必须能给出真实可用的知识库 ID */
+    private final KnowledgeService knowledgeService;
 
     public PlannerService(TaskStore taskStore,
                           ModelRouterService modelRouterService,
                           ObjectMapper objectMapper,
-                          AuditService auditService) {
+                          AuditService auditService,
+                          KnowledgeService knowledgeService) {
         this.taskStore = taskStore;
         this.modelRouterService = modelRouterService;
         this.objectMapper = objectMapper;
         this.auditService = auditService;
+        this.knowledgeService = knowledgeService;
     }
 
     /**
@@ -95,11 +101,14 @@ public class PlannerService {
         // 规划步数上限 = min(控制闸最大步数, 规划器硬上限)，保证计划不会一出生就越界
         int stepLimit = Math.min(budget.maxSteps(), MAX_PLAN_STEPS);
 
+        // 知识库清单：knowledge 步骤必须带上真实知识库 ID，否则执行期必然失败降级
+        List<KnowledgeDtos.KbView> kbs = knowledgeService.list();
+
         // 输出预算要覆盖推理模型的思考链：思考内容同样计入 max_tokens，
         // 预算不足会让 JSON 计划被截断，表现为「模型未输出可执行的结构化步骤计划」
         ModelDtos.ChatResult result = modelRouterService.chat(
                 modelRef,
-                systemPrompt(stepLimit),
+                systemPrompt(stepLimit, kbs),
                 userPrompt(task.getGoal()),
                 List.of(), 0, 0.2, 8000);
 
@@ -132,9 +141,17 @@ public class PlannerService {
      * ============================================================ */
 
     /** 系统提示词：约束输出 JSON 结构、工具白名单、依赖规则与风险标记 */
-    private String systemPrompt(int stepLimit) {
+    private String systemPrompt(int stepLimit, List<KnowledgeDtos.KbView> kbs) {
         StringBuilder tools = new StringBuilder();
         BUILTIN_TOOLS.forEach((name, desc) -> tools.append("- ").append(name).append("：").append(desc).append('\n'));
+        StringBuilder knowledge = new StringBuilder();
+        if (kbs == null || kbs.isEmpty()) {
+            knowledge.append("（当前没有可用知识库，禁止规划 knowledge 步骤，改用 model 步骤）");
+        } else {
+            for (KnowledgeDtos.KbView kb : kbs) {
+                knowledge.append("- ").append(kb.id()).append("：").append(kb.name()).append('\n');
+            }
+        }
         return """
                 你是任务规划器。请把用户的目标拆解为可执行的步骤计划，严格只输出 JSON，不要任何解释文字。
 
@@ -176,7 +193,10 @@ public class PlannerService {
                 7. 不要编造工具名，没有合适工具时用 stepType=model 让模型直接生成；
                 8. 对可能不稳定的步骤（调模型、跑代码、抓网页），请给出 fallback 降级方案：
                    与原步骤类型不同、且能产出等效成果；确定不需要降级时可省略 fallback。
-                """.formatted(stepLimit, tools.toString().strip());
+                9. stepType=knowledge 时，必须把下面可用知识库中的真实 ID 填进 toolArgs.knowledgeIds，
+                   禁止编造 ID；列出的是唯一可用清单：
+                %s
+                """.formatted(stepLimit, tools.toString().strip(), knowledge.toString().strip());
     }
 
     /** 用户提示词：只放目标本身，保持上下文简洁 */
@@ -251,6 +271,21 @@ public class PlannerService {
                 // 非工具步骤不需要工具名，清空避免脏数据误导前端
                 toolName = null;
             }
+            List<String> knowledgeIds = toStringList(node.path("knowledgeIds"));
+            if (knowledgeIds.isEmpty()) {
+                knowledgeIds = argsStringList(toolArgs.get("knowledgeIds"));
+            }
+            if (TaskPlan.PlanStep.TYPE_KNOWLEDGE.equals(stepType)) {
+                // 知识库 ID 兜底：模型给出的 ID 必须真实存在，否则执行期检索必然失败；
+                // 缺省或伪造时退回当前可用知识库的第一个，保证这一步真的能检索到内容
+                knowledgeIds = usableKnowledgeIds(knowledgeIds);
+                if (knowledgeIds.isEmpty()) {
+                    log.info("规划步骤 {} 需要知识库但当前无可用知识库，已降级为模型生成步骤", stepId);
+                    stepType = TaskPlan.PlanStep.TYPE_MODEL;
+                }
+            } else {
+                knowledgeIds = List.of();
+            }
             steps.add(new TaskPlan.PlanStep(
                     stepId,
                     title,
@@ -260,7 +295,7 @@ public class PlannerService {
                     toolArgs,
                     node.path("modelRef").asText(null),
                     node.path("prompt").asText(null),
-                    toStringList(node.path("knowledgeIds")),
+                    knowledgeIds,
                     pruneDepends(node.path("dependsOn"), ids, stepId),
                     node.path("phase").asText(""),
                     node.path("risky").asBoolean(false) || isDeliverRisky(stepType),
@@ -367,6 +402,40 @@ public class PlannerService {
             }
         }
         return list;
+    }
+
+    /**
+     * 过滤出真实存在的知识库 ID；模型没给或给了伪造 ID 时退回可用清单的第一个。
+     *
+     * <p>knowledge 步骤没有知识库 ID 时执行期只会报「未配置 knowledgeIds」并降级，
+     * 静默丢掉整条检索链路，因此这里必须保证落库的计划一定带可用 ID。</p>
+     */
+    private List<String> usableKnowledgeIds(List<String> candidate) {
+        List<KnowledgeDtos.KbView> all = knowledgeService.list();
+        if (all == null || all.isEmpty()) {
+            return List.of();
+        }
+        List<String> existing = all.stream().map(KnowledgeDtos.KbView::id).toList();
+        List<String> hits = candidate == null ? List.of()
+                : candidate.stream().filter(existing::contains).toList();
+        return hits.isEmpty() ? List.of(existing.get(0)) : hits;
+    }
+
+    /** 从工具参数里取字符串数组（模型可能把知识库 ID 写在 toolArgs 里） */
+    private List<String> argsStringList(Object raw) {
+        if (raw instanceof List<?> list) {
+            List<String> result = new ArrayList<>();
+            for (Object item : list) {
+                if (item != null && !item.toString().isBlank()) {
+                    result.add(item.toString().strip());
+                }
+            }
+            return result;
+        }
+        if (raw instanceof String text && !text.isBlank()) {
+            return List.of(text.strip());
+        }
+        return List.of();
     }
 
     /** JSON 对象 → Map（工具参数） */
