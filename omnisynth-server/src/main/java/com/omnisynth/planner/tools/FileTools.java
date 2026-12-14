@@ -108,6 +108,20 @@ public final class FileTools {
             if (content.isBlank()) {
                 content = ctx.variable("prevOutput");
             }
+            // 归档场景：上一步（如 doc_gen）的输出只是「已生成文档 /s4-xxx.md（1116 字节）」这类摘要，
+            // 直接把摘要字符串写进目标文件会得到一个只有一句话的空壳文件。
+            // 这里识别摘要里提到的源文件，改为复制它的正文。
+            String sourcePath = referencedFilePath(content);
+            if (sourcePath != null) {
+                try {
+                    WorkspaceDtos.FileContent source = workspaceService.read(ctx.workspaceId(), sourcePath);
+                    if (source != null && source.data() != null && source.data().length > 0) {
+                        content = new String(source.data(), StandardCharsets.UTF_8);
+                    }
+                } catch (BizException ignored) {
+                    // 源文件不存在（可能是上一步降级没真正落盘）：保留摘要文本，走正常写入
+                }
+            }
             if (content.isBlank()) {
                 throw ToolException.fatal("file_write 缺少参数 content，且没有可用的上一步输出");
             }
@@ -131,6 +145,32 @@ public final class FileTools {
                 throw ToolException.fatal("写入文件失败：" + e.getMessage());
             }
         }
+    }
+
+    /**
+     * 从文本里识别「上游产物文件路径」。
+     *
+     * <p>只对短文本生效：上游工具（doc_gen / code_run 等）成功时返回的是
+     * 「已生成文档 /s4-xxx.md（1116 字节）」这类一句话摘要。长文本是真正的正文，
+     * 不应当被当路径解析。</p>
+     *
+     * @return 识别到的源文件路径；不是摘要文本时返回 null
+     */
+    private static String referencedFilePath(String text) {
+        if (text == null || text.isBlank() || text.length() > 200 || text.contains("\n")) {
+            return null;
+        }
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("(/?[\\w\\-./\\u4e00-\\u9fa5]+\\.(?:md|txt|csv|json|html|py|java|log))")
+                .matcher(text);
+        String found = null;
+        while (matcher.find()) {
+            String candidate = matcher.group(1);
+            if (!candidate.isBlank() && !candidate.contains("..")) {
+                found = candidate.startsWith("/") ? candidate : "/" + candidate;
+            }
+        }
+        return found;
     }
 
     /** 参数取值：null 安全 */
