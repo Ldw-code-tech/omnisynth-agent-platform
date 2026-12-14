@@ -108,6 +108,24 @@ public class TaskExecutionState {
     }
 
     /**
+     * 推进续跑位点，使其至少跨过已完成的那一步。
+     *
+     * <p>任务可能在多个步骤上分别停过人工确认点：每次放行只把位点推到「该步 +1」，
+     * 若后续再停一次，位点会停留在中间位置之外的正确值上，但收口时
+     * {@code nextResumeSeq} 会用节点状态重算，一旦有节点没跑完整就会把位点拉回去。
+     * 这里每成功一步就单调推进一次，保证位点始终不小于「已完成的最大序号 + 1」。</p>
+     */
+    @Transactional
+    public void advanceResumeSeq(String taskId, int seq) {
+        taskStore.find(taskId).ifPresent(task -> {
+            if (task.getResumeSeq() < seq + 1) {
+                task.setResumeSeq(seq + 1);
+                taskStore.save(task);
+            }
+        });
+    }
+
+    /**
      * 该步骤是否已成功。人工确认放行会把挂起步骤直接置 SUCCESS，
      * 执行线程据此判断「是否还应执行这一步」。
      */
@@ -424,6 +442,7 @@ public class TaskExecutionState {
                 new IllegalStateException("执行节点不存在：" + taskId + "/" + stepId));
     }
 
+    /** 节点行落库（用 merge 语义覆盖整行：节点行在计划同步时已建好，执行期只改字段） */
     private ExecutionNodeEntity saveNode(ExecutionNodeEntity row) {
         return taskStore.nodeRepository().save(row);
     }

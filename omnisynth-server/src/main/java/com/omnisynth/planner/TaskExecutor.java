@@ -230,12 +230,24 @@ public class TaskExecutor {
     }
 
     /**
-     * 逐步推进任务（后台线程）。
+     * 逐步推进任务（后台线程入口）。
      *
-     * <p>任何一步失败都会 break 出循环，由循环尾部统一收口状态，
-     * 保证「任务状态与步骤状态不会互相矛盾」。</p>
+     * <p>本方法只负责「线程级兜底」：任何逃逸出主循环的异常都在这里转成明确失败结论，
+     * 保证任务不会因为线程静默死亡而永远停在执行中。</p>
      */
     public void run(ExecutionEntity task, TaskPlan plan, TaskBudget budget, int resumeSeq) {
+        try {
+            runSteps(task, plan, budget, resumeSeq);
+        } catch (Throwable t) {
+            log.error("任务执行线程异常退出，按失败收口：taskId={}", task.getId(), t);
+            failSafe(task.getId(), "执行线程异常：" + t.getMessage());
+        }
+    }
+
+    /**
+     * 主循环 + 收口。
+     */
+    private void runSteps(ExecutionEntity task, TaskPlan plan, TaskBudget budget, int resumeSeq) {
         String taskId = task.getId();
         // 执行上下文簿：步骤输出按 stepId 存档，供依赖引用与占位符替换
         Map<String, String> outputs = new LinkedHashMap<>();
@@ -319,6 +331,8 @@ public class TaskExecutor {
                         // 高风险步骤需要人工确认：已停在 WAITING_HITL，等确认后从该步续跑
                         auditService.record("任务暂停待确认", taskId, "任务", "等待",
                                 "步骤 " + step.stepId() + "（" + step.title() + "）需要人工确认");
+                        log.info("任务停在人工确认点，等放行后从下一步续跑：taskId={} stepId={} seq={}",
+                                taskId, step.stepId(), step.seq());
                         return;
                     }
                     ExecutionNodeEntity failedRow = taskStore.node(taskId, step.stepId()).orElse(null);
@@ -329,6 +343,7 @@ public class TaskExecutor {
                 }
             }
         } catch (BizException e) {
+            log.warn("任务执行因业务异常终止：taskId={} 原因：{}", taskId, e.getMessage());
             failReason = e.getMessage();
         } catch (Exception e) {
             log.error("任务执行出现未预期异常，taskId={}", taskId, e);
@@ -336,6 +351,7 @@ public class TaskExecutor {
         } finally {
             releaseSandbox(ctx);
         }
+        log.info("任务主循环结束：taskId={} failReason={} resumeSeq={}", taskId, failReason, resumeSeq);
 
         // 收口前重读任务：执行期间用户可能已取消/驳回，或上一轮（人工确认后的续跑）
         // 线程已把任务收口。此时既不能再做状态迁移（会抛非法迁移），
@@ -429,6 +445,8 @@ public class TaskExecutor {
 
         state.succeedNode(taskId, step.stepId(), result, retryCount);
         outputs.put(step.stepId(), result.summary());
+        // 若该步曾在人工确认点挂起并被放行，续跑位点要跨过它，否则下一次停点会回流过来
+        state.advanceResumeSeq(taskId, step.seq());
         auditService.success("任务步骤完成", taskId, "任务",
                 "步骤 " + step.stepId() + "（" + step.title() + "）· " + summarize(result.summary())
                         + (retryCount > 0 ? " · 重试 " + retryCount + " 次" : ""));
@@ -850,6 +868,13 @@ public class TaskExecutor {
     /** 兜底失败收口：执行线程异常时也必须把任务置为 FAILED，禁止停在 RUNNING */
     private void failSafe(String taskId, String reason) {
         try {
+            // 已处于终态的任务不能再迁移（会抛 409 并把真实原因吞掉），先判断一次
+            ExecutionEntity current = taskStore.find(taskId).orElse(null);
+            if (current == null || TaskStatus.parse(current.getStatus()).terminal()) {
+                log.warn("任务已不存在或已是终态，跳过失败收口：taskId={} status={}",
+                        taskId, current == null ? "null" : current.getStatus());
+                return;
+            }
             state.finish(taskId, TaskStatus.FAILED, reason);
         } catch (Exception e) {
             log.error("任务失败收口异常，taskId={}，原因：{}", taskId, e.getMessage());
