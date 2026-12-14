@@ -9,7 +9,9 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
@@ -25,9 +27,63 @@ import java.util.List;
 public class ChatController {
 
     private final ChatService chatService;
+    /** 对话附件上传（T-M5-02）：文件先落工作空间再以 @ 引用 */
+    private final ChatUploadService uploadService;
+    /** 输入约束（T-M5-05）：前端据此做前置校验 */
+    private final InputValidator inputValidator;
 
-    public ChatController(ChatService chatService) {
+    public ChatController(ChatService chatService,
+                          ChatUploadService uploadService,
+                          InputValidator inputValidator) {
         this.chatService = chatService;
+        this.uploadService = uploadService;
+        this.inputValidator = inputValidator;
+    }
+
+    /**
+     * 输入约束（T-M5-05）：单文件上限、文件数上限、允许的图片与文件类型。
+     * 前端进入对话页时拉一次即可，避免两端口径漂移。
+     */
+    @GetMapping("/input-limits")
+    public ApiResult<ChatDtos.InputLimits> inputLimits() {
+        return ApiResult.ok(inputValidator.limits());
+    }
+
+    /**
+     * 上传对话附件（T-M5-02）。
+     *
+     * <p>多文件输入走「上传工作空间 → 返回可引用片段 → 用户 @ 引用」链路，
+     * 消息里只存路径与元信息，不回传本体。</p>
+     */
+    @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ApiResult<ChatDtos.UploadResult> upload(@RequestParam("file") MultipartFile file) {
+        try {
+            return ApiResult.ok(uploadService.upload(file.getOriginalFilename(), file.getBytes()));
+        } catch (java.io.IOException e) {
+            throw com.omnisynth.common.BizException.badRequest("文件读取失败：" + e.getMessage());
+        }
+    }
+
+    /**
+     * 语音输入转写（T-M5-04）。
+     *
+     * <p>服务端未配置 ASR 时返回 {@code degraded=true} 的结构化结果，
+     * 前端据此自动回退到浏览器 Web Speech 识别，用户无感知中断。</p>
+     */
+    @PostMapping(value = "/asr", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ApiResult<ChatDtos.AsrResult> asr(@RequestParam("file") MultipartFile file) {
+        try {
+            ChatDtos.UploadResult uploaded = uploadService.upload(file.getOriginalFilename(), file.getBytes());
+            ChatDtos.ContentPart part = uploaded.part();
+            String text = chatService.transcribeAudio(part);
+            if (text == null || text.isBlank()) {
+                return ApiResult.ok(new ChatDtos.AsrResult(null, "browser", true,
+                        "服务端语音识别未配置，已切换为浏览器识别，请直接说话"));
+            }
+            return ApiResult.ok(new ChatDtos.AsrResult(text, "asr", false, null));
+        } catch (java.io.IOException e) {
+            throw com.omnisynth.common.BizException.badRequest("语音文件读取失败：" + e.getMessage());
+        }
     }
 
     @GetMapping("/sessions")
@@ -48,7 +104,7 @@ public class ChatController {
     @PostMapping("/sessions/{id}/messages")
     public ApiResult<ChatDtos.ReplyView> send(@PathVariable String id,
                                               @Valid @RequestBody ChatDtos.SendRequest request) {
-        return ApiResult.ok(chatService.send(id, request.content()));
+        return ApiResult.ok(chatService.send(id, request));
     }
 
     @PostMapping("/sessions/{id}/close")

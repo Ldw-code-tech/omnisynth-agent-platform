@@ -356,14 +356,32 @@ public class ModelRouterService {
     public ModelDtos.ChatResult chat(String modelRef, String systemPrompt, String prompt,
                                      List<String> kbIds, int topK,
                                      Double temperature, Integer maxTokens) {
+        return chatMessages(modelRef, systemPrompt, null, prompt, kbIds, topK, temperature, maxTokens);
+    }
+
+    /**
+     * 多模态聊天入口（T-M5-01 / T-M5-03）。
+     *
+     * <p>{@code userMessages} 允许调用方自带用户消息（可含图片内容数组），
+     * 传 null 时按「提示词 + 知识引用」自动拼装。</p>
+     *
+     * @param userMessages 自带用户消息；为 null 时用 {@code prompt} 拼装
+     */
+    public ModelDtos.ChatResult chatMessages(String modelRef, String systemPrompt,
+                                             List<ModelDtos.ChatMessage> userMessages, String prompt,
+                                             List<String> kbIds, int topK,
+                                             Double temperature, Integer maxTokens) {
         // 计量与配额：先过租户配额再真正调用；计数在前，后续调用失败不回滚（一次调用即一次计量）
         tenantQuotaService.consume();
 
         // 1) 知识增强：先检索，再拼消息，保证回答有依据
+        String searchText = prompt == null ? "" : prompt;
         List<KnowledgeDtos.HitView> hits = (kbIds == null || kbIds.isEmpty())
                 ? List.of()
-                : knowledgeService.retrieveForRuntime(kbIds, prompt, topK);
-        List<ModelDtos.ChatMessage> messages = buildMessages(systemPrompt, prompt, hits);
+                : knowledgeService.retrieveForRuntime(kbIds, searchText, topK);
+        List<ModelDtos.ChatMessage> messages = userMessages != null && !userMessages.isEmpty()
+                ? mergeMessages(systemPrompt, hits, userMessages)
+                : buildMessages(systemPrompt, prompt, hits);
 
         // 2) 择模：主模型 + 备用模型构成候选池
         List<LlmModelEntity> candidates = resolveCandidates(modelRef);
@@ -408,12 +426,28 @@ public class ModelRouterService {
                                            List<String> kbIds, int topK,
                                            Double temperature, Integer maxTokens,
                                            LiteLlmClient.StreamHandler handler) {
+        return streamChatMessages(modelRef, systemPrompt, null, prompt, kbIds, topK,
+                temperature, maxTokens, handler);
+    }
+
+    /**
+     * 多模态流式聊天入口（T-M5-01 / T-M5-03）：与 {@link #streamChat} 同源，
+     * 但允许调用方自带用户消息（含图片内容数组）。
+     */
+    public ModelDtos.ChatResult streamChatMessages(String modelRef, String systemPrompt,
+                                                   List<ModelDtos.ChatMessage> userMessages, String prompt,
+                                                   List<String> kbIds, int topK,
+                                                   Double temperature, Integer maxTokens,
+                                                   LiteLlmClient.StreamHandler handler) {
         tenantQuotaService.consume();
 
+        String searchText = prompt == null ? "" : prompt;
         List<KnowledgeDtos.HitView> hits = (kbIds == null || kbIds.isEmpty())
                 ? List.of()
-                : knowledgeService.retrieveForRuntime(kbIds, prompt, topK);
-        List<ModelDtos.ChatMessage> messages = buildMessages(systemPrompt, prompt, hits);
+                : knowledgeService.retrieveForRuntime(kbIds, searchText, topK);
+        List<ModelDtos.ChatMessage> messages = userMessages != null && !userMessages.isEmpty()
+                ? mergeMessages(systemPrompt, hits, userMessages)
+                : buildMessages(systemPrompt, prompt, hits);
 
         List<LlmModelEntity> candidates = resolveCandidates(modelRef);
         List<String> attempted = new ArrayList<>();
@@ -612,6 +646,38 @@ public class ModelRouterService {
         }
         messages.add(new ModelDtos.ChatMessage("user",
                 prompt == null || prompt.isBlank() ? "请给出结果" : prompt.trim()));
+        return messages;
+    }
+
+    /**
+     * 合并「系统提示 + 知识引用」与调用方自带的用户消息（T-M5-01）。
+     *
+     * <p>多模态消息可能带图片内容数组，不能走 buildMessages 的字符串拼装，
+     * 因此这里只负责把 system 段前置、用户消息原样保留在最后。</p>
+     */
+    private List<ModelDtos.ChatMessage> mergeMessages(String systemPrompt,
+                                                      List<KnowledgeDtos.HitView> hits,
+                                                      List<ModelDtos.ChatMessage> userMessages) {
+        List<ModelDtos.ChatMessage> messages = new ArrayList<>();
+        if (systemPrompt != null && !systemPrompt.isBlank()) {
+            messages.add(new ModelDtos.ChatMessage("system", systemPrompt.trim()));
+        }
+        if (!hits.isEmpty()) {
+            StringBuilder context = new StringBuilder(
+                    "参考资料（来自企业知识库，请优先依据以下内容回答，并在回答末尾标注引用来源）：\n");
+            int index = 1;
+            for (KnowledgeDtos.HitView hit : hits) {
+                context.append("[").append(index++).append("] ")
+                        .append(hit.kbName()).append(" · ").append(hit.docName())
+                        .append(" · 第").append(hit.chunkNo()).append("段：")
+                        .append(hit.text()).append("\n");
+            }
+            messages.add(new ModelDtos.ChatMessage("system", context.toString()));
+        }
+        if (messages.isEmpty()) {
+            messages.add(new ModelDtos.ChatMessage("system", "你是企业智能助手，请用中文简明回答。"));
+        }
+        messages.addAll(userMessages);
         return messages;
     }
 

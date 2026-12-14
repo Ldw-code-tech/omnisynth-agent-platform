@@ -54,6 +54,10 @@ public class ChatService {
     private final com.omnisynth.governance.SensitiveWordFilter sensitiveWordFilter;
     /** M14 安全围栏：提示词注入检测（规则 + 模型双路，T-M14-01） */
     private final com.omnisynth.governance.PromptInjectionDetector promptInjectionDetector;
+    /** 多模态装配（T-M5-01）：把 content + parts 转成模型提问与图片 */
+    private final MultimodalComposer composer;
+    /** 附件读取与转写（T-M5-02 / T-M5-04） */
+    private final ChatAttachmentService attachmentService;
 
     public ChatService(ChatSessionRepository sessionRepository, ChatMessageRepository messageRepository,
                        ModelRouterService modelRouterService, AgentRepository agentRepository,
@@ -62,7 +66,9 @@ public class ChatService {
                        com.omnisynth.common.TenantScope tenantScope,
                        GovernanceService governanceService,
                        com.omnisynth.governance.SensitiveWordFilter sensitiveWordFilter,
-                       com.omnisynth.governance.PromptInjectionDetector promptInjectionDetector) {
+                       com.omnisynth.governance.PromptInjectionDetector promptInjectionDetector,
+                       MultimodalComposer composer,
+                       ChatAttachmentService attachmentService) {
         this.sessionRepository = sessionRepository;
         this.messageRepository = messageRepository;
         this.modelRouterService = modelRouterService;
@@ -74,6 +80,8 @@ public class ChatService {
         this.governanceService = governanceService;
         this.sensitiveWordFilter = sensitiveWordFilter;
         this.promptInjectionDetector = promptInjectionDetector;
+        this.composer = composer;
+        this.attachmentService = attachmentService;
     }
 
     /**
@@ -154,22 +162,30 @@ public class ChatService {
      * 非流式回复
      * ============================================================ */
 
-    /** 非流式回复：先落用户消息，再调用模型，最后落助手消息，避免长事务占住连接 */
-    public ChatDtos.ReplyView send(String sessionId, String content) {
+    /**
+     * 非流式回复（T-M5-01 支持多模态）。
+     *
+     * <p>多模态消息由 {@link MultimodalComposer} 装配成「提问正文 + 图片」：
+     * 正文入库到 content，图片清单入库到 partsJson，
+     * 因此历史会话回看时能看到用户当时发了哪些图/文件（而不是只剩一堆文字）。</p>
+     */
+    public ChatDtos.ReplyView send(String sessionId, ChatDtos.SendRequest request) {
         ChatSessionEntity session = require(sessionId);
-        String question = content == null ? "" : content.trim();
-        if (question.isEmpty()) {
-            throw BizException.badRequest("消息内容不能为空");
-        }
+        MultimodalComposer.Composed composed = composer.compose(request.content(), request.parts());
+        String question = composed.prompt();
         // 运行时治理：用户输入先过敏感词与数据分级策略，违规抛错中断本次回复
         governanceService.enforceRuntime("对话消息", question);
         // M14 双闸：敏感词前置拦截 + 提示词注入检测（T-M14-01 / T-M14-02）
         enforceInputGuards("对话消息", question, sessionId);
-        appendMessage(sessionId, "user", question, 0, 0);
+        appendMessage(sessionId, "user", question, 0, 0, writeParts(request.parts()));
         ChatSessionEntity updated = touch(session, question);
 
-        ModelDtos.ChatResult result = modelRouterService.chat(
-                updated.getModelId(), systemPromptOf(updated), question,
+        // 视觉能力判定（T-M5-03）：模型不支持看图时，图片不送模型，但会以文字提示用户
+        boolean vision = composer.supportsVision(updated.getModelId());
+        List<ModelDtos.ChatMessage> messages = composer.withImages(
+                List.of(new ModelDtos.ChatMessage("user", question)), composed.imageDataUrls(), vision);
+        ModelDtos.ChatResult result = modelRouterService.chatMessages(
+                updated.getModelId(), systemPromptOf(updated), messages,
                 readList(updated.getKbIdsJson()), 5, null, null);
         ChatMessageEntity assistant = appendMessage(sessionId, "assistant", result.content(),
                 result.usage() == null ? 0 : result.usage().totalTokens(), result.latencyMs());
@@ -297,20 +313,24 @@ public class ChatService {
      * 流式回复
      * ============================================================ */
 
-    /** SSE 流式回复：异步执行模型调用，逐段推送事件 */
+    /** SSE 流式回复：异步执行模型调用，逐段推送事件（T-M5-01 支持多模态 parts） */
     public SseEmitter stream(ChatDtos.StreamRequest request) {
+        // 先装配一次做入参校验：空消息、超限、类型不符在这里同步报错，
+        // 而不是推送流开始后才在异步线程里失败（前端体验差异很大）
+        MultimodalComposer.Composed composed = composer.compose(request.content(), request.parts());
         // 运行时治理：SSE 对话同样在入口拦用户输入，违规直接返回中文错误，不进入异步执行
-        governanceService.enforceRuntime("对话消息", request.content());
+        governanceService.enforceRuntime("对话消息", composed.prompt());
         // M14 双闸：敏感词前置拦截 + 提示词注入检测（T-M14-01 / T-M14-02）
-        enforceInputGuards("对话消息", request.content(), request.sessionId());
+        enforceInputGuards("对话消息", composed.prompt(), request.sessionId());
         // 异步线程取不到 ThreadLocal 操作人，这里先捕获
         String actor = ActorContext.get();
         SseEmitter emitter = new SseEmitter(120_000L);
-        chatExecutor.execute(() -> doStream(actor, request, emitter));
+        chatExecutor.execute(() -> doStream(actor, request, composed, emitter));
         return emitter;
     }
 
-    private void doStream(String actor, ChatDtos.StreamRequest request, SseEmitter emitter) {
+    private void doStream(String actor, ChatDtos.StreamRequest request,
+                          MultimodalComposer.Composed composed, SseEmitter emitter) {
         StreamSender sender = new StreamSender(emitter);
         try {
             ChatSessionEntity session = resolveStreamSession(actor, request);
@@ -318,13 +338,28 @@ public class ChatService {
                     .data(Map.of("sessionId", session.getId(), "title", session.getTitle()),
                             MediaType.APPLICATION_JSON));
 
-            String question = request.content().trim();
-            ChatMessageEntity userMessage = appendMessage(session.getId(), "user", question, 0, 0);
+            String question = composed.prompt();
+            ChatMessageEntity userMessage = appendMessage(session.getId(), "user", question, 0, 0,
+                    writeParts(request.parts()));
             ChatSessionEntity updated = touch(session, question);
 
+            // 视觉能力判定（T-M5-03）：不支持的模型不收图片，但通过 warning 事件告知前端
+            boolean vision = composer.supportsVision(updated.getModelId());
+            if (!composed.imageDataUrls().isEmpty() && !vision) {
+                sender.emit("warning", Map.of("message",
+                        "当前模型不支持图片理解，图片已随消息保存但不会参与本轮推理；"
+                                + "如需看图请切换到视觉模型（如 gpt-4o / qwen-vl / glm-4v）"));
+            }
+            for (String warning : composed.warnings()) {
+                sender.emit("warning", Map.of("message", warning));
+            }
+            List<ModelDtos.ChatMessage> messages = composer.withImages(
+                    List.of(new ModelDtos.ChatMessage("user", question)),
+                    composed.imageDataUrls(), vision);
+
             // 真实逐 token 流式：上游增量直接转发给前端，不再整包取回后回放
-            ModelDtos.ChatResult result = modelRouterService.streamChat(
-                    updated.getModelId(), systemPromptOf(updated), question,
+            ModelDtos.ChatResult result = modelRouterService.streamChatMessages(
+                    updated.getModelId(), systemPromptOf(updated), messages,
                     readList(updated.getKbIdsJson()), 5, null, null,
                     new LiteLlmClient.StreamHandler() {
                         @Override
@@ -358,6 +393,8 @@ public class ChatService {
             done.put("fallback", result.fallback());
             done.put("sources", result.contextHits() == null ? List.of()
                     : result.contextHits().stream().map(this::toSourceView).toList());
+            // 多模态回显（T-M5-01）：把用户本条消息的片段回给前端，便于气泡内展示图片/文件卡片
+            done.put("parts", request.parts() == null ? List.of() : request.parts());
             emitter.send(SseEmitter.event().name("done").data(done, MediaType.APPLICATION_JSON));
             emitter.complete();
         } catch (Exception e) {
@@ -439,15 +476,68 @@ public class ChatService {
 
     private ChatMessageEntity appendMessage(String sessionId, String role, String content,
                                             int tokens, long latencyMs) {
+        return appendMessage(sessionId, role, content, tokens, latencyMs, null);
+    }
+
+    /**
+     * 落一条消息（T-M5-01：可带多模态片段）。
+     *
+     * @param partsJson 多模态片段 JSON；为空表示纯文本消息（存量口径不变）
+     */
+    private ChatMessageEntity appendMessage(String sessionId, String role, String content,
+                                            int tokens, long latencyMs, String partsJson) {
         ChatMessageEntity entity = new ChatMessageEntity();
         entity.setId(Ids.next("msg"));
         entity.setSessionId(sessionId);
         entity.setRole(role);
         entity.setContent(content);
+        entity.setPartsJson(partsJson);
         entity.setTokens(tokens);
         entity.setLatencyMs(latencyMs);
         entity.setCreatedAt(LocalDateTime.now());
         return messageRepository.save(entity);
+    }
+
+    /**
+     * 语音转写（T-M5-04）：把一段语音片段转成文本。
+     *
+     * <p>返回 null 表示服务端 ASR 不可用，调用方应引导前端回退浏览器识别；
+     * 这里不做「静默吞掉」处理，保证用户知道发生了什么。</p>
+     */
+    public String transcribeAudio(ChatDtos.ContentPart part) {
+        return attachmentService.transcribe(part);
+    }
+
+    /**
+     * 序列化多模态片段（T-M5-01）：只保留可回显的字段，去掉模型内部标记。
+     *
+     * <p>为空返回 null，落库为 null 即代表「纯文本消息」，前端按 content 渲染，
+     * 因此存量会话零迁移、老前端零改动。</p>
+     */
+    private String writeParts(List<ChatDtos.ContentPart> parts) {
+        if (parts == null || parts.isEmpty()) {
+            return null;
+        }
+        try {
+            return objectMapper.writeValueAsString(parts);
+        } catch (Exception e) {
+            log.warn("多模态片段序列化失败，按纯文本落库：{}", e.getMessage());
+            return null;
+        }
+    }
+
+    /** 反序列化多模态片段；损坏的 JSON 视为纯文本消息，不让历史消息读取失败 */
+    private List<ChatDtos.ContentPart> readParts(String partsJson) {
+        if (partsJson == null || partsJson.isBlank()) {
+            return List.of();
+        }
+        try {
+            return objectMapper.readValue(partsJson,
+                    objectMapper.getTypeFactory().constructCollectionType(List.class, ChatDtos.ContentPart.class));
+        } catch (Exception e) {
+            log.warn("多模态片段反序列化失败，按纯文本渲染：{}", e.getMessage());
+            return List.of();
+        }
     }
 
     private void applyAgent(ChatSessionEntity entity, String agentId, String agentName) {
@@ -509,7 +599,8 @@ public class ChatService {
         return new ChatDtos.MessageView(entity.getId(), entity.getRole(), entity.getContent(),
                 entity.getCreatedAt() == null ? "" : entity.getCreatedAt().format(TIME_FMT),
                 entity.getThinking(), entity.getTokens(), entity.getLatencyMs(),
-                entity.getFeedback(), entity.getFeedbackText(), readSources(entity.getSourcesJson()));
+                entity.getFeedback(), entity.getFeedbackText(), readSources(entity.getSourcesJson()),
+                readParts(entity.getPartsJson()));
     }
 
     private ChatDtos.SourceView toSourceView(ModelDtos.ContextHit hit) {
