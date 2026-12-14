@@ -48,7 +48,19 @@
       <div class="stat-card">
         <div class="k">Token</div>
         <div class="v">{{ task?.usedTokens ?? 0 }}<small>/ {{ task?.tokenBudget ?? 0 }}</small></div>
-        <div class="d" style="color: var(--ink-3)">上限 {{ task?.maxSteps ?? 0 }} 步 · {{ task?.timeoutSeconds ?? 0 }} 秒</div>
+        <a-progress
+          :percent="tokenPercent"
+          :show-text="false"
+          size="small"
+          :status="tokenPercent >= 100 ? 'danger' : tokenPercent >= 80 ? 'warning' : undefined"
+        />
+      </div>
+      <div class="stat-card">
+        <div class="k">控制闸</div>
+        <div class="v">{{ budget?.usedSteps ?? task?.totalSteps ?? 0 }}<small>/ {{ task?.maxSteps ?? 0 }} 步</small></div>
+        <div class="d" :style="{ color: budget?.exhausted ? 'var(--danger-6, #f53f3f)' : 'var(--ink-3)' }">
+          {{ budget?.exhausted ? budget.exhaustedReason : `已运行 ${formatElapsed(budget?.elapsedSeconds ?? 0)} · 上限 ${task?.timeoutSeconds ?? 0} 秒` }}
+        </div>
       </div>
       <div class="stat-card">
         <div class="k">时间</div>
@@ -145,15 +157,33 @@ import { useRoute, useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import { IconArrowLeft, IconRefresh } from '@arco-design/web-vue/es/icon'
 import { taskApi } from '@/api'
-import type { TaskStepView, TaskView } from '@/api'
+import type { TaskBudgetView, TaskStepView, TaskView } from '@/api'
 
 const route = useRoute()
 const router = useRouter()
 
 const taskId = computed(() => String(route.params.id || ''))
 const task = ref<TaskView | null>(null)
+/** 控制闸快照（T-M2-07）：与任务详情分开维护，避免每步推送都重算整个视图 */
+const budget = ref<TaskBudgetView | null>(null)
 const loading = ref(false)
 const acting = ref(false)
+
+/** Token 使用率：用于进度条颜色分级（80% 警告、100% 危险） */
+const tokenPercent = computed(() => {
+  const used = Number(task.value?.usedTokens ?? 0)
+  const cap = Number(task.value?.tokenBudget ?? 0)
+  if (!cap) return 0
+  return Math.min(100, Math.round((used * 100) / cap))
+})
+
+/** 秒数转「X 分 Y 秒」，让超时进度更直观 */
+function formatElapsed(seconds: number) {
+  const total = Math.max(0, Math.floor(seconds || 0))
+  const m = Math.floor(total / 60)
+  const s = total % 60
+  return m > 0 ? `${m} 分 ${s} 秒` : `${s} 秒`
+}
 
 /** SSE 连接状态：open 已连上 / closed 已结束 / idle 未连接 */
 const streamState = ref<'idle' | 'open' | 'closed'>('idle')
@@ -170,6 +200,16 @@ const canStart = computed(() =>
 const canCancel = computed(() =>
   !!task.value && !['SUCCESS', 'FAILED', 'CANCELLED'].includes(task.value.status))
 
+/** 拉取控制闸快照（T-M2-07）；失败不打断主流程，仅保持上一次数值 */
+async function reloadBudget() {
+  if (!taskId.value) return
+  try {
+    budget.value = await taskApi.budget(taskId.value)
+  } catch {
+    // 预算快照是辅助信息，失败时静默忽略即可
+  }
+}
+
 /** 拉取详情（SSE 之外的兜底路径，也是首屏数据来源） */
 async function reload() {
   if (!taskId.value) return
@@ -179,6 +219,8 @@ async function reload() {
     if (isTerminal(task.value.status)) {
       streamState.value = 'closed'
     }
+    // 详情与预算一起刷新，保证 Token / 步数 / 耗时口径一致
+    await reloadBudget()
   } catch (e) {
     Message.error((e as Error).message || '加载任务详情失败')
   } finally {
@@ -296,6 +338,8 @@ function applyStepEvent(raw: string) {
       totalSteps: Number(payload.totalSteps ?? task.value.totalSteps)
     }
     pushEvent('step', '步骤', `「${step.title}」${step.statusText}`)
+    // 步骤推进可能伴随 Token 消耗与耗时增长，顺带刷新一次控制闸快照
+    reloadBudget()
   } catch {
     // 解析失败忽略
   }

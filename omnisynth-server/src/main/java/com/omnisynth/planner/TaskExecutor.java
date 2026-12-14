@@ -22,7 +22,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -81,6 +80,8 @@ public class TaskExecutor {
     private final TaskStore taskStore;
     private final TaskViewAssembler assembler;
     private final TaskExecutionState state;
+    /** 控制闸（T-M2-07）：步数 / Token / 超时三道闸的统一判定入口 */
+    private final TaskBudgetGuard budgetGuard;
     private final BuiltinToolRegistry toolRegistry;
     private final ModelRouterService modelRouterService;
     private final KnowledgeService knowledgeService;
@@ -94,6 +95,7 @@ public class TaskExecutor {
     public TaskExecutor(TaskStore taskStore,
                         TaskViewAssembler assembler,
                         TaskExecutionState state,
+                        TaskBudgetGuard budgetGuard,
                         BuiltinToolRegistry toolRegistry,
                         ModelRouterService modelRouterService,
                         KnowledgeService knowledgeService,
@@ -104,6 +106,7 @@ public class TaskExecutor {
         this.taskStore = taskStore;
         this.assembler = assembler;
         this.state = state;
+        this.budgetGuard = budgetGuard;
         this.toolRegistry = toolRegistry;
         this.modelRouterService = modelRouterService;
         this.knowledgeService = knowledgeService;
@@ -143,7 +146,8 @@ public class TaskExecutor {
 
         int resumeSeq = fromSeq != null && fromSeq > 0 ? fromSeq : nextResumeSeq(task, plan);
         TaskBudget budget = assembler.readBudget(task);
-        guardBudgetOrThrow(task, plan, budget, resumeSeq);
+        // 控制闸预检（T-M2-07）：步数 / Token / 超时任一触顶即拒绝启动，并写明是哪一闸
+        budgetGuard.requireStartable(task, plan, budget, resumeSeq);
 
         // 先同步落库为 EXECUTING：保证前端「点执行」的响应里就能看到状态变化
         state.markExecuting(taskId, resumeSeq);
@@ -185,7 +189,6 @@ public class TaskExecutor {
         // 工具运行上下文：沙箱按需分配，只分配一次
         MutableContext ctx = new MutableContext(taskId, task.getWorkspaceId(), outputs);
         String failReason = null;
-        LocalDateTime deadline = deadlineOf(task, budget);
 
         // 恢复历史输出：断点续跑时下游步骤仍能引用已成功步骤的结果
         for (ExecutionNodeEntity row : taskStore.nodes(taskId)) {
@@ -213,9 +216,17 @@ public class TaskExecutor {
                         continue;
                     }
                 }
-                // ③ 控制闸：墙钟超时（步数与 Token 的详细闸门在 T-M2-07）
-                if (deadline != null && LocalDateTime.now().isAfter(deadline)) {
-                    failReason = "任务超时（上限 " + budget.timeoutSeconds() + " 秒），已停止推进";
+                // ③ 控制闸（T-M2-07）：步数 / Token / 超时任一触顶即停止，并写明结论
+                //    用量取最新的任务记录：上一步的模型调用可能刚把 Token 用满
+                TaskBudgetGuard.BudgetVerdict verdict =
+                        budgetGuard.check(latest, plan, budget, resumeSeq);
+                if (verdict.exhausted()) {
+                    failReason = verdict.reason();
+                    log.warn("任务控制闸触顶：taskId={} gate={} reason={}", taskId, verdict.gate(), verdict.reason());
+                    auditService.record("任务控制闸触顶", taskId, "任务", "停止",
+                            "闸门 " + verdict.gate() + " · " + verdict.reason());
+                    // 步骤层面也留痕：把仍处于 RUNNING 的节点标记失败，避免前端显示「永远执行中」
+                    budgetGuard.markStopped(taskStore.nodes(taskId), verdict);
                     break;
                 }
                 // ④ 依赖校验：依赖未成功则跳过并向下游传染
@@ -347,10 +358,24 @@ public class TaskExecutor {
             ModelDtos.ChatResult result = modelRouterService.chat(
                     step.modelRef(), system, rendered, step.knowledgeIdsOrEmpty(), 5, 0.3, 2000);
             long tokens = result.usage() == null ? 0 : result.usage().totalTokens();
-            state.addTokens(taskStore.require(ctx.taskId), tokens);
+            ExecutionEntity fresh = taskStore.require(ctx.taskId);
+            state.addTokens(fresh, tokens);
+
+            // Token 实时护栏（T-M2-07）：本次调用可能刚好把预算用穿，
+            // 此时不应再进入下一步（下一步可能还要调模型/工具），
+            // 立即以业务异常终止，由主循环统一收口为「预算耗尽」。
+            TaskBudget config = assembler.readBudget(fresh);
+            TaskBudgetGuard.BudgetVerdict verdict = budgetGuard.checkTokens(fresh, config);
+            if (verdict.exhausted()) {
+                throw BizException.conflict(verdict.reason());
+            }
+
             String content = result.content() == null ? "" : result.content().strip();
             return ToolResult.of(content, List.of(),
                     Map.of("model", result.modelName() == null ? "" : result.modelName(), "tokens", tokens));
+        } catch (BizException e) {
+            // 控制闸触顶是确定性终止，不参与重试
+            throw e;
         } catch (Exception e) {
             // 模型调用失败通常是上游瞬时不可用，按可重试处理
             throw ToolException.retryable("模型调用失败：" + e.getMessage());
@@ -514,30 +539,6 @@ public class TaskExecutor {
             }
         }
         return 1;
-    }
-
-    /** 控制闸预检：确认至少还有可执行配额，否则直接拒绝启动并写明原因 */
-    private void guardBudgetOrThrow(ExecutionEntity task, TaskPlan plan, TaskBudget budget, int resumeSeq) {
-        long remainingSteps = plan.stepsOrEmpty().stream()
-                .filter(step -> {
-                    ExecutionNodeEntity row = taskStore.node(task.getId(), step.stepId()).orElse(null);
-                    return row == null || row.getSeq() >= resumeSeq;
-                })
-                .count();
-        if (remainingSteps > budget.maxSteps()) {
-            throw BizException.conflict("计划剩余 " + remainingSteps + " 步，超出控制闸上限 "
-                    + budget.maxSteps() + " 步，请精简计划或调高上限");
-        }
-        if (task.getUsedTokens() >= budget.tokenBudget()) {
-            throw BizException.conflict("Token 预算已耗尽（" + task.getUsedTokens() + "/" + budget.tokenBudget()
-                    + "），请调高预算后重新发起任务");
-        }
-    }
-
-    /** 超时截止时间：以任务开始时间为基准，避免续跑时重新计满 */
-    private LocalDateTime deadlineOf(ExecutionEntity task, TaskBudget budget) {
-        LocalDateTime start = task.getStartedAt() == null ? LocalDateTime.now() : task.getStartedAt();
-        return start.plusSeconds(Math.max(1, budget.timeoutSeconds()));
     }
 
     /** 兜底失败收口：执行线程异常时也必须把任务置为 FAILED，禁止停在 RUNNING */

@@ -41,6 +41,8 @@ public class TaskAgentController {
     private final WorkspaceService workspaceService;
     private final AuditService auditService;
     private final TaskEventPublisher eventPublisher;
+    /** 控制闸（T-M2-07）：预算快照查询入口 */
+    private final TaskBudgetGuard budgetGuard;
 
     public TaskAgentController(TaskStore taskStore,
                                TaskViewAssembler assembler,
@@ -49,7 +51,8 @@ public class TaskAgentController {
                                TaskExecutor taskExecutor,
                                WorkspaceService workspaceService,
                                AuditService auditService,
-                               TaskEventPublisher eventPublisher) {
+                               TaskEventPublisher eventPublisher,
+                               TaskBudgetGuard budgetGuard) {
         this.taskStore = taskStore;
         this.assembler = assembler;
         this.plannerService = plannerService;
@@ -58,6 +61,7 @@ public class TaskAgentController {
         this.workspaceService = workspaceService;
         this.auditService = auditService;
         this.eventPublisher = eventPublisher;
+        this.budgetGuard = budgetGuard;
     }
 
     /**
@@ -97,6 +101,20 @@ public class TaskAgentController {
     public ApiResult<TaskDtos.TaskView> detail(@PathVariable String taskId) {
         ExecutionEntity task = taskStore.require(taskId);
         return ApiResult.ok(assembler.toView(task));
+    }
+
+    /**
+     * 控制闸快照（T-M2-07）。
+     *
+     * <p>把「还剩多少额度」实时回给前端：步数、Token、超时三个维度
+     * 各自的已用 / 上限，以及是否已触顶与触顶原因。前端据此在触顶前
+     * 就能看到预算逼近并提前干预，而不是等任务 FAILED 才知道。</p>
+     */
+    @GetMapping("/{taskId}/budget")
+    public ApiResult<TaskDtos.BudgetView> budget(@PathVariable String taskId) {
+        ExecutionEntity task = taskStore.require(taskId);
+        TaskBudget config = assembler.readBudget(task);
+        return ApiResult.ok(budgetGuard.snapshot(task, config, 1));
     }
 
     /**
