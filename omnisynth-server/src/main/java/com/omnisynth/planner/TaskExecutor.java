@@ -94,6 +94,13 @@ public class TaskExecutor {
     private final org.springframework.core.task.TaskExecutor enginePool;
     /** 产物交付服务（T-M2-10）：统一交付命名与落点 */
     private final TaskArtifactService artifactService;
+    /**
+     * 「请停止」标记：任务 ID → 已请求停止。
+     *
+     * <p>人工确认放行时会先停掉可能仍在活的原线程，再以新位点续跑；
+     * 没有这个标记时两条线程会并发写同一批节点行，把已成功的步骤改成失败。</p>
+     */
+    private final java.util.Set<String> cancelFlags = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     public TaskExecutor(TaskStore taskStore,
                         TaskViewAssembler assembler,
@@ -199,6 +206,22 @@ public class TaskExecutor {
      * ============================================================ */
 
     /**
+     * 请求停止该任务当前正在跑的线程（人工确认放行、重新启动前必调）。
+     *
+     * <p>不做强制中断，只置标记：执行线程在每个步骤开始前检查该标记并退出，
+     * 避免「中途打断」把步骤留在 RUNNING 的半截状态。停止后由调用方
+     * 立即用 {@link #start} 以新的续跑位点接续执行。</p>
+     */
+    public void stop(String taskId) {
+        cancelFlags.add(taskId);
+    }
+
+    /** 是否已被要求停止（执行线程在步骤边界消费该标记） */
+    private boolean cancelled(String taskId) {
+        return cancelFlags.remove(taskId);
+    }
+
+    /**
      * 逐步推进任务（后台线程）。
      *
      * <p>任何一步失败都会 break 出循环，由循环尾部统一收口状态，
@@ -221,6 +244,12 @@ public class TaskExecutor {
 
         try {
             for (TaskPlan.PlanStep step : plan.stepsOrEmpty()) {
+                // ⓪ 已被要求停止（人工放行/重启前会调用 stop）：立即退出，不做收口，
+                //    由接续的新线程从新位点继续，避免两条线程并发改同一批节点。
+                if (cancelled(taskId)) {
+                    log.info("收到停止指令，执行线程退出：taskId={}", taskId);
+                    return;
+                }
                 // ① 取消感知：每步开头重读任务，用户取消后立刻退出
                 ExecutionEntity latest = taskStore.find(taskId).orElse(null);
                 if (latest == null) {
@@ -238,11 +267,20 @@ public class TaskExecutor {
                         continue;
                     }
                 }
+                // ②' 幂等：已成功的步骤不再执行。续跑位点是「按 seq 推出来的」，
+                //     人工确认通过等路径无法保证位点与节点状态严格一致；
+                //     这里以节点真实状态兜底，避免「已经 SUCCESS 的步骤被再跑一遍」。
+                ExecutionNodeEntity existing = taskStore.node(taskId, step.stepId()).orElse(null);
+                if (existing != null && "SUCCESS".equals(existing.getStatus())) {
+                    continue;
+                }
                 // ③ 控制闸（T-M2-07）：步数 / Token / 超时任一触顶即停止，并写明结论
                 //    用量取最新的任务记录：上一步的模型调用可能刚把 Token 用满
                 TaskBudgetGuard.BudgetVerdict verdict =
                         budgetGuard.check(latest, plan, budget, resumeSeq);
                 if (verdict.exhausted()) {
+                    // 结论必须落到任务主记录上（stopReason），否则「被闸门拦停」与
+                    // 「还在跑」在前端看起来完全一样，任务会永远显示执行中。
                     failReason = verdict.reason();
                     log.warn("任务控制闸触顶：taskId={} gate={} reason={}", taskId, verdict.gate(), verdict.reason());
                     auditService.record("任务控制闸触顶", taskId, "任务", "停止",
@@ -261,12 +299,24 @@ public class TaskExecutor {
 
                 // ⑤ 执行该步
                 state.currentStep(taskId, step.title());
-                boolean waitHitl = executeStep(ctx, step, outputs);
-                if (waitHitl) {
-                    // 高风险步骤需要人工确认：已停在 WAITING_HITL，等确认后从该步续跑
-                    auditService.record("任务暂停待确认", taskId, "任务", "等待",
-                            "步骤 " + step.stepId() + "（" + step.title() + "）需要人工确认");
-                    return;
+                // 注意：executeStep 返回 true 有两种语义 —— 高风险步骤暂停等确认，
+                // 或失败后已升级为人工决策（节点 FAILED）。此前两种情况都直接 return，
+                // 导致「降级全部失败」之后任务主状态永远停在 WAITING_HITL 无人推进。
+                // 这里改为按任务主状态区分：真在等确认才退出，否则带失败结论继续收口。
+                boolean paused = executeStep(ctx, step, outputs);
+                if (paused) {
+                    ExecutionEntity after = taskStore.find(taskId).orElse(null);
+                    if (after != null && TaskStatus.WAITING_HITL.name().equals(after.getStatus())) {
+                        // 高风险步骤需要人工确认：已停在 WAITING_HITL，等确认后从该步续跑
+                        auditService.record("任务暂停待确认", taskId, "任务", "等待",
+                                "步骤 " + step.stepId() + "（" + step.title() + "）需要人工确认");
+                        return;
+                    }
+                    ExecutionNodeEntity failedRow = taskStore.node(taskId, step.stepId()).orElse(null);
+                    failReason = "步骤 " + step.stepId() + "（" + step.title() + "）失败："
+                            + (failedRow == null || failedRow.getErrorMessage() == null
+                            ? "重试与降级均未成功" : failedRow.getErrorMessage());
+                    break;
                 }
             }
         } catch (BizException e) {
@@ -276,6 +326,24 @@ public class TaskExecutor {
             failReason = "执行异常：" + e.getMessage();
         } finally {
             releaseSandbox(ctx);
+        }
+
+        // 收口前重读任务：执行期间用户可能已取消/驳回，或上一轮（人工确认后的续跑）
+        // 线程已把任务收口。此时既不能再做状态迁移（会抛非法迁移），
+        // 也不能把已有终态覆盖成别的结论。
+        // 另：被 stop() 主动叫停的线程不做收口，由接续线程继续推进。
+        if (cancelled(taskId)) {
+            log.info("执行线程已被叫停，跳过收口：taskId={}", taskId);
+            return;
+        }
+        ExecutionEntity current = taskStore.find(taskId).orElse(null);
+        if (current == null) {
+            log.warn("任务记录已不存在，跳过收口：taskId={}", taskId);
+            return;
+        }
+        if (TaskStatus.parse(current.getStatus()).terminal()) {
+            log.info("任务已处于终态 {}，跳过收口：taskId={}", current.getStatus(), taskId);
+            return;
         }
 
         if (failReason == null) {
@@ -300,12 +368,13 @@ public class TaskExecutor {
      * <ol>
      *   <li><b>指数退避重试</b>：只对瞬时性错误（{@link ToolException#retryable()}）生效；</li>
      *   <li><b>降级方案</b>：重试耗尽后，若计划为该步配置了降级方案，则换一种执行方式再跑一次；</li>
-     *   <li><b>人工介入</b>：降级不可用或也失败时，任务停在 WAITING_HITL 等人工决定继续/终止。</li>
+     *   <li><b>人工介入</b>：高风险动作执行前强制停在人工确认点，由人决定放行或驳回。</li>
      * </ol>
      * <p>重试次数、降级路径、失败原因分别落到节点的 {@code retry_count} /
      * {@code degrade_json} / {@code error_message}，前端可完整还原失败现场。</p>
      *
-     * @return true 表示因等待人工确认而暂停（主循环据此直接返回）
+     * @return true 表示需要主循环立即停止推进；调用方必须再读任务主状态判断
+     *         是「真在等人工确认」还是「因失败已终止」
      */
     private boolean executeStep(MutableContext ctx, TaskPlan.PlanStep step, Map<String, String> outputs) {
         String taskId = ctx.taskId;
@@ -328,11 +397,13 @@ public class TaskExecutor {
             state.failNode(taskId, step.stepId(), e.getMessage(), 0);
             throw e;
         } catch (RuntimeException e) {
-            // 执行失败（ToolException 也是 RuntimeException）：先落 FAILED，再走「重试 → 降级 → 人工介入」链路
+            // 执行失败（ToolException 也是 RuntimeException）：先落 FAILED，再走「重试 → 降级」链路
             state.failNode(taskId, step.stepId(), lastFailure(e), 0);
             StepOutcome outcome = handleFailure(ctx, step, stepType, outputs, e);
             if (outcome == null) {
-                // 失败已升级为人工决策：节点保持 FAILED，任务停在 WAITING_HITL
+                // 重试与降级都没能挽回：节点保持 FAILED，交由主循环带失败结论收口。
+                // 此前这里直接让任务停在 WAITING_HITL，但并没有对应的待确认记录，
+                // 用户无从「继续」，任务就会永远停在执行中。
                 return true;
             }
             result = outcome.result();
@@ -352,13 +423,13 @@ public class TaskExecutor {
     }
 
     /**
-     * 失败处理总入口：重试 → 降级 → 人工介入。
+     * 失败处理总入口：重试 → 降级。
      *
-     * @return 成功时的结果；返回 null 表示已转入人工决策（主循环需停止推进）
+     * @return 成功时的结果；返回 null 表示重试与降级均未挽回，由主循环把任务收口为「失败」
      */
     private StepOutcome handleFailure(MutableContext ctx, TaskPlan.PlanStep step, String stepType,
                                       Map<String, String> outputs, RuntimeException error) {
-        // 一级：指数退避重试。返回值里带回「最后一次失败原因」，供降级与人工介入展示
+        // 一级：指数退避重试。返回值里带回「最后一次失败原因」，供降级展示
         RetryOutcome tried = retry(ctx, step, stepType, outputs, error);
         if (tried.succeeded != null) {
             return tried.succeeded;
@@ -368,12 +439,15 @@ public class TaskExecutor {
         if (degraded != null) {
             return degraded;
         }
-        // 三级：降级不可用 → 转人工介入
-        escalate(ctx.taskId, step, tried.lastMessage);
+        // 降级不可用 → 交由主循环把任务收口为「失败」。
+        // 不再伪造一个「等待人工确认」的停点：此前该分支会让任务停在 WAITING_HITL，
+        // 却没有任何待确认待办可点，任务因此永久挂在「执行中」。
+        log.warn("步骤重试与降级均失败，任务将按失败收口：taskId={} stepId={} 原因：{}",
+                ctx.taskId, step.stepId(), tried.lastMessage);
         return null;
     }
 
-    /** 重试结果：成功时带结果；失败时带最后一次错误文案（降级与人工介入都要用） */
+    /** 重试结果：成功时带结果；失败时带最后一次错误文案（降级要用） */
     private record RetryOutcome(StepOutcome succeeded, String lastMessage) {
     }
 
@@ -388,7 +462,7 @@ public class TaskExecutor {
 
     /**
      * 重试包装：可重试错误按指数退避重试；不可重试或重试耗尽返回失败原因，
-     * 交由上层走降级 / 人工介入（不在此处判死任务）。
+     * 交由上层走降级（不在此处判死任务）。
      */
     private RetryOutcome retry(MutableContext ctx, TaskPlan.PlanStep step, String stepType,
                                Map<String, String> outputs, RuntimeException first) {
@@ -483,11 +557,11 @@ public class TaskExecutor {
     }
 
     /**
-     * 转人工介入（T-M2-09 第三级）。
+     * 转人工介入（T-M2-09 第三级，当前未被失败链路调用）。
      *
-     * <p>重试耗尽且降级不可用时，不再「一步失败整单判死」：把失败步骤留在
-     * FAILED、任务置 WAITING_HITL，由人决定「确认继续」（下游继续跑）或
-     * 「驳回终止」。这样长任务里一次偶发失败不会白白浪费前面所有步骤的成果。</p>
+     * <p>保留该能力用于「高风险动作等人类拍板」，不要改回失败路径：
+     * 失败步骤一旦转成 WAITING_HITL，用户只能靠待确认待办继续，
+     * 而自动跑批场景无人值守时任务会永久挂起 —— 失败应如实收口为 FAILED。</p>
      */
     private void escalate(String taskId, TaskPlan.PlanStep step, String failureReason) {
         ExecutionNodeEntity row = taskStore.node(taskId, step.stepId()).orElse(null);

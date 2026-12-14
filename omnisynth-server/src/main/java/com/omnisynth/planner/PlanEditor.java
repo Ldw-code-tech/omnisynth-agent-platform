@@ -273,19 +273,23 @@ public class PlanEditor {
         ExecutionNodeEntity row = taskStore.node(task.getId(), stepId)
                 .orElseThrow(() -> BizException.conflict("待确认步骤已不存在，无法放行：" + stepId));
         // 失败转人工（T-M2-09）与高风险确认（T-M2-08）共用本方法：
-        // 前者节点可能已是 FAILED，且续跑位点已被置为「下一步」，
-        // 因此这里只把「非失败态」的挂起步骤置成功，避免把一次真实失败粉饰成成功。
+        // 前者节点可能已是 FAILED，续跑位点已在 escalate 时指向「下一步」；
+        // 后者节点是 WAITING，放行后位点必须指向「下一步」而不是本步，
+        // 否则会从原地重跑（状态已 SUCCESS 仍被再次执行）。
         boolean failedEscalation = "FAILED".equals(row.getStatus());
-        if (!failedEscalation) {
+        boolean alreadyApproved = "SUCCESS".equals(row.getStatus());
+        if (!failedEscalation && !alreadyApproved) {
             row.setStatus("SUCCESS");
             row.setOutputJson("人工确认通过" + (opinion == null || opinion.isBlank() ? "" : "：" + opinion));
-        } else {
+            row.setFinishedAt(java.time.LocalDateTime.now());
+            taskStore.nodeRepository().save(row);
+        } else if (failedEscalation) {
             row.setErrorMessage(null);
             row.setOutputJson("人工确认放行" + (opinion == null || opinion.isBlank() ? "" : "：" + opinion)
                     + "（该步执行失败，已由人工决定继续后续步骤）");
+            row.setFinishedAt(java.time.LocalDateTime.now());
+            taskStore.nodeRepository().save(row);
         }
-        row.setFinishedAt(java.time.LocalDateTime.now());
-        taskStore.nodeRepository().save(row);
         // 清理挂起标记：步骤已放行，任务从该步之后继续
         task.setStatus(TaskStatus.RUNNING.name());
         task.setPlanStatus(PlanStatus.EXECUTING);
@@ -295,7 +299,7 @@ public class PlanEditor {
         task.setCurrentNodeLabel(null);
         // 续跑位点必须显式指向挂起步骤的下一步：本方法与 TaskExecutor.start 处于同一事务，
         // start 内的 nextResumeSeq 读不到上面尚未提交的节点状态，会误判为「挂起步骤仍未完成」
-        // 而把位点回落到该步自身，导致放行后从原地重跑（更糟的是状态已 SUCCESS 却被再次执行）。
+        // 而把位点回落到该步自身。
         task.setResumeSeq(row.getSeq() + 1);
         taskStore.save(task);
     }

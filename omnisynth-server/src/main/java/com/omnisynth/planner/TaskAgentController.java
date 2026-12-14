@@ -233,6 +233,11 @@ public class TaskAgentController {
             return ApiResult.ok(assembler.toView(task));
         }
         taskStore.transition(task, TaskStatus.CANCELLED, "用户主动取消任务");
+        // 取消后计划不应再停留在「执行中」，否则用户想改计划/重跑会被状态守卫一直拦住
+        if (PlanStatus.EXECUTING.equals(task.getPlanStatus())) {
+            task.setPlanStatus(PlanStatus.CONFIRMED);
+            taskStore.save(task);
+        }
         auditService.success("取消任务", taskId, "任务", "用户主动取消");
         // 步骤流：取消是终态，推完终态事件即关闭连接（执行线程在下一步边界自行退出）
         eventPublisher.done(taskId, "用户主动取消任务");
@@ -285,7 +290,11 @@ public class TaskAgentController {
         planEditor.markHitlApproved(task, stepId, opinion);
         auditService.success("人工确认通过", taskId, "任务",
                 "步骤 " + stepId + (opinion.isBlank() ? "" : " · 意见：" + opinion));
-        // fromSeq 传 null 走执行器自动推断：续跑位点就是挂起步骤的序号
+        // 同一任务只允许一条执行线程：原线程可能仍在活（例如 s5 降级后又在等确认），
+        // 直接再 start 会让两条线程并发写同一批节点行。
+        // stop 是「步骤边界退出」的协作式叫停，随后由新线程从 resumeSeq 继续。
+        taskExecutor.stop(taskId);
+        // fromSeq 传 null 走执行器自动推断：续跑位点就是挂起步骤序号 +1（已在 markHitlApproved 落库）
         taskExecutor.start(taskId, null);
         return ApiResult.ok(assembler.toView(taskStore.require(taskId)));
     }

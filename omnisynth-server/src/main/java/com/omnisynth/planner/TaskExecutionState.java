@@ -161,6 +161,12 @@ public class TaskExecutionState {
     @Transactional
     public ExecutionNodeEntity failNode(String taskId, String stepId, String message, int retryCount) {
         ExecutionNodeEntity row = requireRow(taskId, stepId);
+        // 已成功的步骤不能再被改回失败：并发续跑（人工确认放行）时，
+        // 后到的线程会把人工放行的节点重新标成 FAILED，任务因此卡在「节点成功但主状态失败」。
+        if ("SUCCESS".equals(row.getStatus())) {
+            log.info("步骤已成功，忽略失败写入：taskId={} stepId={}", taskId, stepId);
+            return row;
+        }
         row.setStatus("FAILED");
         row.setRetryCount(retryCount);
         row.setErrorMessage(truncate(message, 480));
@@ -290,7 +296,7 @@ public class TaskExecutionState {
             task.setHitlNodeId(row.getNodeId());
             task.setHitlApproved(null);
             task.setHitlOpinion(reason);
-            // 续跑位点指向下一步：人工确认「继续」后直接推进，不重复执行已失败步骤
+            // 续跑位点指向「下一步」：确认放行后直接推进，不重复执行已失败步骤
             task.setResumeSeq(row.getSeq() + 1);
             executionRepository.save(task);
             createHitlTask(task, row, reason);
@@ -365,10 +371,29 @@ public class TaskExecutionState {
         return sb.toString().strip();
     }
 
-    /** 任务主记录同步：已确认 / 已停止 */
+    /**
+     * 任务主记录同步：已确认 / 已停止。
+     *
+     * <p>收口必须同时把 {@code planStatus} 从「执行中」拉回「已确认」：
+     * 只改主状态会让任务停在「成功但计划仍执行中」的矛盾组合，
+     * 且用户后续想改计划/重跑阶段时会被 {@code EXECUTING} 状态一直拦住。</p>
+     */
     @Transactional
     public void finish(String taskId, TaskStatus target, String stopReason) {
-        taskStore.find(taskId).ifPresent(task -> taskStore.transition(task, target, stopReason));
+        taskStore.find(taskId).ifPresent(task -> {
+            taskStore.transition(task, target, stopReason);
+            if (target.terminal() && PlanStatus.EXECUTING.equals(task.getPlanStatus())) {
+                PlanStatus.requireTransition(task.getPlanStatus(), PlanStatus.CONFIRMED);
+                task.setPlanStatus(PlanStatus.CONFIRMED);
+                executionRepository.save(task);
+            }
+            if (target.terminal()) {
+                // 终态下不应再残留挂起标记，否则前端仍会渲染人工确认卡片
+                task.setHitlNodeId(null);
+                task.setCurrentNodeLabel(null);
+                executionRepository.save(task);
+            }
+        });
     }
 
     /** 手工保存任务主记录（执行器改字段后用） */
