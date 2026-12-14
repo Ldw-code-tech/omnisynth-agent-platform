@@ -29,7 +29,7 @@ export const MENUS: MenuItem[] = [
     key: 'create', title: '创建中心', path: '/create', icon: 'icon-tool', module: 'create',
     children: [
       { key: 'create-agents', title: '智能体创建', path: '/create/agents', icon: 'icon-robot', module: 'create' },
-      { key: 'create-workflows', title: '工作流编排', path: '/create/workflows', icon: 'icon-branch', module: 'create' },
+      { key: 'create-workflows', title: '编排中心', path: '/create/workflows', icon: 'icon-branch', module: 'create' },
       { key: 'create-knowledge', title: '知识库管理', path: '/create/knowledge', icon: 'icon-book', module: 'create' },
       { key: 'create-models', title: '模型管理', path: '/create/models', icon: 'icon-cloud', module: 'create' }
     ]
