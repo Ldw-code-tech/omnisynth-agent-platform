@@ -259,9 +259,9 @@
       <div class="cm-form">
         <div class="cm-row">
           <div class="cm-label">API 格式 <span class="req">*</span></div>
-          <a-select v-model="customForm.apiFormat" class="w-full">
-            <a-option value="OpenAI">OpenAI Chat Completions 兼容格式</a-option>
-          </a-select>
+          <Select v-model="customForm.apiFormat" class="w-full">
+            <Option value="OpenAI">OpenAI Chat Completions 兼容格式</Option>
+          </Select>
           <div class="field-hint">
             支持 OpenAI Chat Completions 协议的服务，例如 OpenAI、DeepSeek、通义千问、vLLM、Ollama 等。
           </div>
@@ -269,7 +269,7 @@
 
         <div class="cm-row">
           <div class="cm-label">自定义请求地址 <span class="req">*</span></div>
-          <a-input
+          <Input
             v-model="customForm.baseUrl"
             placeholder="https://api.openai.com/v1"
             allow-clear
@@ -282,12 +282,12 @@
         <div class="cm-grid2">
           <div class="cm-row">
             <div class="cm-label">模型 ID <span class="req">*</span></div>
-            <a-input v-model="customForm.modelId" placeholder="例如 gpt-4.1-mini" allow-clear />
+            <Input v-model="customForm.modelId" placeholder="例如 gpt-4.1-mini" allow-clear />
             <div class="field-hint">供应商文档中的模型标识，用于实际请求。</div>
           </div>
           <div class="cm-row">
             <div class="cm-label">模型展示名称</div>
-            <a-input
+            <Input
               v-model="customForm.name"
               placeholder="选填，默认使用模型 ID"
               :max-length="64"
@@ -300,7 +300,7 @@
 
         <div class="cm-row">
           <div class="cm-label">API 密钥 <span v-if="!editingId" class="req">*</span></div>
-          <a-input-password
+          <InputPassword
             v-model="customForm.apiKey"
             :placeholder="editingId ? '留空则保持原密钥不变' : 'sk-...'"
             allow-clear
@@ -320,22 +320,22 @@
         <div v-if="advanced" class="adv-body">
           <div class="cm-row">
             <div class="cm-label">模型系列</div>
-            <a-select
+            <Select
               v-model="customForm.modelSeries"
               placeholder="选择或输入模型系列"
               allow-create
               allow-clear
             >
-              <a-option value="GPT">GPT</a-option>
-              <a-option value="DeepSeek">DeepSeek</a-option>
-              <a-option value="通义千问">通义千问</a-option>
-              <a-option value="Claude">Claude</a-option>
-              <a-option value="自定义">自定义</a-option>
-            </a-select>
+              <Option value="GPT">GPT</Option>
+              <Option value="DeepSeek">DeepSeek</Option>
+              <Option value="通义千问">通义千问</Option>
+              <Option value="Claude">Claude</Option>
+              <Option value="自定义">自定义</Option>
+            </Select>
           </div>
           <div class="cm-row">
             <div class="cm-label">上下文窗口（输入）</div>
-            <a-input v-model="customForm.contextWindowIn" placeholder="例如 128K" allow-clear />
+            <Input v-model="customForm.contextWindowIn" placeholder="例如 128K" allow-clear />
             <div class="ctx-presets">
               <span
                 v-for="v in INPUT_PRESETS"
@@ -348,7 +348,7 @@
           </div>
           <div class="cm-row">
             <div class="cm-label">上下文窗口（输出）</div>
-            <a-input v-model="customForm.contextWindowOut" placeholder="例如 16K" allow-clear />
+            <Input v-model="customForm.contextWindowOut" placeholder="例如 16K" allow-clear />
             <div class="ctx-presets">
               <span
                 v-for="v in OUTPUT_PRESETS"
@@ -397,7 +397,7 @@
  */
 import { computed, h, onMounted, onUnmounted, ref } from 'vue'
 import type { EChartsOption } from 'echarts'
-import { Message, Modal } from '@arco-design/web-vue'
+import { Input, InputPassword, Message, Modal, Option, Select } from '@arco-design/web-vue'
 import {
   IconCheckCircle,
   IconCloseCircle,
