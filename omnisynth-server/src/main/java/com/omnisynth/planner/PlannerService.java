@@ -231,10 +231,17 @@ public class PlannerService {
                 continue;
             }
             String toolName = node.path("toolName").asText("").strip();
+            Map<String, Object> toolArgs = toArgs(node.path("toolArgs"));
             if (TaskPlan.PlanStep.TYPE_TOOL.equals(stepType)) {
                 // 工具白名单：模型编造的工具名一律不认，降级为模型生成，避免执行期必然失败
                 if (!BUILTIN_TOOLS.containsKey(toolName)) {
                     log.debug("规划步骤引用了未注册工具 {}，已降级为模型生成步骤：stepId={}", toolName, stepId);
+                    stepType = TaskPlan.PlanStep.TYPE_MODEL;
+                    toolName = null;
+                } else if (!hasUsableToolArgs(toolName, toolArgs)) {
+                    // 模型只给出「自然语言描述」而非可执行入参时，工具调用必然失败；
+                    // 与其执行期报错并把任务拖进人工介入，不如提前降级为模型生成步骤
+                    log.info("规划步骤 {} 的工具入参不可执行（工具 {}），已降级为模型生成步骤", stepId, toolName);
                     stepType = TaskPlan.PlanStep.TYPE_MODEL;
                     toolName = null;
                 }
@@ -248,7 +255,7 @@ public class PlannerService {
                     node.path("detail").asText(""),
                     stepType,
                     toolName,
-                    toArgs(node.path("toolArgs")),
+                    toolArgs,
                     node.path("modelRef").asText(null),
                     node.path("prompt").asText(null),
                     toStringList(node.path("knowledgeIds")),
@@ -376,6 +383,36 @@ public class PlannerService {
     /** 交付步骤默认标记为需确认：产物对外交付属于「不可逆对外动作」的前置环节 */
     private boolean isDeliverRisky(String stepType) {
         return TaskPlan.PlanStep.TYPE_DELIVER.equals(stepType);
+    }
+
+    /**
+     * 校验工具入参是否真的可执行。
+     *
+     * <p>大模型经常把「要做什么」当成参数值填进来（例如 code 里写
+     * {@code "ls -R . ; 遍历检查记录类文件…"}），这种自然语言混排的伪脚本
+     * 交给 shell 执行必然报错。这里对 code_run 做最小可执行性判定：
+     * 含中文描述、或以说明性字眼为主的入参一律视为不可执行。</p>
+     */
+    private boolean hasUsableToolArgs(String toolName, Map<String, Object> args) {
+        if (args == null || args.isEmpty()) {
+            return false;
+        }
+        if (!"code_run".equals(toolName)) {
+            // 其余内置工具只要求有入参，具体参数校验由工具自身在调用时给出明确报错
+            return true;
+        }
+        Object code = args.getOrDefault("code", args.get("command"));
+        String script = code == null ? "" : String.valueOf(code).strip();
+        if (script.isEmpty()) {
+            return false;
+        }
+        // 伪脚本识别：出现中文字符说明混入了自然语言描述，不是可直接执行的命令
+        for (int i = 0; i < script.length(); i++) {
+            if (Character.UnicodeScript.of(script.charAt(i)) == Character.UnicodeScript.HAN) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** 重试次数夹紧到 0~4：过多重试只会浪费预算 */

@@ -293,6 +293,10 @@ public class PlanEditor {
         task.setHitlApproved(true);
         task.setHitlOpinion(opinion);
         task.setCurrentNodeLabel(null);
+        // 续跑位点必须显式指向挂起步骤的下一步：本方法与 TaskExecutor.start 处于同一事务，
+        // start 内的 nextResumeSeq 读不到上面尚未提交的节点状态，会误判为「挂起步骤仍未完成」
+        // 而把位点回落到该步自身，导致放行后从原地重跑（更糟的是状态已 SUCCESS 却被再次执行）。
+        task.setResumeSeq(row.getSeq() + 1);
         taskStore.save(task);
     }
 

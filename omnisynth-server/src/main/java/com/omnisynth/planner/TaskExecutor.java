@@ -162,7 +162,8 @@ public class TaskExecutor {
             throw BizException.conflict("任务已结束（" + current.text()
                     + "），请重新发起任务、重跑指定阶段或从失败处派生分支");
         }
-        int resumeSeq = fromSeq != null && fromSeq > 0 ? fromSeq : nextResumeSeq(task, plan);
+        int resumeSeq = fromSeq != null && fromSeq > 0 ? fromSeq
+                : Math.max(nextResumeSeq(task, plan), task.getResumeSeq() == null ? 0 : task.getResumeSeq());
         TaskBudget budget = assembler.readBudget(task);
         // 控制闸预检（T-M2-07）：步数 / Token / 超时任一触顶即拒绝启动，并写明是哪一闸
         budgetGuard.requireStartable(task, plan, budget, resumeSeq);
@@ -628,6 +629,13 @@ public class TaskExecutor {
         boolean irreversible = false;
         if (TaskPlan.PlanStep.TYPE_TOOL.equals(step.stepType()) && step.toolName() != null) {
             irreversible = toolRegistry.get(step.toolName()).map(BuiltinTool::irreversible).orElse(false);
+            // code_run 按脚本内容判定：只读脚本直接放行，写/删/发等破坏性命令仍需人工确认，
+            // 否则生成报告这类任务会在每一步都被迫停下来等确认，实际无法自动执行
+            if ("code_run".equals(step.toolName()) && step.toolArgs() != null) {
+                String code = String.valueOf(step.toolArgs().getOrDefault("code",
+                        step.toolArgs().getOrDefault("command", "")));
+                irreversible = com.omnisynth.planner.tools.CodeRunTool.isDestructive(code);
+            }
         }
         return hitlGate.evaluate(step, irreversible, step.toolArgs());
     }

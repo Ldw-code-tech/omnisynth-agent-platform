@@ -58,10 +58,34 @@ public class CodeRunTool implements BuiltinTool {
         return "沙箱代码执行";
     }
 
+    /**
+     * 只有真正具破坏性的命令才需要人工确认。
+     *
+     * <p>早期实现恒返回 true，导致读文件、算数这类只读脚本也要人工放行，
+     * 任务几乎每步都停在确认点，实际不可用。风险判定下沉到命令内容：
+     * 危险的写/删/发命令由 {@link #destructiveCommands()} 识别，
+     * 真正的命令黑名单拦截仍由 {@link CommandGuard} 在执行前兜底。</p>
+     */
     @Override
     public boolean irreversible() {
-        // 代码执行存在破坏性风险，对外发送/删除类命令必须人工确认（T-M2-08）
-        return true;
+        return false;
+    }
+
+    /** 破坏性动作关键字：命中即需人工确认（只读命令直接放行） */
+    private static final List<String> DESTRUCTIVE_KEYWORDS = List.of(
+            "rm ", "rmdir", "del ", "erase ", "drop table", "truncate", "mkfs",
+            "format ", "shutdown", "reboot", "> ", ">> ", "chmod 7", "chown ",
+            "git push", "npm publish", "docker rm", "kill -9", "curl -X POST",
+            "curl -X PUT", "curl -X DELETE", "wget "
+    );
+
+    /** 判断命令是否包含破坏性动作 */
+    public static boolean isDestructive(String command) {
+        if (command == null || command.isBlank()) {
+            return false;
+        }
+        String lowered = command.toLowerCase();
+        return DESTRUCTIVE_KEYWORDS.stream().anyMatch(lowered::contains);
     }
 
     @Override
