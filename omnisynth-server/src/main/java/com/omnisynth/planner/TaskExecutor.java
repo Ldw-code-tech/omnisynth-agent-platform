@@ -163,7 +163,7 @@ public class TaskExecutor {
                     + "），请重新发起任务、重跑指定阶段或从失败处派生分支");
         }
         int resumeSeq = fromSeq != null && fromSeq > 0 ? fromSeq
-                : Math.max(nextResumeSeq(task, plan), task.getResumeSeq() == null ? 0 : task.getResumeSeq());
+                : Math.max(nextResumeSeq(task, plan), task.getResumeSeq());
         TaskBudget budget = assembler.readBudget(task);
         // 控制闸预检（T-M2-07）：步数 / Token / 超时任一触顶即拒绝启动，并写明是哪一闸
         budgetGuard.requireStartable(task, plan, budget, resumeSeq);
