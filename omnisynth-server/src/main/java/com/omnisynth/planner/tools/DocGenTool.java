@@ -88,35 +88,83 @@ public class DocGenTool implements BuiltinTool {
         StringBuilder md = new StringBuilder();
         md.append("# ").append(title.strip()).append("\n\n");
         Object rawSections = args == null ? null : args.get("sections");
-        boolean wrote = false;
+        // 字段：heading=null 表示该段没有章节名（纯段落）
+        List<String[]> entries = new java.util.ArrayList<>();
+        boolean hasBody = false;
         if (rawSections instanceof List<?> sections) {
             for (Object item : sections) {
                 if (item instanceof Map<?, ?> section) {
                     Object heading = section.get("heading");
                     Object content = section.containsKey("content") ? section.get("content") : section.get("text");
-                    if (heading != null && !String.valueOf(heading).isBlank()) {
-                        md.append("## ").append(String.valueOf(heading).strip()).append("\n\n");
+                    boolean bodyOk = content != null && !String.valueOf(content).isBlank();
+                    if (bodyOk) {
+                        hasBody = true;
                     }
-                    if (content != null && !String.valueOf(content).isBlank()) {
-                        md.append(String.valueOf(content).strip()).append("\n\n");
-                        wrote = true;
-                    }
+                    entries.add(new String[]{
+                            heading == null || String.valueOf(heading).isBlank() ? null : String.valueOf(heading).strip(),
+                            bodyOk ? String.valueOf(content).strip() : null});
                 } else if (item != null && !String.valueOf(item).isBlank()) {
-                    // 纯字符串：当作无标题段落
-                    md.append(String.valueOf(item).strip()).append("\n\n");
-                    wrote = true;
+                    // 纯字符串：模型常把章节标题直接写成字符串
+                    entries.add(new String[]{String.valueOf(item).strip(), null});
                 }
             }
         }
-        if (!wrote) {
-            // 兜底：把上一步输出作为唯一正文，保证文档不会只有标题
-            String prev = ctx.variable("prevOutput");
+
+        String prev = ctx.variable("prevOutput");
+        if (!hasBody && !entries.isEmpty() && prev != null && !prev.isBlank()) {
+            // 模型只给了章节标题没给正文：把上游内容按章节切分填充，
+            // 否则产出的「文档」通篇只有标题，用户拿到手无法使用
+            List<String> blocks = new java.util.ArrayList<>();
+            for (String block : prev.strip().split("\\n\\s*\\n")) {
+                if (!block.isBlank()) {
+                    blocks.add(block.strip());
+                }
+            }
+            int per = Math.max(1, (blocks.size() + entries.size() - 1) / Math.max(1, entries.size()));
+            int cursor = 0;
+            for (String[] entry : entries) {
+                md.append("## ").append(entry[0]).append("\n\n");
+                int to = Math.min(cursor + per, blocks.size());
+                while (cursor < to) {
+                    md.append(blocks.get(cursor++)).append("\n\n");
+                }
+            }
+            // 上游内容比章节多时，剩余部分并入最后一章，避免丢内容
+            while (cursor < blocks.size()) {
+                md.append(blocks.get(cursor++)).append("\n\n");
+            }
+            return finish(md);
+        }
+
+        if (!entries.isEmpty() && !hasBody) {
+            // 连上游内容都没有：至少把章节标题落下来，并显式标注缺正文
+            for (String[] entry : entries) {
+                md.append("## ").append(entry[0]).append("\n\n");
+            }
+            md.append("_（本次任务未产出可汇总的正文内容）_\n\n");
+            return finish(md);
+        }
+
+        for (String[] entry : entries) {
+            if (entry[0] != null) {
+                md.append("## ").append(entry[0]).append("\n\n");
+            }
+            if (entry[1] != null) {
+                md.append(entry[1]).append("\n\n");
+            }
+        }
+        if (entries.isEmpty() || !hasBody) {
             if (prev != null && !prev.isBlank()) {
                 md.append("## 主要内容\n\n").append(prev.strip()).append("\n\n");
-            } else {
+            } else if (entries.isEmpty()) {
                 md.append("_（本次任务未产出可汇总的正文内容）_\n\n");
             }
         }
+        return finish(md);
+    }
+
+    /** 统一收尾：裁掉尾部空白并按上限截断 */
+    private String finish(StringBuilder md) {
         String text = md.toString().strip() + "\n";
         return text.length() > MAX_CONTENT_CHARS
                 ? text.substring(0, MAX_CONTENT_CHARS) + "\n\n…（正文超过 " + MAX_CONTENT_CHARS + " 字符已截断）\n"
