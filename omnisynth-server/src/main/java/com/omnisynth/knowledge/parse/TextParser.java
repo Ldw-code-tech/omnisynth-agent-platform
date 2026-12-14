@@ -1,6 +1,7 @@
 package com.omnisynth.knowledge.parse;
 
 import com.omnisynth.common.BizException;
+import com.omnisynth.knowledge.KnowledgeDtos;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
