@@ -56,6 +56,8 @@ services:
       OMNI_AUTH_ENABLED: ${OMNI_AUTH_ENABLED:-true}
       OMNI_CORS_ORIGINS: ${OMNI_CORS_ORIGINS:-http://127.0.0.1:8080}
       OMNI_JWT_SECRET: ${OMNI_JWT_SECRET:?请设置 OMNI_JWT_SECRET}
+      # 测试实例用 update 自动补齐缺失列；生产建议显式设为 none 并走迁移脚本
+      JPA_DDL_AUTO: ${JPA_DDL_AUTO:-update}
       OMNI_SEED_ENABLED: ${OMNI_SEED_ENABLED:-true}
       OMNI_MCP_ALLOW_PRIVATE_HOSTS: ${OMNI_MCP_ALLOW_PRIVATE_HOSTS:-false}
       JAVA_OPTS: ${JAVA_OPTS:--Xms512m -Xmx1024m -Duser.timezone=Asia/Shanghai}
@@ -64,6 +66,7 @@ services:
       - "${BACKEND_PORT:-8081}:8080"
     volumes:
       - server-logs:/app/logs
+      - server-data:/app/data
     networks: [omnisynth]
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/8080'"]
@@ -88,6 +91,7 @@ volumes:
   mysql-data:
   redis-data:
   server-logs:
+  server-data:
 
 networks:
   omnisynth:
