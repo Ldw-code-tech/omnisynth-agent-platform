@@ -228,25 +228,18 @@
               </a-select>
             </a-form-item>
 
-            <div class="chat-box">
-              <div v-for="(msg, i) in chatMessages" :key="i" class="chat-row" :class="msg.role">
-                <div class="bubble">{{ msg.content }}</div>
-              </div>
-              <div v-if="chatting" class="chat-row assistant">
-                <div class="bubble typing">正在理解需求…</div>
-              </div>
-            </div>
-
-            <div class="chat-input">
-              <a-textarea
-                v-model="chatInput"
-                :auto-size="{ minRows: 2, maxRows: 4 }"
-                placeholder="描述要解决的问题，例如：帮我做一个会议通知与回执催办的智能体，逾期自动催办，发布前人工确认"
-                @keydown.enter.exact.prevent="sendChat"
+            <!-- 对话创建：复用 AI 对话组件层，需求澄清与草稿生成走同一套交互 -->
+            <div class="dialog-chat">
+              <AgentChatPanel
+                :agent="null"
+                :history="chatMessages"
+                :send-handler="handleCreateDialogue"
+                :show-sessions="false"
+                :show-head="false"
+                :user-name="user.name"
+                welcome-title="描述你要创建的智能体"
+                welcome-desc="我会先澄清关键信息，再生成可直接落地的配置；生成草稿后可一键创建。"
               />
-              <a-button type="primary" :loading="chatting" :disabled="!dialogueModel" @click="sendChat">
-                <template #icon><icon-send /></template>发送
-              </a-button>
             </div>
 
             <div v-if="draft" class="draft-card">
@@ -294,8 +287,9 @@ import {
   IconCheckCircle, IconEdit, IconExperiment, IconPlus,
   IconRobot, IconSearch, IconSend
 } from '@arco-design/web-vue/es/icon'
-import type { Agent, AgentForm, AgentType, LifecycleStatus, ModelItem, Priority } from '@/types'
+import type { Agent, AgentForm, AgentType, ChatMessage, LifecycleStatus, ModelItem, Priority } from '@/types'
 import { api, type AgentDialogueDraft } from '@/api'
+import AgentChatPanel from '@/components/ai-chat/AgentChatPanel.vue'
 import { useUserStore } from '@/stores/user'
 
 const router = useRouter()
@@ -394,10 +388,7 @@ const dialogueModel = ref('')
 const chatModels = computed(() => models.value.filter(m =>
   m.status === '启用' && m.capabilities.some(c => ['文本生成', '推理', '代码'].includes(c))
 ))
-const chatMessages = ref<{ role: 'user' | 'assistant'; content: string }[]>([
-  { role: 'assistant', content: '描述你想创建的智能体要解决的业务问题，我会先澄清关键信息，再生成可落地的配置。' }
-])
-const chatInput = ref('')
+const chatMessages = ref<ChatMessage[]>([])
 const chatting = ref(false)
 // 模型最新生成的草稿
 const draft = ref<AgentDialogueDraft | null>(null)
@@ -408,10 +399,7 @@ const appliedDraft = ref<AgentDialogueDraft | null>(null)
 async function openCreate() {
   Object.assign(form, createDefault())
   mode.value = 'form'
-  chatMessages.value = [
-    { role: 'assistant', content: '描述你想创建的智能体要解决的业务问题，我会先澄清关键信息，再生成可落地的配置。' }
-  ]
-  chatInput.value = ''
+  chatMessages.value = []
   draft.value = null
   appliedDraft.value = null
   createVisible.value = true
@@ -430,27 +418,23 @@ async function openCreate() {
   }
 }
 
-/** 发送一轮对话：由选定模型理解意图，达到条件时返回草稿 */
-async function sendChat() {
-  if (chatting.value) return
-  if (!dialogueModel.value) { Message.warning('请选择需求理解模型'); return }
-  const text = chatInput.value.trim()
-  if (!text) { Message.warning('请输入需求描述'); return }
-  chatMessages.value.push({ role: 'user', content: text })
-  chatInput.value = ''
+/** 一轮需求澄清：由选定模型理解意图，达到条件时返回草稿；返回文本将写入对话组件 */
+async function handleCreateDialogue(text: string): Promise<string> {
+  if (!dialogueModel.value) throw new Error('请选择需求理解模型')
   chatting.value = true
   try {
-    const result = await api.agentDialogue({
-      modelId: dialogueModel.value,
-      messages: chatMessages.value
-    })
-    chatMessages.value.push({ role: 'assistant', content: result.reply })
+    const messages = chatMessages.value
+      .filter(m => m.role === 'user' || m.content)
+      .map(m => ({ role: m.role, content: m.content }))
+    // 当前问题尚未进入历史，需显式带上作为本轮输入
+    messages.push({ role: 'user', content: text })
+    const result = await api.agentDialogue({ modelId: dialogueModel.value, messages })
+    chatMessages.value.push({ role: 'assistant', content: result.reply, time: new Date().toISOString() })
     if (result.draft) {
       draft.value = result.draft
       Message.success('已生成智能体草稿，可直接创建或应用到表单')
     }
-  } catch (e) {
-    Message.error((e as Error).message || '模型调用失败，请检查模型接入配置')
+    return result.reply
   } finally {
     chatting.value = false
   }

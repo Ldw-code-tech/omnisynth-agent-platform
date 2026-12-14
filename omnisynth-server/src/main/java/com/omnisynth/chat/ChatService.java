@@ -11,6 +11,7 @@ import com.omnisynth.common.Ids;
 import com.omnisynth.governance.GovernanceService;
 import com.omnisynth.model.ModelDtos;
 import com.omnisynth.model.ModelRouterService;
+import com.omnisynth.model.LiteLlmClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -172,8 +173,124 @@ public class ChatService {
                 readList(updated.getKbIdsJson()), 5, null, null);
         ChatMessageEntity assistant = appendMessage(sessionId, "assistant", result.content(),
                 result.usage() == null ? 0 : result.usage().totalTokens(), result.latencyMs());
+        assistant.setThinking(result.thinking());
+        assistant.setSourcesJson(writeSources(result.contextHits()));
+        messageRepository.save(assistant);
         return new ChatDtos.ReplyView(sessionId, toMessageView(assistant),
                 assistant.getTokens(), assistant.getLatencyMs());
+    }
+
+    /* ============================================================
+     * 消息级操作：反馈 / 重新生成 / 提示词只读
+     * ============================================================ */
+
+    /** 消息点赞或点踩：幂等覆盖，重复提交同一评价以最后一次为准 */
+    @Transactional
+    public ChatDtos.MessageView feedback(String messageId, ChatDtos.FeedbackRequest request) {
+        ChatMessageEntity entity = requireMessage(messageId);
+        String rating = request.rating() == null ? "" : request.rating().trim().toLowerCase();
+        if (!"up".equals(rating) && !"down".equals(rating)) {
+            throw BizException.badRequest("评价类型仅支持 up（点赞）或 down（点踩）");
+        }
+        entity.setFeedback(rating);
+        entity.setFeedbackText("down".equals(rating) ? request.reason() : null);
+        messageRepository.save(entity);
+        auditService.success("down".equals(rating) ? "点踩回答" : "点赞回答",
+                defaultIfBlank(entity.getSessionId(), "-"), "会话消息", messageId);
+        return toMessageView(entity);
+    }
+
+    /**
+     * 重新生成：以该助手消息上一条用户提问为准，重新调用模型并覆盖原回答。
+     *
+     * <p>覆盖而非新增，避免同一问出现两条回答导致上下文错乱；
+     * 重新生成后清空原有评价，让用户可以重新评判。</p>
+     */
+    @Transactional
+    public ChatDtos.MessageView regenerate(String messageId) {
+        ChatMessageEntity target = requireMessage(messageId);
+        if (!"assistant".equals(target.getRole())) {
+            throw BizException.badRequest("只能对助手回答执行重新生成");
+        }
+        ChatSessionEntity session = require(target.getSessionId());
+        String question = messageRepository
+                .findBySessionIdOrderByCreatedAtAsc(session.getId()).stream()
+                .filter(item -> "user".equals(item.getRole()))
+                .filter(item -> !item.getCreatedAt().isAfter(target.getCreatedAt()))
+                .map(ChatMessageEntity::getContent)
+                .reduce((a, b) -> b)
+                .orElseThrow(() -> BizException.badRequest("未找到对应的用户提问，无法重新生成"));
+        governanceService.enforceRuntime("对话消息", question);
+        enforceInputGuards("对话消息", question, session.getId());
+
+        ModelDtos.ChatResult result = modelRouterService.chat(
+                session.getModelId(), systemPromptOf(session), question,
+                readList(session.getKbIdsJson()), 5, null, null);
+        target.setContent(result.content());
+        target.setThinking(result.thinking());
+        target.setTokens(result.usage() == null ? 0 : result.usage().totalTokens());
+        target.setLatencyMs(result.latencyMs());
+        target.setSourcesJson(writeSources(result.contextHits()));
+        target.setFeedback(null);
+        target.setFeedbackText(null);
+        messageRepository.save(target);
+        auditService.success("重新生成回答", session.getTitle(), "会话消息", messageId);
+        return toMessageView(target);
+    }
+
+    /**
+     * 智能体提示词只读视图：供对话页「系统提示词」面板展示。
+     *
+     * <p>只读不提供写接口，修改提示词仍走智能体配置页，避免对话页成为后门；
+     * 智能体未配置提示词时 inherited=true，表示使用平台默认人设。</p>
+     */
+    @Transactional(readOnly = true)
+    public ChatDtos.AgentPromptView agentPrompt(String agentId) {
+        AgentEntity agent = agentRepository.findById(agentId)
+                .orElseThrow(() -> BizException.notFound("智能体不存在：" + agentId));
+        boolean inherited = agent.getPrompt() == null || agent.getPrompt().isBlank();
+        return new ChatDtos.AgentPromptView(agent.getId(), agent.getName(), agent.getModelId(),
+                inherited ? DEFAULT_SYSTEM_PROMPT : agent.getPrompt(),
+                readList(agent.getKnowledgeIdsJson()), inherited);
+    }
+
+    /** 会话内附件上传：抽取纯文本内容，作为下一轮提问的上下文素材 */
+    @Transactional
+    public ChatDtos.MessageView uploadAttachment(String sessionId, org.springframework.web.multipart.MultipartFile file) {
+        ChatSessionEntity session = require(sessionId);
+        if (file == null || file.isEmpty()) {
+            throw BizException.badRequest("请选择要上传的文件");
+        }
+        String name = defaultIfBlank(file.getOriginalFilename(), "附件");
+        long maxBytes = 10L * 1024 * 1024;
+        if (file.getSize() > maxBytes) {
+            throw BizException.badRequest("附件不能超过 10MB");
+        }
+        String text;
+        try {
+            text = AttachmentTextExtractor.extract(name, file.getBytes());
+        } catch (Exception e) {
+            throw BizException.badRequest("附件解析失败：" + e.getMessage());
+        }
+        if (text.isBlank()) {
+            throw BizException.badRequest("未能从附件中提取到文本内容，请上传文本类文件");
+        }
+        // 附件内容同样过安全闸，避免通过文件绕过输入侧检测
+        enforceInputGuards("对话附件", text, session.getId());
+        String content = "【附件】" + name + "\n" + text;
+        ChatMessageEntity entity = appendMessage(session.getId(), "user", content, 0, 0);
+        session.setUpdatedAt(LocalDateTime.now());
+        sessionRepository.save(session);
+        auditService.success("上传会话附件", name, "会话", session.getId());
+        return toMessageView(entity);
+    }
+
+    private ChatMessageEntity requireMessage(String messageId) {
+        ChatMessageEntity entity = messageRepository.findById(messageId)
+                .orElseThrow(() -> BizException.notFound("消息不存在：" + messageId));
+        // 越权保护：只能操作自己会话内的消息
+        require(entity.getSessionId());
+        return entity;
     }
 
     /* ============================================================
@@ -194,6 +311,7 @@ public class ChatService {
     }
 
     private void doStream(String actor, ChatDtos.StreamRequest request, SseEmitter emitter) {
+        StreamSender sender = new StreamSender(emitter);
         try {
             ChatSessionEntity session = resolveStreamSession(actor, request);
             emitter.send(SseEmitter.event().name("start")
@@ -201,25 +319,45 @@ public class ChatService {
                             MediaType.APPLICATION_JSON));
 
             String question = request.content().trim();
-            appendMessage(session.getId(), "user", question, 0, 0);
+            ChatMessageEntity userMessage = appendMessage(session.getId(), "user", question, 0, 0);
             ChatSessionEntity updated = touch(session, question);
 
-            ModelDtos.ChatResult result = modelRouterService.chat(
+            // 真实逐 token 流式：上游增量直接转发给前端，不再整包取回后回放
+            ModelDtos.ChatResult result = modelRouterService.streamChat(
                     updated.getModelId(), systemPromptOf(updated), question,
-                    readList(updated.getKbIdsJson()), 5, null, null);
-            appendMessage(updated.getId(), "assistant", result.content(),
-                    result.usage() == null ? 0 : result.usage().totalTokens(), result.latencyMs());
+                    readList(updated.getKbIdsJson()), 5, null, null,
+                    new LiteLlmClient.StreamHandler() {
+                        @Override
+                        public void onThinking(String piece) {
+                            sender.emit("thinking", Map.of("text", piece));
+                        }
 
-            // 思考过程：按打字机节奏逐片推送，前端以可折叠块展示
-            emitTyped(emitter, "thinking", result.thinking());
-            // 正文：同样逐片推送，实现打字机输出
-            emitTyped(emitter, "delta", result.content());
+                        @Override
+                        public void onContent(String piece) {
+                            sender.emit("delta", Map.of("text", piece));
+                        }
+                    });
+
+            // 落库：思考过程与引用来源一并保存，回看历史时同样可展开
+            ChatMessageEntity assistant = appendMessage(updated.getId(), "assistant",
+                    result.content(), result.usage() == null ? 0 : result.usage().totalTokens(),
+                    result.latencyMs());
+            assistant.setThinking(result.thinking());
+            assistant.setSourcesJson(writeSources(result.contextHits()));
+            messageRepository.save(assistant);
 
             Map<String, Object> done = new LinkedHashMap<>();
             done.put("sessionId", updated.getId());
+            done.put("messageId", assistant.getId());
+            done.put("userMessageId", userMessage.getId());
             done.put("tokens", result.usage() == null ? 0 : result.usage().totalTokens());
+            done.put("promptTokens", result.usage() == null ? 0 : result.usage().promptTokens());
+            done.put("completionTokens", result.usage() == null ? 0 : result.usage().completionTokens());
             done.put("latencyMs", result.latencyMs());
             done.put("model", result.modelName());
+            done.put("fallback", result.fallback());
+            done.put("sources", result.contextHits() == null ? List.of()
+                    : result.contextHits().stream().map(this::toSourceView).toList());
             emitter.send(SseEmitter.event().name("done").data(done, MediaType.APPLICATION_JSON));
             emitter.complete();
         } catch (Exception e) {
@@ -235,17 +373,29 @@ public class ChatService {
         }
     }
 
-    /** 打字机推送：把文本按固定长度分片并逐片以 SSE 事件发送，营造逐字输出效果 */
-    private void emitTyped(SseEmitter emitter, String event, String text) throws Exception {
-        if (text == null || text.isEmpty()) {
-            return;
+    /**
+     * SSE 推送器。
+     *
+     * <p>增量来自模型线程，客户端可能随时断开；单次推送失败直接标记断开，
+     * 后续片静默丢弃，避免刷出成百上千条 IOException 日志。</p>
+     */
+    private static final class StreamSender {
+        private final SseEmitter emitter;
+        private boolean closed;
+
+        private StreamSender(SseEmitter emitter) {
+            this.emitter = emitter;
         }
-        int step = 4;
-        for (int i = 0; i < text.length(); i += step) {
-            String piece = text.substring(i, Math.min(text.length(), i + step));
-            emitter.send(SseEmitter.event().name(event)
-                    .data(Map.of("text", piece), MediaType.APPLICATION_JSON));
-            Thread.sleep(24);
+
+        private synchronized void emit(String event, Map<String, Object> data) {
+            if (closed) {
+                return;
+            }
+            try {
+                emitter.send(SseEmitter.event().name(event).data(data, MediaType.APPLICATION_JSON));
+            } catch (Exception e) {
+                closed = true;
+            }
         }
     }
 
@@ -356,8 +506,39 @@ public class ChatService {
     }
 
     private ChatDtos.MessageView toMessageView(ChatMessageEntity entity) {
-        return new ChatDtos.MessageView(entity.getRole(), entity.getContent(),
-                entity.getCreatedAt() == null ? "" : entity.getCreatedAt().format(TIME_FMT));
+        return new ChatDtos.MessageView(entity.getId(), entity.getRole(), entity.getContent(),
+                entity.getCreatedAt() == null ? "" : entity.getCreatedAt().format(TIME_FMT),
+                entity.getThinking(), entity.getTokens(), entity.getLatencyMs(),
+                entity.getFeedback(), entity.getFeedbackText(), readSources(entity.getSourcesJson()));
+    }
+
+    private ChatDtos.SourceView toSourceView(ModelDtos.ContextHit hit) {
+        return new ChatDtos.SourceView(hit.kbId(), hit.kbName(), hit.docName(),
+                hit.chunkNo(), hit.similarity(), hit.text());
+    }
+
+    private String writeSources(List<ModelDtos.ContextHit> hits) {
+        if (hits == null || hits.isEmpty()) {
+            return "[]";
+        }
+        try {
+            return objectMapper.writeValueAsString(
+                    hits.stream().map(this::toSourceView).toList());
+        } catch (Exception e) {
+            return "[]";
+        }
+    }
+
+    private List<ChatDtos.SourceView> readSources(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            return objectMapper.readValue(json, new TypeReference<List<ChatDtos.SourceView>>() {
+            });
+        } catch (Exception e) {
+            return List.of();
+        }
     }
 
     private List<String> readList(String json) {

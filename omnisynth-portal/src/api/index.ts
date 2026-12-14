@@ -9,7 +9,8 @@
  * 3. 登录成功后写入 JWT，后续请求自动携带 Authorization。
  */
 import type {
-  Agent, Announcement, ApprovalTask, AtomComponent, AuditLog, ChatSession, ComponentItem,
+  Agent, Announcement, ApprovalTask, AtomComponent, AuditLog, ChatMessage, ChatSession,
+  AgentPromptView, ChatSource, ComponentItem,
   HitlTask, KnowledgeBase, McpService, ModelItem, PermissionItem, Role, RoleKey,
   Tenant, User, WorkTask, Workflow, FlowNode, FlowEdge, FlowNodeKind, LifecycleStatus, Priority,
   MenuConfigItem,
@@ -779,6 +780,32 @@ function toHitlTask(row: BackendHitl): HitlTask {
   }
 }
 
+function toMessage(m: {
+  id?: string
+  role: string
+  content: string
+  time: string
+  thinking?: string
+  tokens?: number
+  latencyMs?: number
+  feedback?: string
+  feedbackText?: string
+  sources?: ChatSource[]
+}): ChatMessage {
+  return {
+    id: m.id,
+    role: m.role === 'user' ? 'user' : 'assistant',
+    content: m.content,
+    time: m.time,
+    thinking: m.thinking || undefined,
+    tokens: m.tokens || 0,
+    latencyMs: m.latencyMs || 0,
+    feedback: (m.feedback === 'up' || m.feedback === 'down' ? m.feedback : '') as ChatMessage['feedback'],
+    feedbackText: m.feedbackText || undefined,
+    sources: m.sources || []
+  }
+}
+
 function toSession(row: {
   id: string
   agentId: string
@@ -786,7 +813,7 @@ function toSession(row: {
   title: string
   updatedAt: string
   status: string
-  messages: { role: string; content: string; time: string }[]
+  messages: Parameters<typeof toMessage>[0][]
 }): ChatSession {
   return {
     id: row.id,
@@ -797,7 +824,7 @@ function toSession(row: {
     status: row.status === '已结束' ? '已结束' : '进行中',
     messages: (row.messages || [])
       .filter(m => m.role === 'user' || m.role === 'assistant')
-      .map(m => ({ role: m.role as 'user' | 'assistant', content: m.content, time: m.time }))
+      .map(m => toMessage(m))
   }
 }
 
@@ -1429,6 +1456,12 @@ export const api = {
     return toSession(row)
   },
 
+  /** 单个会话详情：含历史消息（思考过程与引用来源均从后端回读） */
+  async sessionDetail(id: string): Promise<ChatSession> {
+    const row = await request<Parameters<typeof toSession>[0]>(`/v1/chat/sessions/${encodeURIComponent(id)}`)
+    return toSession(row)
+  },
+
   /** 发送消息并返回完整会话、Token 用量与真实耗时 */
   async chatReply(sessionId: string, content: string): Promise<ChatReplyResult> {
     const reply = await request<{
@@ -1464,6 +1497,36 @@ export const api = {
   /** 删除会话：级联删除消息 */
   async deleteSession(id: string): Promise<void> {
     await request(`/v1/chat/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
+  /** 消息反馈：点赞 / 点踩（可带原因），返回更新后的消息 */
+  async feedbackMessage(messageId: string, rating: 'up' | 'down', reason?: string): Promise<ChatMessage> {
+    const row = await request<Parameters<typeof toMessage>[0]>(
+      `/v1/chat/messages/${encodeURIComponent(messageId)}/feedback`,
+      { method: 'POST', body: { rating, reason } })
+    return toMessage(row)
+  },
+
+  /** 重新生成：以上一条用户提问为准覆盖该助手回答 */
+  async regenerateMessage(messageId: string): Promise<ChatMessage> {
+    const row = await request<Parameters<typeof toMessage>[0]>(
+      `/v1/chat/messages/${encodeURIComponent(messageId)}/regenerate`, { method: 'POST' }, 120000)
+    return toMessage(row)
+  },
+
+  /** 智能体提示词只读视图：对话页展示系统提示词与知识库绑定 */
+  async agentPrompt(agentId: string): Promise<AgentPromptView> {
+    return request<AgentPromptView>(`/v1/chat/agents/${encodeURIComponent(agentId)}/prompt`)
+  },
+
+  /** 会话附件上传：文本类文件抽取后作为用户消息进入上下文 */
+  async uploadChatAttachment(sessionId: string, file: File): Promise<ChatMessage> {
+    const form = new FormData()
+    form.append('file', file)
+    const row = await request<Parameters<typeof toMessage>[0]>(
+      `/v1/chat/sessions/${encodeURIComponent(sessionId)}/attachments`,
+      { method: 'POST', body: form }, 60000)
+    return toMessage(row)
   },
 
   /* ============ 模型 Token 计量与成本 ============ */

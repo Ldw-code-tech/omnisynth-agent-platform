@@ -99,6 +99,187 @@ public class LiteLlmClient {
         return liveCompletion(model, messages, temperature, maxTokens);
     }
 
+    /**
+     * 流式聊天调用：边接收边回调，实现真实的逐 token 输出。
+     *
+     * <p>上游按 OpenAI 兼容协议返回 SSE 分片（{@code data: {...}}），逐片解析
+     * {@code choices[0].delta.content} 与 {@code delta.reasoning_content}；
+     * 若上游忽略 stream 参数直接返回整包 JSON，则自动降级为一次性回调，
+     * 保证任何兼容服务都能正常工作。usage 优先取末尾分片，缺失时按字符估算。</p>
+     *
+     * @param handler 增量回调（thinking 与 content 分通道）
+     * @return 汇总后的完整结果，便于路由层统一记账
+     */
+    public LlmCompletion stream(LlmModelEntity model, List<ModelDtos.ChatMessage> messages,
+                                Double temperature, Integer maxTokens, StreamHandler handler) {
+        if (!hasCustomEndpoint(model) && isMock()) {
+            return mockStream(model, messages, handler);
+        }
+        boolean custom = hasCustomEndpoint(model);
+        String key = custom
+                ? apiKeyCipher.decrypt(model.getApiKeyCipher())
+                : secretResolver.resolve(properties.getLlm().getApiKeyRef());
+        if (key.isBlank()) {
+            throw new BizException(500, custom
+                    ? "自定义模型密钥不可用，请重新配置"
+                    : "未配置 LiteLLM 密钥，请设置环境变量或 Vault 路径后重试");
+        }
+        String url = custom ? chatUrl(model.getBaseUrl())
+                : joinUrl(baseUrl(), "/v1/chat/completions");
+        long start = System.currentTimeMillis();
+        StringBuilder content = new StringBuilder();
+        StringBuilder thinking = new StringBuilder();
+        int[] usage = new int[2];
+        try {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("model", modelRef(model));
+            body.put("messages", messages.stream()
+                    .map(item -> Map.of("role", item.role(), "content", item.content()))
+                    .toList());
+            body.put("temperature", temperature == null ? properties.getLlm().getTemperature() : temperature);
+            body.put("max_tokens", maxTokens == null ? properties.getLlm().getMaxTokens() : maxTokens);
+            body.put("stream", true);
+            // 部分网关默认不在流式末尾返回 usage，显式声明以拿到精确用量
+            body.put("stream_options", Map.of("include_usage", true));
+
+            HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(Duration.ofMillis(Math.max(1000, properties.getLlm().getTimeoutMs()) * 4L))
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "text/event-stream")
+                    .header("Authorization", "Bearer " + key)
+                    .POST(HttpRequest.BodyPublishers.ofString(
+                            objectMapper.writeValueAsString(body), StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<java.io.InputStream> response = httpClient.send(request,
+                    HttpResponse.BodyHandlers.ofInputStream());
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                try (java.io.InputStream ignored = response.body()) {
+                    // 必须消费并关闭错误流，否则 HTTP 连接无法复用
+                }
+                throw new BizException(502, (custom ? "自定义模型" : "LiteLLM")
+                        + " 返回 HTTP " + response.statusCode());
+            }
+            try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (line.isEmpty() || !line.startsWith("data:")) {
+                        continue;
+                    }
+                    String payload = line.substring(5).trim();
+                    if (payload.isEmpty()) {
+                        continue;
+                    }
+                    if ("[DONE]".equals(payload)) {
+                        break;
+                    }
+                    JsonNode node;
+                    try {
+                        node = objectMapper.readTree(payload);
+                    } catch (Exception parseError) {
+                        // 单条脏分片不影响整条流，跳过继续读
+                        log.debug("跳过无法解析的流式分片：{}", payload);
+                        continue;
+                    }
+                    JsonNode usageNode = node.path("usage");
+                    if (!usageNode.isMissingNode() && !usageNode.isNull()) {
+                        usage[0] = usageNode.path("prompt_tokens").asInt(usage[0]);
+                        usage[1] = usageNode.path("completion_tokens").asInt(usage[1]);
+                    }
+                    JsonNode choices = node.path("choices");
+                    if (!choices.isArray() || choices.isEmpty()) {
+                        continue;
+                    }
+                    JsonNode delta = choices.get(0).path("delta");
+                    if (delta.isMissingNode()) {
+                        // 非流式整包兜底
+                        delta = choices.get(0).path("message");
+                    }
+                    String thinkPart = delta.path("reasoning_content").asText("");
+                    if (!thinkPart.isEmpty()) {
+                        thinking.append(thinkPart);
+                        handler.onThinking(thinkPart);
+                    }
+                    String contentPart = delta.path("content").asText("");
+                    if (!contentPart.isEmpty()) {
+                        content.append(contentPart);
+                        handler.onContent(contentPart);
+                    }
+                }
+            }
+            long latency = System.currentTimeMillis() - start;
+            String fullContent = content.toString();
+            String fullThinking = thinking.toString();
+            // 非推理型模型不返回思维链，补一段可读的思考说明，前端折叠区才有内容
+            if (fullThinking.isBlank()) {
+                fullThinking = synthesizedThinking(messages);
+            }
+            if (usage[0] <= 0) {
+                usage[0] = estimateTokens(messages.stream()
+                        .map(ModelDtos.ChatMessage::content).reduce("", (a, b) -> a + b));
+            }
+            if (usage[1] <= 0) {
+                usage[1] = estimateTokens(fullContent);
+            }
+            return new LlmCompletion(fullContent, fullThinking, usage[0], usage[1], latency);
+        } catch (BizException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new BizException(502, "LiteLLM 流式调用异常：" + e.getMessage());
+        }
+    }
+
+    /** 非推理模型补写思考说明（与真实调用等价语义，不含虚构事实） */
+    private String synthesizedThinking(List<ModelDtos.ChatMessage> messages) {
+        boolean payloadParse = messages.stream()
+                .anyMatch(item -> item.content() != null && item.content().contains("任务载荷解析器"));
+        if (payloadParse) {
+            return "";
+        }
+        String question = messages.stream()
+                .filter(item -> "user".equals(item.role()))
+                .map(ModelDtos.ChatMessage::content)
+                .reduce((a, b) -> b)
+                .orElse("");
+        return "收到问题「" + summarize(question, 40) + "」。"
+                + "先分析提问意图与所需信息，再结合上下文梳理回答要点，最后组织成清晰的回复。";
+    }
+
+    /** 演示模式的流式实现：沿用演示文案，按分片节奏推送，保持前端体验一致 */
+    private LlmCompletion mockStream(LlmModelEntity model, List<ModelDtos.ChatMessage> messages,
+                                     StreamHandler handler) {
+        LlmCompletion completion = mockCompletion(model, messages);
+        emitInChunks(completion.thinking(), handler::onThinking);
+        emitInChunks(completion.content(), handler::onContent);
+        return completion;
+    }
+
+    /** 按 6 字符切片推送，模拟真实模型的增量节奏 */
+    private void emitInChunks(String text, java.util.function.Consumer<String> consumer) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        int step = 6;
+        for (int i = 0; i < text.length(); i += step) {
+            consumer.accept(text.substring(i, Math.min(text.length(), i + step)));
+            try {
+                Thread.sleep(18);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    /** 流式增量回调 */
+    public interface StreamHandler {
+        /** 思维链增量 */
+        void onThinking(String piece);
+
+        /** 正文增量 */
+        void onContent(String piece);
+    }
+
     /** 是否配置了独立接入地址与密钥 */
     private boolean hasCustomEndpoint(LlmModelEntity model) {
         return model.getBaseUrl() != null && !model.getBaseUrl().isBlank()

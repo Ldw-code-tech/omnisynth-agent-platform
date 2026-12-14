@@ -102,11 +102,14 @@ export async function request<T>(path: string, init: Omit<RequestInit, 'body'> &
  * ------------------------------------------------------------------
  * EventSource 不支持 POST 与自定义请求头，这里用 fetch 手动读取响应流，
  * 按标准 SSE 帧格式（event:/data: 行）逐帧解析后回调，适用于对话打字机输出。
+ *
+ * @param signal 外部中断信号，用于「停止生成」；中断时抛 AbortError，由调用方静默处理
  */
 export async function openStream(
   path: string,
   body: unknown,
-  onEvent: (event: string, data: Record<string, unknown>) => void
+  onEvent: (event: string, data: Record<string, unknown>) => void,
+  signal?: AbortSignal
 ): Promise<void> {
   const headers: Record<string, string> = {
     Accept: 'text/event-stream',
@@ -117,7 +120,7 @@ export async function openStream(
   const actor = actorHeader()
   if (actor) headers['X-Actor'] = encodeURIComponent(actor)
 
-  const response = await fetch(apiUrl(path), { method: 'POST', headers, body: JSON.stringify(body) })
+  const response = await fetch(apiUrl(path), { method: 'POST', headers, body: JSON.stringify(body), signal })
   if (!response.ok || !response.body) {
     let message = `请求失败（${response.status}）`
     try {

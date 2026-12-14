@@ -195,7 +195,7 @@ public class WorkspaceService {
                 content.length, key, checksum);
         entity.setSource("UPLOAD");
         fileRepository.save(entity);
-        touch(workspace, sizeMb, 1, storage.name());
+        touch(workspace, (int) sizeMb, 1, storage.name());
         // 文件写入代表用户活跃：刷新挂载该空间的沙箱心跳，避免被空闲回收
         sandboxLauncher.touchWorkspaceSandbox(workspace.getId());
         return WorkspaceDtos.FileView.of(entity);

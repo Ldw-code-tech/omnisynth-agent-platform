@@ -397,6 +397,75 @@ public class ModelRouterService {
         throw new BizException(502, "所有候选模型调用失败：" + String.join("；", errors));
     }
 
+    /**
+     * 流式聊天入口：与 {@link #chat} 同源的配额、检索、择模与降级逻辑，
+     * 区别在于正文与思维链按增量回调，调用方直接转发给 SSE。
+     *
+     * <p>降级说明：仅在「还没向客户端推送任何内容」时才切换备用模型，
+     * 避免已经输出的半截回答被重复拼接；已推流后失败按原样抛出。</p>
+     */
+    public ModelDtos.ChatResult streamChat(String modelRef, String systemPrompt, String prompt,
+                                           List<String> kbIds, int topK,
+                                           Double temperature, Integer maxTokens,
+                                           LiteLlmClient.StreamHandler handler) {
+        tenantQuotaService.consume();
+
+        List<KnowledgeDtos.HitView> hits = (kbIds == null || kbIds.isEmpty())
+                ? List.of()
+                : knowledgeService.retrieveForRuntime(kbIds, prompt, topK);
+        List<ModelDtos.ChatMessage> messages = buildMessages(systemPrompt, prompt, hits);
+
+        List<LlmModelEntity> candidates = resolveCandidates(modelRef);
+        List<String> attempted = new ArrayList<>();
+        List<String> errors = new ArrayList<>();
+        boolean[] emitted = new boolean[1];
+
+        for (int i = 0; i < candidates.size(); i++) {
+            LlmModelEntity model = candidates.get(i);
+            attempted.add(model.getName());
+            boolean[] firstPiece = new boolean[]{true};
+            try {
+                LiteLlmClient.LlmCompletion completion = llmClient.stream(model, messages,
+                        temperature, maxTokens, new LiteLlmClient.StreamHandler() {
+                            @Override
+                            public void onThinking(String piece) {
+                                emitted[0] = true;
+                                handler.onThinking(piece);
+                            }
+
+                            @Override
+                            public void onContent(String piece) {
+                                emitted[0] = true;
+                                firstPiece[0] = false;
+                                handler.onContent(piece);
+                            }
+                        });
+                recordOutcome(model, completion.latencyMs(), true,
+                        completion.promptTokens(), completion.completionTokens());
+                auditService.success("调用大模型（流式）", model.getName(), "模型",
+                        "耗时 " + completion.latencyMs() + "ms · tokens "
+                                + (completion.promptTokens() + completion.completionTokens()));
+                return new ModelDtos.ChatResult(
+                        modelRefOf(model), model.getName(), completion.content(), completion.thinking(),
+                        new ModelDtos.Usage(completion.promptTokens(), completion.completionTokens(),
+                                completion.promptTokens() + completion.completionTokens()),
+                        completion.latencyMs(), i > 0, attempted, toContextHits(hits));
+            } catch (Exception e) {
+                errors.add(model.getName() + "：" + e.getMessage());
+                recordOutcome(model, 0, false, 0, 0);
+                log.warn("模型流式调用失败：{} {}", model.getName(), e.getMessage());
+                // 已向客户端推过内容时不再切换模型，避免回答错乱
+                if (emitted[0]) {
+                    throw e instanceof BizException biz ? biz
+                            : new BizException(502, "流式调用中断：" + e.getMessage());
+                }
+            }
+        }
+        auditService.record("调用大模型失败", String.join("/", attempted), "模型", "失败",
+                String.join("；", errors));
+        throw new BizException(502, "所有候选模型调用失败：" + String.join("；", errors));
+    }
+
     /* ============================================================
      * 候选模型解析
      * ============================================================ */

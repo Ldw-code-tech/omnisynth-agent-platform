@@ -284,13 +284,13 @@ public class SandboxService {
     Runtime detectRuntime() {
         String mode = properties.getSandbox().getRuntime();
         if ("k8s".equalsIgnoreCase(mode)) {
-            return Runtime.K8S;
+            return new Runtime("K8S", "按配置强制使用 Kubernetes 沙箱");
         }
         if ("docker".equalsIgnoreCase(mode)) {
-            return Runtime.DOCKER;
+            return new Runtime("DOCKER", "按配置强制使用 Docker 沙箱");
         }
         if ("local".equalsIgnoreCase(mode)) {
-            return Runtime.LOCAL;
+            return new Runtime("LOCAL", "按配置强制使用本地进程沙箱");
         }
         long now = System.currentTimeMillis();
         if (probedRuntime != null && now - probedAt < 60_000) {

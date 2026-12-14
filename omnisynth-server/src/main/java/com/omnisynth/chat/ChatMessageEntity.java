@@ -39,5 +39,21 @@ public class ChatMessageEntity {
 
     private long latencyMs;
 
+    /** 模型思考过程：回看历史会话时同样能展开 */
+    @Column(columnDefinition = "TEXT")
+    private String thinking;
+
+    /** 回答引用的知识库片段，存 JSON 数组，前端解析后以引用卡片展示 */
+    @Column(columnDefinition = "TEXT")
+    private String sourcesJson;
+
+    /** 消息反馈：up 点赞 / down 点踩，空表示未评价 */
+    @Column(length = 12)
+    private String feedback;
+
+    /** 点踩原因 */
+    @Column(length = 500)
+    private String feedbackText;
+
     private LocalDateTime createdAt;
 }

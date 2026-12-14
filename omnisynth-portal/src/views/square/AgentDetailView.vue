@@ -200,27 +200,13 @@
               </span>
             </div>
             <div class="panel-b">
-              <div class="small muted mb8">试用会创建真实会话，回答与 Token / 耗时均由模型路由返回。</div>
-              <a-textarea
-                v-model="trialInput"
-                :rows="4"
-                :max-length="200"
-                show-word-limit
-                placeholder="输入一个业务问题，例如：出差住宿超标需要什么审批？"
-              />
-              <a-button type="primary" long class="mt8" :loading="trialLoading" @click="runTrial">
+              <div class="small muted mb8">试用会创建真实会话，回答、思考过程与引用来源均由模型路由真实返回。</div>
+              <div class="trial-hint">
+                支持多轮对话、思考过程展开、引用来源查看与回答反馈，试用记录自动保存到「我的工作」。
+              </div>
+              <a-button type="primary" long class="mt8" @click="openTrial">
                 <template #icon><icon-send /></template>开始试用
               </a-button>
-
-              <div v-if="trialAnswer" class="trial-answer">
-                <div class="ta-head"><icon-message /> 智能体回答</div>
-                <div class="ta-body">{{ trialAnswer }}</div>
-              </div>
-
-              <div class="trial-meta">
-                <span>Token <b class="mono">{{ trialTokens }}</b></span>
-                <span>耗时 <b class="mono">{{ trialElapsed }} ms</b></span>
-              </div>
             </div>
 
             <div class="panel-h side-sub-h"><b>归属信息</b></div>
@@ -239,6 +225,19 @@
         </div>
       </div>
     </template>
+
+    <!-- 在线试用抽屉：与门户智能体对话同一套组件，保证体验一致 -->
+    <a-drawer
+      v-model:visible="trialVisible"
+      :width="960"
+      :footer="false"
+      unmount-on-close
+      title="在线试用"
+    >
+      <div v-if="agent" class="trial-chat">
+        <AgentChatPanel :agent="agent" :show-head="false" :user-name="user.name" />
+      </div>
+    </a-drawer>
   </div>
 </template>
 
@@ -247,7 +246,7 @@
  * 智能体详情
  * 用户场景：业务人员从广场进入，确认智能体的能力、权限与风险后订阅或直接试用；
  * 开发者可从「进入工作台」继续编排，审批人重点关注 HITL 与版本记录。
- * 数据来源：api.getAgent / api.favorites / api.toggleFavorite，试用走 api.startSession + api.chatReply。
+ * 数据来源：api.getAgent / api.favorites / api.toggleFavorite；试用由 AgentChatPanel 走真实会话与流式接口。
  * 边界：历史版本链接口尚未提供，仅展示当前生效版本。
  */
 import { computed, onMounted, ref } from 'vue'
@@ -260,6 +259,7 @@ import {
 import type { Agent, AgentForm } from '@/types'
 import { api } from '@/api'
 import { useUserStore } from '@/stores/user'
+import AgentChatPanel from '@/components/ai-chat/AgentChatPanel.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -279,16 +279,8 @@ const favorite = computed(() => !!agent.value && favorites.value.includes(agent.
 
 /** 右侧试用卡片根节点：用于「在线试用」按钮滚动定位与聚焦 */
 const trialPanel = ref<HTMLElement | null>(null)
-/** 试用输入内容 */
-const trialInput = ref('')
-/** 试用进行中：控制按钮 loading */
-const trialLoading = ref(false)
-/** 智能体回答文本 */
-const trialAnswer = ref('')
-/** 后端返回的真实 Token 用量 */
-const trialTokens = ref(0)
-/** 后端返回的真实耗时（毫秒） */
-const trialElapsed = ref(0)
+/** 试用抽屉：打开后即进入完整 AI 对话（多轮、思考过程、引用来源、消息操作） */
+const trialVisible = ref(false)
 
 /** 版本记录结构：当前版本由 AgentView 提供 */
 interface VersionRecord {
@@ -350,44 +342,19 @@ async function toggleFav() {
   Message.success(favorite.value ? '已订阅，更新动态将推送提醒' : '已取消订阅')
 }
 
-/** 头部「在线试用」：滚动到右侧卡片并聚焦输入框 */
+/** 头部「在线试用」：打开试用抽屉，直接进入多轮对话 */
 function focusTrial() {
-  trialPanel.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  const el = trialPanel.value?.querySelector('textarea')
-  if (el instanceof HTMLTextAreaElement) el.focus()
+  openTrial()
 }
 
-/** 在线试用：创建会话并调用模型路由，回复、Token 与耗时均来自后端 */
-async function runTrial() {
-  if (!agent.value || trialLoading.value) return
-  const q = trialInput.value.trim()
-  if (!q) {
-    Message.warning('请先输入试用问题')
+/** 打开始用抽屉：未上线智能体仅提示，避免产生无效会话 */
+function openTrial() {
+  if (!agent.value) return
+  if (agent.value.status !== '已上线') {
+    Message.warning('该智能体尚未上线，暂不支持试用')
     return
   }
-  const current = agent.value
-  trialLoading.value = true
-  trialAnswer.value = ''
-  trialTokens.value = 0
-  trialElapsed.value = 0
-  try {
-    const session = await api.startSession({
-      agentId: current.id,
-      agentName: current.name,
-      title: `试用 · ${current.name}`
-    })
-    const result = await api.chatReply(session.id, q)
-    const replies = result.session.messages.filter(m => m.role === 'assistant')
-    const last = replies[replies.length - 1]
-    trialAnswer.value = last ? last.content : ''
-    trialTokens.value = result.tokens
-    trialElapsed.value = result.latencyMs
-    Message.success('试用完成，会话已保存到「我的工作」')
-  } catch (error) {
-    Message.error((error as Error).message || '试用调用失败')
-  } finally {
-    trialLoading.value = false
-  }
+  trialVisible.value = true
 }
 
 /** 工作流详情属于创建中心，无权限角色仅提示，避免被路由守卫弹回首页 */
@@ -460,6 +427,8 @@ onMounted(load)
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .detail-side { position: sticky; top: 16px; }
+.trial-chat { height: calc(100vh - 130px); display: flex; flex-direction: column; }
+.trial-hint { font-size: 12px; color: #86909c; line-height: 1.7; }
 .trial-panel { overflow: hidden; }
 .side-sub-h { border-top: 1px solid var(--line-2); }
 .side-info { padding: 10px 16px 14px; }

@@ -29,7 +29,7 @@
 ## 技术栈
 
 - **框架**：Vue 3.5 + TypeScript 6 + Vite 8
-- **UI**：Arco Design Vue 2.59
+- **UI**：Arco Design Vue 2.59（业务页面）+ Ant Design Vue 4 / Ant Design X Vue 2.10（智能体 AI 对话区）
 - **状态与路由**：Pinia + Vue Router 5（按 `meta.module` 做 RBAC 守卫）
 - **图形能力**：Vue Flow（工作流编排）、ECharts 5（数据可视化）
 - **工程化**：ESLint + Oxlint + Prettier + vue-tsc

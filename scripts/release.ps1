@@ -211,6 +211,9 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $origPom     = [System.IO.File]::ReadAllText($PomFile, $utf8NoBom)
 $origPackage = [System.IO.File]::ReadAllText($PackageFile, $utf8NoBom)
 
+# 记录是否已经提交：提交之后就不能再回滚文件，否则工作区会与提交内容不一致
+$committed = $false
+
 try {
     # 只匹配「顶格 4 空格缩进的 version 行」，避开 <parent> 里的 Spring Boot 版本
     # 注意：文件可能是 CRLF 换行，行尾用 \s* 兜住 \r，否则 $ 匹配不上
@@ -244,6 +247,7 @@ try {
     $fullMessage = "$Message ($Tag)"
     git commit -m $fullMessage
     if ($LASTEXITCODE -ne 0) { throw 'git commit 失败（可能没有需要提交的改动）' }
+    $committed = $true
     $commitHash = (git rev-parse --short HEAD).Trim()
     Write-Ok "已提交 $commitHash：$fullMessage"
 
@@ -280,12 +284,19 @@ try {
     Write-Host "  tag ：$Tag"
 }
 catch {
-    # 回滚：恢复版本号文件、撤销暂存，避免留下「版本号已改但没提交」的脏状态
-    Write-Host "`n[回滚] 发生错误：$($_.Exception.Message)" -ForegroundColor Red
-    [System.IO.File]::WriteAllText($PomFile, $origPom, $utf8NoBom)
-    [System.IO.File]::WriteAllText($PackageFile, $origPackage, $utf8NoBom)
-    git reset -q -- $PomFile $PackageFile
-    Write-Host '  已恢复原版本号，未提交的暂存改动保持不变。' -ForegroundColor Yellow
-    Write-Host '  若提交已完成但推送失败，重试推送即可：git push origin <branch> && git push origin <tag>' -ForegroundColor Yellow
+    Write-Host "`n[失败] $($_.Exception.Message)" -ForegroundColor Red
+    if ($committed) {
+        # 已提交：绝不能回滚文件，否则工作区与提交内容不一致。
+        # 只提示补救动作，由用户重试推送即可（提交与 tag 都还在本地）。
+        Write-Host "  提交 $commitHash 与 tag $Tag 已存在于本地，仅推送失败。" -ForegroundColor Yellow
+        Write-Host "  重试推送：git push origin $Branch ; git push origin $Tag" -ForegroundColor Yellow
+        Write-Host '  若确认本次要放弃发布，可手动执行：git tag -d <tag> ; git reset --soft HEAD~1' -ForegroundColor Yellow
+    } else {
+        # 未提交：恢复版本号文件、撤销暂存，避免留下「版本号改了但没提交」的脏状态
+        [System.IO.File]::WriteAllText($PomFile, $origPom, $utf8NoBom)
+        [System.IO.File]::WriteAllText($PackageFile, $origPackage, $utf8NoBom)
+        git reset -q -- $PomFile $PackageFile
+        Write-Host '  已恢复原版本号，未提交的暂存改动保持不变。' -ForegroundColor Yellow
+    }
     exit 1
 }

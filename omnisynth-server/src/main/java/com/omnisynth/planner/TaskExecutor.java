@@ -20,7 +20,6 @@ import com.omnisynth.sandbox.SandboxService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -90,7 +89,7 @@ public class TaskExecutor {
     /** 步骤流推送器（T-M2-06）：执行过程中的关键节点实时推给前端 */
     private final TaskEventPublisher eventPublisher;
     /** 执行线程池（一期引擎同池：任务与工作流共用并发配额，避免任务把机器打满） */
-    private final TaskExecutor enginePool;
+    private final org.springframework.core.task.TaskExecutor enginePool;
 
     public TaskExecutor(TaskStore taskStore,
                         TaskViewAssembler assembler,
@@ -101,7 +100,7 @@ public class TaskExecutor {
                         SandboxService sandboxService,
                         AuditService auditService,
                         TaskEventPublisher eventPublisher,
-                        @Qualifier("engineExecutor") TaskExecutor engineExecutor) {
+                        @Qualifier("engineExecutor") org.springframework.core.task.TaskExecutor engineExecutor) {
         this.taskStore = taskStore;
         this.assembler = assembler;
         this.state = state;
