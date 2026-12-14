@@ -326,13 +326,17 @@ public class TaskExecutor {
                 // 旧实现把两者都当成「暂停等确认」直接 return，任务因此永远停在执行中。
                 boolean paused = executeStep(ctx, step, outputs);
                 if (paused) {
+                    if (cancelled(taskId)) {
+                        log.info("收到停止指令，执行线程退出：taskId={}", taskId);
+                        return;
+                    }
                     ExecutionEntity after = taskStore.find(taskId).orElse(null);
                     if (after != null && TaskStatus.WAITING_HITL.name().equals(after.getStatus())) {
                         // 高风险步骤需要人工确认：已停在 WAITING_HITL，等确认后从该步续跑
                         auditService.record("任务暂停待确认", taskId, "任务", "等待",
                                 "步骤 " + step.stepId() + "（" + step.title() + "）需要人工确认");
-                        log.info("任务停在人工确认点，等放行后从下一步续跑：taskId={} stepId={} seq={}",
-                                taskId, step.stepId(), step.seq());
+                        log.info("任务停在人工确认点，等放行后从下一步续跑：taskId={} stepId={}",
+                                taskId, step.stepId());
                         return;
                     }
                     ExecutionNodeEntity failedRow = taskStore.node(taskId, step.stepId()).orElse(null);
@@ -341,6 +345,8 @@ public class TaskExecutor {
                             ? "重试与降级均未成功" : failedRow.getErrorMessage());
                     break;
                 }
+                // 成功推进续跑位点：位点只增不减，保证下一次人工确认停点不会回流到已完成的步骤
+                advanceResumeSeq(taskId, step.stepId());
             }
         } catch (BizException e) {
             log.warn("任务执行因业务异常终止：taskId={} 原因：{}", taskId, e.getMessage());
@@ -445,8 +451,6 @@ public class TaskExecutor {
 
         state.succeedNode(taskId, step.stepId(), result, retryCount);
         outputs.put(step.stepId(), result.summary());
-        // 若该步曾在人工确认点挂起并被放行，续跑位点要跨过它，否则下一次停点会回流过来
-        state.advanceResumeSeq(taskId, step.seq());
         auditService.success("任务步骤完成", taskId, "任务",
                 "步骤 " + step.stepId() + "（" + step.title() + "）· " + summarize(result.summary())
                         + (retryCount > 0 ? " · 重试 " + retryCount + " 次" : ""));
@@ -504,6 +508,16 @@ public class TaskExecutor {
         return taskStore.find(taskId)
                 .map(t -> TaskStatus.RUNNING.name().equals(t.getStatus()))
                 .orElse(false);
+    }
+
+    /**
+     * 推进续跑位点到「该步之后」。
+     *
+     * <p>位点只增不减。人工确认停点会让任务停在 WAITING_HITL，
+     * 放行后重新启动时若位点没跨过已完成步骤，就会把同一批步骤再跑一遍。</p>
+     */
+    private void advanceResumeSeq(String taskId, String stepId) {
+        taskStore.node(taskId, stepId).ifPresent(row -> state.advanceResumeSeq(taskId, row.getSeq()));
     }
 
     /** 取失败原因文案：ToolException 优先，其余退回异常消息 */
