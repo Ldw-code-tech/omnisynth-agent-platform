@@ -7,7 +7,8 @@
       1. omnisynth-server/pom.xml 的 <version> 与 omnisynth-portal/package.json 的 "version" 一致；
       2. 提交信息里带上 (vX.Y.Z) 版本标记；
       3. 打好附注 tag vX.Y.Z（远端点开能看到该版本做了什么）；
-      4. 推送到指定分支并单独推 tag。
+      4. 推送到指定分支并单独推 tag，推送后回读各远程确认 tag 已落地
+         （origin 可配置多个推送地址，GitHub 与 Gitee 会同时收到分支与 tag）。
 
     设计原则：
       - 版本号只允许「递增修订号」，脚本会校验新版本必须大于当前版本，
@@ -195,7 +196,8 @@ if ($DryRun) {
     Write-Host "  将把版本号改为 $Version"
     Write-Host "  将提交信息：$Message ($Tag)"
     Write-Host "  将创建 tag：$Tag"
-    Write-Host "  将推送到：origin/$Branch"
+    Write-Host "  将推送到：origin/$Branch（origin 的所有推送地址，含 Gitee）"
+    Write-Host "  将推送 tag：$Tag"
     Write-Host "  暂存文件："
     $staged | ForEach-Object { Write-Host "    - $_" }
     Write-Host "`n[DryRun] 未做任何修改。" -ForegroundColor Yellow
@@ -264,24 +266,45 @@ try {
 
     # ------------------------------------------------------------------
     # 7. 推送分支 + tag
+    #    分支和 tag 都显式推送，且不带 --tags：
+    #    双远程（origin 的 pushurl 同时指向 GitHub 与 Gitee）下不误推历史遗留 tag，
+    #    也保证 vX.Y.Z 与 milestone 标记在两个远程上成对出现，不会只同步分支漏掉版本号。
     # ------------------------------------------------------------------
     Write-Step '推送远端'
     git push origin $Branch
     if ($LASTEXITCODE -ne 0) { throw "推送分支 $Branch 失败（网络或权限问题，可稍后重试 git push origin $Branch）" }
-    Write-Ok "已推送 origin/$Branch"
+    Write-Ok "已推送 origin/$Branch（含所有已配置的推送地址）"
 
     git push origin $Tag
     if ($LASTEXITCODE -ne 0) { throw "推送 tag $Tag 失败（可稍后重试 git push origin $Tag）" }
     Write-Ok "已推送 tag $Tag"
 
     if ($Milestone) {
-        git push origin "milestone-$Version" | Out-Null
+        git push origin "milestone-$Version"
+        if ($LASTEXITCODE -ne 0) { throw "推送里程碑 tag milestone-$Version 失败（可稍后重试）" }
         Write-Ok "已推送里程碑 tag milestone-$Version"
+    }
+
+    # 推送后回读：确认 tag 在各远程真实落地，避免「本地有 tag、远端没有」的静默漏推
+    Write-Step '回读校验 tag'
+    $remoteUrls = @(git remote get-url --all --push origin)
+    foreach ($remoteUrl in $remoteUrls) {
+        # 从 URL 中提取 host/仓库 用于可读输出（形如 github.com/Ldw-code-tech/omnisynth-agent-platform）
+        $remoteLabel = ($remoteUrl -replace '^https://', '' -replace '\.git$', '') -replace '^[^@/]+@[^:]+:', ''
+        $remoteTags = @(git ls-remote --tags $remoteUrl "refs/tags/$Tag" 2>$null | ForEach-Object {
+            if ($_ -match 'refs/tags/(.+?)(\^\{\})?$') { $matches[1] }
+        })
+        if ($remoteTags -contains $Tag) {
+            Write-Ok "$remoteLabel 已包含 tag $Tag"
+        } else {
+            Write-Warn2 "$remoteLabel 未查到 tag $Tag，请手动执行：git push $remoteUrl $Tag"
+        }
     }
 
     Write-Host "`n[发布完成] $Version 已上线到 origin/$Branch，tag $Tag" -ForegroundColor Green
     Write-Host "  提交：$commitHash"
     Write-Host "  tag ：$Tag"
+    Write-Host "  推送地址：$($remoteUrls -join ' , ')"
 }
 catch {
     Write-Host "`n[失败] $($_.Exception.Message)" -ForegroundColor Red
