@@ -1378,7 +1378,7 @@ public class KnowledgeService {
             double score = Math.round(Math.min(0.99, mixed) * 1000) / 1000.0;
             return new KnowledgeDtos.HitView(
                     base.kbId(), base.kbName(), base.docId(), base.docName(),
-                    base.chunkNo(), score, base.content(), base.chunkId(),
+                    base.chunkNo(), score, base.text(), base.chunkId(),
                     base.pageFrom(), base.pageTo(), base.headingPath(),
                     base.charStart(), base.charEnd(), base.sourceUri(), base.sourceType());
         }
