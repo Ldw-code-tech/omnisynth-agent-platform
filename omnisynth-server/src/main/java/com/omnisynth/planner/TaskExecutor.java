@@ -87,6 +87,8 @@ public class TaskExecutor {
     private final KnowledgeService knowledgeService;
     private final SandboxService sandboxService;
     private final AuditService auditService;
+    /** 步骤流推送器（T-M2-06）：执行过程中的关键节点实时推给前端 */
+    private final TaskEventPublisher eventPublisher;
     /** 执行线程池（一期引擎同池：任务与工作流共用并发配额，避免任务把机器打满） */
     private final TaskExecutor enginePool;
 
@@ -98,6 +100,7 @@ public class TaskExecutor {
                         KnowledgeService knowledgeService,
                         SandboxService sandboxService,
                         AuditService auditService,
+                        TaskEventPublisher eventPublisher,
                         @Qualifier("engineExecutor") TaskExecutor engineExecutor) {
         this.taskStore = taskStore;
         this.assembler = assembler;
@@ -107,6 +110,7 @@ public class TaskExecutor {
         this.knowledgeService = knowledgeService;
         this.sandboxService = sandboxService;
         this.auditService = auditService;
+        this.eventPublisher = eventPublisher;
         this.enginePool = engineExecutor;
     }
 
@@ -161,6 +165,7 @@ public class TaskExecutor {
         });
         auditService.success("启动任务", taskId, "任务",
                 "从第 " + resumeSeq + " 步开始 · 共 " + plan.stepsOrEmpty().size() + " 步 · 操作人 " + actor);
+        eventPublisher.task(taskId, "任务已启动，从第 " + resumeSeq + " 步开始执行");
         return assembler.toView(taskStore.require(taskId));
     }
 
@@ -246,11 +251,14 @@ public class TaskExecutor {
             state.finish(taskId, TaskStatus.SUCCESS, null);
             auditService.success("任务执行完成", taskId, "任务",
                     "共 " + plan.stepsOrEmpty().size() + " 步 · 消耗 " + taskStore.require(taskId).getUsedTokens() + " token");
+            // 步骤流：任务成功收口，推送终态并关闭长连接
+            eventPublisher.done(taskId, "任务执行完成");
             return;
         }
         log.warn("任务执行失败：taskId={} 原因={}", taskId, failReason);
         state.finish(taskId, TaskStatus.FAILED, failReason);
         auditService.record("任务执行失败", taskId, "任务", "失败", failReason);
+        eventPublisher.done(taskId, "任务执行失败：" + failReason);
     }
 
     /**

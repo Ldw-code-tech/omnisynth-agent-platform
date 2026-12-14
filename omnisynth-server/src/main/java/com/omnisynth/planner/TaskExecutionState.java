@@ -29,10 +29,14 @@ public class TaskExecutionState {
 
     private final TaskStore taskStore;
     private final ExecutionRepository executionRepository;
+    /** 步骤流推送器（T-M2-06）：每次落库后推一条事件，前端无需轮询 */
+    private final TaskEventPublisher eventPublisher;
 
-    public TaskExecutionState(TaskStore taskStore, ExecutionRepository executionRepository) {
+    public TaskExecutionState(TaskStore taskStore, ExecutionRepository executionRepository,
+                              TaskEventPublisher eventPublisher) {
         this.taskStore = taskStore;
         this.executionRepository = executionRepository;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -41,8 +45,9 @@ public class TaskExecutionState {
      * <p>本类刻意不加 {@code @Service}：执行器希望它只被当作「事务写入器」使用，
      * 由配置类显式声明 Bean，避免被其它组件误注入后绕过执行器的调用时序。</p>
      */
-    public static TaskExecutionState of(TaskStore taskStore, ExecutionRepository executionRepository) {
-        return new TaskExecutionState(taskStore, executionRepository);
+    public static TaskExecutionState of(TaskStore taskStore, ExecutionRepository executionRepository,
+                                        TaskEventPublisher eventPublisher) {
+        return new TaskExecutionState(taskStore, executionRepository, eventPublisher);
     }
 
     /**
@@ -83,6 +88,8 @@ public class TaskExecutionState {
             task.setCurrentNodeLabel(label);
             executionRepository.save(task);
         });
+        // 步骤流：告知前端「现在在跑哪一步」（快照级摘要，不重发全部步骤）
+        eventPublisher.task(taskId, "正在执行：" + label);
     }
 
     /** 累加 Token 消耗（复用 TaskStore 的口径，异常不打断执行） */
@@ -115,7 +122,9 @@ public class TaskExecutionState {
         row.setFinishedAt(null);
         row.setDurationMs(0);
         row.setErrorMessage(null);
-        return saveNode(row);
+        ExecutionNodeEntity saved = saveNode(row);
+        eventPublisher.step(taskId, stepId, "RUNNING");
+        return saved;
     }
 
     /**
@@ -135,6 +144,7 @@ public class TaskExecutionState {
         row.setErrorMessage(null);
         ExecutionNodeEntity saved = saveNode(row);
         refreshFinishedCount(taskId);
+        eventPublisher.step(taskId, stepId, "SUCCESS");
         return saved;
     }
 
@@ -150,7 +160,9 @@ public class TaskExecutionState {
         row.setErrorMessage(truncate(message, 480));
         row.setFinishedAt(LocalDateTime.now());
         row.setDurationMs(durationOf(row.getStartedAt()));
-        return saveNode(row);
+        ExecutionNodeEntity saved = saveNode(row);
+        eventPublisher.step(taskId, stepId, "FAILED");
+        return saved;
     }
 
     /** 跳过步骤（依赖失败 / 人工驳回后不再推进下游） */
@@ -165,6 +177,7 @@ public class TaskExecutionState {
         row.setFinishedAt(LocalDateTime.now());
         saveNode(row);
         refreshFinishedCount(taskId);
+        eventPublisher.step(taskId, stepId, "SKIPPED");
     }
 
     /**
@@ -190,6 +203,9 @@ public class TaskExecutionState {
             task.setResumeSeq(row.getSeq());
             executionRepository.save(task);
         });
+        // 步骤流：前端据此弹出人工确认卡片（完整确认交互在 T-M2-08）
+        eventPublisher.step(taskId, step.stepId(), "WAITING");
+        eventPublisher.task(taskId, "等待人工确认：" + step.title());
     }
 
     /** 任务主记录同步：已确认 / 已停止 */

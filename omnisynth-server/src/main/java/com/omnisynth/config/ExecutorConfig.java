@@ -40,8 +40,9 @@ public class ExecutorConfig {
     @Bean
     public com.omnisynth.planner.TaskExecutionState taskExecutionState(
             com.omnisynth.planner.TaskStore taskStore,
-            com.omnisynth.engine.ExecutionRepository executionRepository) {
-        return com.omnisynth.planner.TaskExecutionState.of(taskStore, executionRepository);
+            com.omnisynth.engine.ExecutionRepository executionRepository,
+            com.omnisynth.planner.TaskEventPublisher eventPublisher) {
+        return com.omnisynth.planner.TaskExecutionState.of(taskStore, executionRepository, eventPublisher);
     }
 
     /**

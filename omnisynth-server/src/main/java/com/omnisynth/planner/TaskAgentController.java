@@ -7,6 +7,7 @@ import com.omnisynth.common.BizException;
 import com.omnisynth.engine.ExecutionEntity;
 import com.omnisynth.workspace.WorkspaceDtos;
 import com.omnisynth.workspace.WorkspaceService;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
 
@@ -38,6 +40,7 @@ public class TaskAgentController {
     private final TaskExecutor taskExecutor;
     private final WorkspaceService workspaceService;
     private final AuditService auditService;
+    private final TaskEventPublisher eventPublisher;
 
     public TaskAgentController(TaskStore taskStore,
                                TaskViewAssembler assembler,
@@ -45,7 +48,8 @@ public class TaskAgentController {
                                PlanEditor planEditor,
                                TaskExecutor taskExecutor,
                                WorkspaceService workspaceService,
-                               AuditService auditService) {
+                               AuditService auditService,
+                               TaskEventPublisher eventPublisher) {
         this.taskStore = taskStore;
         this.assembler = assembler;
         this.plannerService = plannerService;
@@ -53,6 +57,7 @@ public class TaskAgentController {
         this.taskExecutor = taskExecutor;
         this.workspaceService = workspaceService;
         this.auditService = auditService;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -137,6 +142,17 @@ public class TaskAgentController {
     }
 
     /**
+     * 任务步骤流（T-M2-06）：SSE 长连接。
+     *
+     * <p>事件协议见 {@link TaskEventPublisher}：snapshot / task / step / done。
+     * 首帧必推 snapshot，前端可直接渲染；任务终态时服务端主动关闭连接。</p>
+     */
+    @GetMapping(value = "/{taskId}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter events(@PathVariable String taskId) {
+        return eventPublisher.subscribe(taskId);
+    }
+
+    /**
      * 计划干预（T-M2-03）：修改 / 重排 / 确认。
      *
      * <p>三种动作共用一个入口，降低前端拼装成本；服务端按 action 分派并各自校验，
@@ -179,6 +195,8 @@ public class TaskAgentController {
         }
         taskStore.transition(task, TaskStatus.CANCELLED, "用户主动取消任务");
         auditService.success("取消任务", taskId, "任务", "用户主动取消");
+        // 步骤流：取消是终态，推完终态事件即关闭连接（执行线程在下一步边界自行退出）
+        eventPublisher.done(taskId, "用户主动取消任务");
         return ApiResult.ok(assembler.toView(taskStore.require(taskId)));
     }
 }

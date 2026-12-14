@@ -19,7 +19,7 @@ import type {
   DispatchSaveProjectRequest, DispatchAddAgentRequest, DispatchCreateTaskRequest, DispatchRunResult,
   DispatchParsePayloadRequest, DispatchPayloadParseResult
 } from '@/types'
-import { ApiError, request, setToken } from './http'
+import { ApiError, request, setToken, sseUrl } from './http'
 
 /* ================================================================
  * 后端响应结构（仅本文件使用）
@@ -2125,5 +2125,160 @@ export const dispatchApi = {
       `/v1/dispatch/projects/${encodeURIComponent(projectId)}/node-bindings`,
       { method: 'PUT', body: { workflowId, bindings } }
     )
+  }
+}
+
+/* ==========================================================================
+ * 通用任务智能体接口分组（M2）
+ * --------------------------------------------------------------------------
+ * 后端前缀 /api/v1/tasks。任务 = 目标 → 计划（步骤 + 依赖）→ 执行 → 产物。
+ * 步骤流走 SSE：/v1/tasks/{id}/events（事件名 snapshot / task / step / done）。
+ * ========================================================================== */
+
+/** 任务计划中的单步：字段与后端 TaskPlan.PlanStep 一一对应 */
+export interface TaskPlanStep {
+  stepId: string
+  title: string
+  detail?: string | null
+  /** model / tool / knowledge / hitl / deliver */
+  stepType: string
+  toolName?: string | null
+  toolArgs?: Record<string, unknown> | null
+  modelRef?: string | null
+  prompt?: string | null
+  knowledgeIds?: string[] | null
+  dependsOn?: string[] | null
+  phase?: string | null
+  risky?: boolean
+  retries?: number
+}
+
+/** 任务步骤视图：计划静态信息 + 真实运行态合并后的结果 */
+export interface TaskStepView {
+  stepId: string
+  nodeId?: string | null
+  seq: number
+  title: string
+  detail?: string | null
+  stepType?: string | null
+  toolName?: string | null
+  dependsOn: string[]
+  phase?: string | null
+  risky: boolean
+  /** PENDING / RUNNING / SUCCESS / WAITING / FAILED / SKIPPED */
+  status: string
+  statusText: string
+  durationMs: number
+  retryCount: number
+  output?: string | null
+  errorMessage?: string | null
+  startedAt?: string | null
+  finishedAt?: string | null
+}
+
+/** 任务视图（列表与详情共用） */
+export interface TaskView {
+  id: string
+  goal: string
+  summary?: string | null
+  /** RUNNING / WAITING_HITL / SUCCESS / FAILED / CANCELLED */
+  status: string
+  statusText: string
+  /** DRAFT / CONFIRMED / EXECUTING */
+  planStatus: string
+  triggerType?: string | null
+  initiator?: string | null
+  progress: number
+  totalSteps: number
+  finishedSteps: number
+  taskMode: boolean
+  workspaceId?: string | null
+  parentExecutionId?: string | null
+  branchFromSeq: number
+  usedTokens: number
+  tokenBudget: number
+  maxSteps: number
+  timeoutSeconds: number
+  stopReason?: string | null
+  errorMessage?: string | null
+  startedAt?: string | null
+  finishedAt?: string | null
+  currentNodeLabel?: string | null
+  hitlStepId?: string | null
+  cancelRequested: boolean
+  steps: TaskStepView[]
+}
+
+/** 新建任务请求 */
+export interface CreateTaskRequest {
+  goal: string
+  workspaceId?: string | null
+  modelRef?: string | null
+  maxSteps?: number | null
+  tokenBudget?: number | null
+  timeoutSeconds?: number | null
+}
+
+/** 计划干预请求：UPDATE 改步骤 / REORDER 调顺序 / CONFIRM 确认 */
+export interface PlanEditRequest {
+  action: 'UPDATE' | 'REORDER' | 'CONFIRM'
+  steps?: TaskPlanStep[]
+  order?: string[]
+  comment?: string
+}
+
+export const taskApi = {
+  /** 任务列表（mine 只看自己发起的） */
+  list(mine = true, limit = 50) {
+    return request<TaskView[]>(`/v1/tasks?mine=${mine}&limit=${limit}`)
+  },
+
+  /** 任务详情：主记录 + 计划 + 步骤执行态 */
+  detail(taskId: string) {
+    return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}`)
+  },
+
+  /** 新建任务：创建后立即自动规划，返回带计划的视图 */
+  create(body: CreateTaskRequest) {
+    return request<TaskView>('/v1/tasks', { method: 'POST', body })
+  },
+
+  /** 重新生成计划（会让计划回到 DRAFT，必须重新确认） */
+  replan(taskId: string, modelRef?: string | null) {
+    return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}/plan`, {
+      method: 'POST',
+      body: { modelRef: modelRef || null }
+    })
+  },
+
+  /** 计划干预：修改 / 重排 / 确认 */
+  editPlan(taskId: string, body: PlanEditRequest) {
+    return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}/plan/edit`, { method: 'POST', body })
+  },
+
+  /** 确认计划（快捷封装：等价于 editPlan 的 CONFIRM） */
+  confirmPlan(taskId: string, comment?: string) {
+    return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}/plan/edit`, {
+      method: 'POST',
+      body: { action: 'CONFIRM', comment }
+    })
+  },
+
+  /** 启动执行；fromSeq 可指定从第几步开始（断点续跑） */
+  start(taskId: string, fromSeq?: number | null) {
+    return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}/start`, {
+      method: 'POST',
+      body: { fromSeq: fromSeq ?? null }
+    })
+  },
+
+  /** 取消任务 */
+  cancel(taskId: string) {
+    return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}/cancel`, { method: 'POST' })
+  },
+
+  /** 步骤流 SSE 地址（EventSource 直接使用；Token 由 sseUrl 拼进查询参数） */
+  eventsUrl(taskId: string) {
+    return sseUrl(`/v1/tasks/${encodeURIComponent(taskId)}/events`)
   }
 }
