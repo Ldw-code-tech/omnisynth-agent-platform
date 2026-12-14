@@ -23,6 +23,9 @@ COPY --from=build /build/app.jar /app/app.jar
 ENV SPRING_PROFILES_ACTIVE=prod \
     JAVA_OPTS="-Xms512m -Xmx1024m -Duser.timezone=Asia/Shanghai" \
     TZ=Asia/Shanghai
+# 容器内 IPv6 出网不通，而不少 API 域名优先返回 AAAA 记录；JVM 默认先试 IPv6 直到超时，
+# 会让自定义模型调用误报 request timed out。JAVA_TOOL_OPTIONS 由 JVM 启动时自动识别。
+ENV JAVA_TOOL_OPTIONS="-Djava.net.preferIPv4Stack=true"
 
 EXPOSE 8080
 ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]
