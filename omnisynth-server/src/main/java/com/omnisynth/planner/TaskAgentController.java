@@ -8,7 +8,10 @@ import com.omnisynth.engine.ExecutionEntity;
 import com.omnisynth.engine.HitlTaskRepository;
 import com.omnisynth.workspace.WorkspaceDtos;
 import com.omnisynth.workspace.WorkspaceService;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -18,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 /**
@@ -46,6 +50,8 @@ public class TaskAgentController {
     private final TaskBudgetGuard budgetGuard;
     /** 人工确认待办（T-M2-08）：决策时同步待办状态 */
     private final HitlTaskRepository hitlTaskRepository;
+    /** 产物交付（T-M2-10）：汇总产物清单、一键交付与下载 */
+    private final TaskArtifactService artifactService;
 
     public TaskAgentController(TaskStore taskStore,
                                TaskViewAssembler assembler,
@@ -56,7 +62,8 @@ public class TaskAgentController {
                                AuditService auditService,
                                TaskEventPublisher eventPublisher,
                                TaskBudgetGuard budgetGuard,
-                               HitlTaskRepository hitlTaskRepository) {
+                               HitlTaskRepository hitlTaskRepository,
+                               TaskArtifactService artifactService) {
         this.taskStore = taskStore;
         this.assembler = assembler;
         this.plannerService = plannerService;
@@ -67,6 +74,7 @@ public class TaskAgentController {
         this.eventPublisher = eventPublisher;
         this.budgetGuard = budgetGuard;
         this.hitlTaskRepository = hitlTaskRepository;
+        this.artifactService = artifactService;
     }
 
     /**
@@ -272,5 +280,59 @@ public class TaskAgentController {
         // fromSeq 传 null 走执行器自动推断：续跑位点就是挂起步骤的序号
         taskExecutor.start(taskId, null);
         return ApiResult.ok(assembler.toView(taskStore.require(taskId)));
+    }
+
+    /* ============================================================
+     * 产物交付（T-M2-10）
+     * ============================================================ */
+
+    /** 任务产物清单：按步骤汇总可下载产物（路径已归一，可直接用于下载/预览） */
+    @GetMapping("/{taskId}/artifacts")
+    public ApiResult<List<TaskDtos.ArtifactView>> artifacts(@PathVariable String taskId) {
+        taskStore.require(taskId);
+        return ApiResult.ok(artifactService.list(taskId));
+    }
+
+    /** 产物预览：内联返回文件内容，前端按 mimeType 选择预览方式 */
+    @GetMapping("/{taskId}/artifacts/content")
+    public ResponseEntity<byte[]> artifactContent(@PathVariable String taskId,
+                                                  @RequestParam String path,
+                                                  @RequestParam(defaultValue = "false") boolean download) {
+        ExecutionEntity task = taskStore.require(taskId);
+        WorkspaceDtos.FileContent content = artifactService.readArtifact(task, path);
+        MediaType mediaType = content.mimeType() == null
+                ? MediaType.APPLICATION_OCTET_STREAM
+                : MediaType.parseMediaType(content.mimeType());
+        ContentDisposition disposition = download
+                ? ContentDisposition.attachment().filename(content.name(), StandardCharsets.UTF_8).build()
+                : ContentDisposition.inline().filename(content.name(), StandardCharsets.UTF_8).build();
+        return ResponseEntity.ok()
+                .contentType(mediaType)
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .contentLength(content.sizeBytes())
+                .body(content.data());
+    }
+
+    /**
+     * 一键下载产物（T-M2-10）。
+     *
+     * <p>与 {@code artifacts/content} 同源，单独保留 {@code /download} 路径是为了让
+     * 下载地址语义清晰（前端可直接 {@code window.open}，浏览器按附件保存）。</p>
+     */
+    @GetMapping("/{taskId}/artifacts/download")
+    public ResponseEntity<byte[]> artifactDownload(@PathVariable String taskId, @RequestParam String path) {
+        return artifactContent(taskId, path, true);
+    }
+
+    /**
+     * 一键交付（T-M2-10）：把结论文本按规范命名落到工作空间「/交付物」。
+     *
+     * <p>内容为空时自动取最后一步的成功输出，覆盖「跑完点一下交付」这一主路径。</p>
+     */
+    @PostMapping("/{taskId}/deliver")
+    public ApiResult<TaskDtos.ArtifactView> deliver(@PathVariable String taskId,
+                                                    @RequestBody(required = false) TaskDtos.DeliverRequest request) {
+        ExecutionEntity task = taskStore.require(taskId);
+        return ApiResult.ok(artifactService.deliver(task, request));
     }
 }

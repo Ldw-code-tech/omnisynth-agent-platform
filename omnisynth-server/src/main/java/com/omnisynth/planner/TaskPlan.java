@@ -39,6 +39,7 @@ public record TaskPlan(String goal, String summary, int version, List<PlanStep> 
      * @param phase      所属阶段名（同阶段可整体重跑）
      * @param risky      是否高风险步骤：true 时执行前强制 HITL 确认（T-M2-08）
      * @param retries    允许的重试次数（指数退避上限，T-M2-09）
+     * @param fallback   降级方案（T-M2-09）：重试耗尽后改写执行方式；为空表示无可降级
      */
     public record PlanStep(String stepId,
                            String title,
@@ -52,7 +53,8 @@ public record TaskPlan(String goal, String summary, int version, List<PlanStep> 
                            List<String> dependsOn,
                            String phase,
                            boolean risky,
-                           int retries) {
+                           int retries,
+                           Fallback fallback) {
 
         /** 步骤类型常量：模型生成 */
         public static final String TYPE_MODEL = "model";
@@ -73,6 +75,51 @@ public record TaskPlan(String goal, String summary, int version, List<PlanStep> 
         /** 知识库 ID 为空时统一返回空列表 */
         public List<String> knowledgeIdsOrEmpty() {
             return knowledgeIds == null ? List.of() : knowledgeIds;
+        }
+    }
+
+    /**
+     * 降级方案（T-M2-09）。
+     *
+     * <p>任务清单要求失败处理走「指数退避重试 → 降级方案 → 人工介入」三级链路。
+     * 重试只对<b>瞬时性</b>错误有意义，而「模型持续不可用」「工具参数非法」
+     * 这类失败重试多少次都一样。降级方案的意义就在于：重试耗尽后不直接把任务判死，
+     * 而是换一条等效路径把这一步做完。</p>
+     *
+     * <p>降级只允许「同一意图换执行方式」，不允许改变产物语义，
+     * 因此降级后的类型仍由执行器的既有分派逻辑处理：</p>
+     * <ul>
+     *   <li>{@code type=model}：改为模型生成（提示词可覆盖，为空沿用原步骤说明）；</li>
+     *   <li>{@code type=knowledge}：改为知识库检索（需给出 knowledgeIds）；</li>
+     *   <li>{@code type=tool}：改为调用另一个工具（需给出 toolName）；</li>
+     * </ul>
+     *
+     * <p>降级最多执行一次，不参与重试，避免「降级失败→再降级」的递归放大。</p>
+     *
+     * @param type         降级后的步骤类型（model / knowledge / tool）
+     * @param toolName     降级工具名（type=tool 时必填）
+     * @param knowledgeIds 降级检索的知识库（type=knowledge 时必填）
+     * @param prompt       降级提示词（type=model 时可选，支持 {{goal}} / {{prev}}）
+     * @param reason       降级原因说明（展示给用户，例如「代码执行不可用时改为生成脚本」）
+     */
+    public record Fallback(String type,
+                           String toolName,
+                           List<String> knowledgeIds,
+                           String prompt,
+                           String reason) {
+
+        /** 是否具备可执行的最小条件（供计划规范化时过滤非法降级配置） */
+        public boolean usable() {
+            if (type == null || type.isBlank()) {
+                return false;
+            }
+            String normalized = type.strip().toLowerCase();
+            return switch (normalized) {
+                case PlanStep.TYPE_MODEL -> true;
+                case PlanStep.TYPE_KNOWLEDGE -> knowledgeIds != null && !knowledgeIds.isEmpty();
+                case PlanStep.TYPE_TOOL -> toolName != null && !toolName.isBlank();
+                default -> false;
+            };
         }
     }
 

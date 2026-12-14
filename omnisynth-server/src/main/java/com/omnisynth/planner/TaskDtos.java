@@ -94,7 +94,14 @@ public final class TaskDtos {
                            String output,
                            String errorMessage,
                            String startedAt,
-                           String finishedAt) {
+                           String finishedAt,
+                           /* ---- T-M2-09 失败处理可见性 ---- */
+                           boolean degraded,
+                           String degradeType,
+                           String degradeReason,
+                           boolean degradeSucceeded,
+                           /* ---- T-M2-10 产物交付 ---- */
+                           List<ArtifactView> artifacts) {
     }
 
     /** 任务视图：任务列表与详情统一返回该结构 */

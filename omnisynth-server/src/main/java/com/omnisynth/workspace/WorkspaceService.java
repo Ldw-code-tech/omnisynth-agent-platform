@@ -228,6 +228,49 @@ public class WorkspaceService {
     }
 
     /**
+     * 确保目录存在（T-M2-10 交付目录按需创建）。
+     *
+     * <p>与 {@link #mkdir} 的差异：已存在时静默返回而不报 409，
+     * 供系统内部目录（如「/交付物」）在首次使用时自动建好，
+     * 避免用户必须先手动建目录才能交付。</p>
+     */
+    @Transactional
+    public WorkspaceDtos.FileView ensureDir(String workspaceId, String rawDirPath) {
+        WorkspaceEntity workspace = requireWorkspace(workspaceId);
+        String fullPath = paths.normalize(rawDirPath);
+        if (fullPath.equals("/")) {
+            throw BizException.badRequest("根目录无需创建");
+        }
+        WorkspaceDtos.FileView existing = fileRepository
+                .findByWorkspaceIdAndPathAndDeletedFalse(workspace.getId(), fullPath)
+                .map(WorkspaceDtos.FileView::of)
+                .orElse(null);
+        if (existing != null) {
+            return existing;
+        }
+        String parent = paths.parentOf(fullPath);
+        String name = fullPath.substring(fullPath.lastIndexOf('/') + 1);
+        // 逐级补建父目录：交付目录可能是多级的（/任务/task_xxx/交付物）
+        if (!parent.equals("/")) {
+            ensureDir(workspaceId, parent);
+        }
+        WorkspaceFileEntity entity = new WorkspaceFileEntity();
+        entity.setId(paths.nextId());
+        entity.setWorkspaceId(workspace.getId());
+        entity.setTenantId(workspace.getTenantId());
+        entity.setUserId(currentUserId());
+        entity.setParentPath(parent);
+        entity.setName(name);
+        entity.setPath(fullPath);
+        entity.setEntryType("DIR");
+        entity.setSource("SYSTEM");
+        entity.setCreatedAt(LocalDateTime.now());
+        entity.setUpdatedAt(LocalDateTime.now());
+        fileRepository.save(entity);
+        return WorkspaceDtos.FileView.of(entity);
+    }
+
+    /**
      * 下载/预览内容（T-M1-08 / T-M1-12）：读取存储后端内容。
      */
     public WorkspaceDtos.FileContent read(String workspaceId, String rawPath) {

@@ -230,17 +230,96 @@ public class TaskExecutionState {
     }
 
     /**
-     * 写入人工确认待办（T-M2-08）。
+     * 写入降级执行记录（T-M2-09）。
+     *
+     * <p>降级是「重试耗尽后的第二次机会」，用户必须能看到「这一步原本失败了、
+     * 换成了哪种方式、结果是否成功」——否则同样的失败会反复发生却无从定位。
+     * 记录统一落到 {@code os_execution_node.degrade_json}，与产物清单并列。</p>
+     *
+     * @param fallbackType 降级后的执行方式（model / knowledge / tool）
+     * @param fallbackTool 降级工具名（type=tool 时有值）
+     * @param reason       降级原因（含原步骤失败原因）
+     * @param succeeded    降级后是否成功
+     */
+    @Transactional
+    public void recordDegrade(String taskId, String stepId, String fallbackType, String fallbackTool,
+                              String reason, boolean succeeded) {
+        ExecutionNodeEntity row = taskStore.node(taskId, stepId).orElse(null);
+        if (row == null) {
+            return;
+        }
+        java.util.Map<String, Object> record = new java.util.LinkedHashMap<>();
+        record.put("type", fallbackType);
+        if (fallbackTool != null && !fallbackTool.isBlank()) {
+            record.put("toolName", fallbackTool);
+        }
+        record.put("reason", truncate(reason, 400));
+        record.put("succeeded", succeeded);
+        record.put("at", LocalDateTime.now().toString());
+        try {
+            row.setDegradeJson(taskStore.toJson(record));
+        } catch (Exception e) {
+            log.warn("写入降级记录失败（不影响执行），taskId={} stepId={}：{}", taskId, stepId, e.getMessage());
+            return;
+        }
+        saveNode(row);
+        eventPublisher.step(taskId, stepId, row.getStatus());
+    }
+
+    /**
+     * 失败转人工介入（T-M2-09 第三级）。
+     *
+     * <p>当重试耗尽且没有可用降级方案时，任务不应该「一步失败、整单判死」，
+     * 而是停在人工决策点：由人决定是<b>确认继续</b>（放行该步、从下一步续跑）
+     * 还是<b>驳回终止</b>。语义与高风险确认完全一致，因此复用同一张待办表与
+     * 同一套决策接口（{@code POST /tasks/{id}/hitl}）。</p>
+     *
+     * <p>与 {@link #waitForHitl} 的差异：这里的节点是 FAILED 而不是 WAITING
+     * （它确实失败过一次），任务主状态仍置 WAITING_HITL，续跑位点指向
+     * <b>下一步</b> —— 人确认「继续」时不必再跑这一遍。</p>
+     *
+     * @param row    失败的节点行
+     * @param reason 失败原因（作为人工决策依据）
+     */
+    @Transactional
+    public void escalateToHuman(String taskId, ExecutionNodeEntity row, String reason) {
+        taskStore.find(taskId).ifPresent(task -> {
+            TaskStatus.requireTransition(task.getStatus(), TaskStatus.WAITING_HITL.name());
+            task.setStatus(TaskStatus.WAITING_HITL.name());
+            task.setPlanStatus(PlanStatus.CONFIRMED);
+            task.setHitlNodeId(row.getNodeId());
+            task.setHitlApproved(null);
+            task.setHitlOpinion(reason);
+            // 续跑位点指向下一步：人工确认「继续」后直接推进，不重复执行已失败步骤
+            task.setResumeSeq(row.getSeq() + 1);
+            executionRepository.save(task);
+            createHitlTask(task, row, reason);
+        });
+        eventPublisher.task(taskId, "步骤失败待人工决策：" + row.getNodeLabel());
+    }
+
+    /**
+     * 写入人工确认待办（T-M2-08 / T-M2-09）。
      *
      * <p>同一任务同一步骤只允许一条「待确认」记录：重复调用时直接复用已存在的
      * 那条，避免用户刷新页面或重复启动产生多条重复待办。</p>
      */
     private void createHitlTask(ExecutionEntity task, TaskPlan.PlanStep step, String reason) {
+        createHitlTask(task, step.stepId(), step.title(), step.stepType(), step.toolName(), step.detail(), reason);
+    }
+
+    /** 待办落库重载：失败转人工时只有节点行、没有计划定义（计划可能已被改写） */
+    private void createHitlTask(ExecutionEntity task, ExecutionNodeEntity row, String reason) {
+        createHitlTask(task, row.getNodeId(), row.getNodeLabel(), row.getStepType(), null, null, reason);
+    }
+
+    private void createHitlTask(ExecutionEntity task, String stepId, String stepTitle, String stepType,
+                                String toolName, String detail, String reason) {
         if (hitlTaskRepository == null) {
             return;
         }
         boolean exists = hitlTaskRepository
-                .findByExecutionIdAndNodeIdAndStatus(task.getId(), step.stepId(), "待确认")
+                .findByExecutionIdAndNodeIdAndStatus(task.getId(), stepId, "待确认")
                 .isPresent();
         if (exists) {
             return;
@@ -248,8 +327,8 @@ public class TaskExecutionState {
         HitlTaskEntity hitl = new HitlTaskEntity();
         hitl.setId(Ids.next("hitl"));
         hitl.setExecutionId(task.getId());
-        hitl.setNodeId(step.stepId());
-        hitl.setTitle("人工确认：" + step.title());
+        hitl.setNodeId(stepId);
+        hitl.setTitle("人工确认：" + stepTitle);
         // 任务没有「智能体名称」概念，用工作空间归属留空，靠 workflowName 承载任务目标
         hitl.setAgentName("");
         hitl.setWorkflowName(task.getGoal());
@@ -259,7 +338,7 @@ public class TaskExecutionState {
         hitl.setCreatedAt(LocalDateTime.now());
         // 待办有效期与任务超时预算解耦，给确认人留 24 小时，避免任务因等待确认而先被超时闸杀掉
         hitl.setDeadline(LocalDateTime.now().plusHours(24));
-        hitl.setPayload(payloadOf(step, reason));
+        hitl.setPayload(payloadOf(stepTitle, stepType, toolName, detail, reason));
         hitl.setStatus("待确认");
         hitlTaskRepository.save(hitl);
     }
@@ -270,18 +349,18 @@ public class TaskExecutionState {
      * <p>刻意用纯文本拼接而不是 JSON：一期确认页按文本渲染，
      * 保持格式一致才能让同一个页面同时展示工作流待办与任务待办。</p>
      */
-    private String payloadOf(TaskPlan.PlanStep step, String reason) {
+    private String payloadOf(String stepTitle, String stepType, String toolName, String detail, String reason) {
         StringBuilder sb = new StringBuilder();
         sb.append("拦截原因：").append(reason == null ? "高风险动作" : reason).append('\n');
-        sb.append("步骤：").append(step.title()).append('\n');
-        if (step.stepType() != null) {
-            sb.append("类型：").append(step.stepType()).append('\n');
+        sb.append("步骤：").append(stepTitle).append('\n');
+        if (stepType != null && !stepType.isBlank()) {
+            sb.append("类型：").append(stepType).append('\n');
         }
-        if (step.toolName() != null && !step.toolName().isBlank()) {
-            sb.append("工具：").append(step.toolName()).append('\n');
+        if (toolName != null && !toolName.isBlank()) {
+            sb.append("工具：").append(toolName).append('\n');
         }
-        if (step.detail() != null && !step.detail().isBlank()) {
-            sb.append("说明：").append(step.detail()).append('\n');
+        if (detail != null && !detail.isBlank()) {
+            sb.append("说明：").append(detail).append('\n');
         }
         return sb.toString().strip();
     }

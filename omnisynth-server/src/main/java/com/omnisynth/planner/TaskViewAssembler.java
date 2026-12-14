@@ -65,7 +65,8 @@ public class TaskViewAssembler {
         for (TaskPlan.PlanStep def : defined.values()) {
             steps.add(new TaskDtos.StepView(def.stepId(), null, ++seq, def.title(), def.detail(),
                     def.stepType(), def.toolName(), def.dependsOnOrEmpty(), def.phase(), def.risky(),
-                    "PENDING", "待执行", 0L, 0, null, null, null, null));
+                    "PENDING", "待执行", 0L, 0, null, null, null, null,
+                    false, null, null, false, List.of()));
         }
 
         return new TaskDtos.TaskView(
@@ -108,6 +109,10 @@ public class TaskViewAssembler {
         List<String> dependsOn = def != null ? def.dependsOnOrEmpty() : splitDepends(row.getStepDependsOn());
         String phase = def != null ? def.phase() : row.getPhase();
         boolean risky = def != null && def.risky();
+        // 降级记录（T-M2-09）：解析失败不影响步骤展示，只是看不到降级路径
+        JsonNode degrade = taskStore.parse(row.getDegradeJson());
+        boolean degraded = degrade != null && !degrade.isMissingNode() && !degrade.isNull();
+        String degradeReason = degraded ? degrade.path("reason").asText(null) : null;
         return new TaskDtos.StepView(
                 stepId,
                 row.getId(),
@@ -126,7 +131,46 @@ public class TaskViewAssembler {
                 row.getOutputJson(),
                 row.getErrorMessage(),
                 format(row.getStartedAt()),
-                format(row.getFinishedAt()));
+                format(row.getFinishedAt()),
+                degraded,
+                degraded ? degrade.path("type").asText(null) : null,
+                degradeReason,
+                degraded && degrade.path("succeeded").asBoolean(false),
+                artifacts(row, stepId, title));
+    }
+
+    /** 步骤产物清单（T-M2-10）：节点行里存的是产物数组的 JSON，这里还原成可下载的视图 */
+    private List<TaskDtos.ArtifactView> artifacts(ExecutionNodeEntity row, String stepId, String stepTitle) {
+        JsonNode node = taskStore.parse(row.getArtifactsJson());
+        if (node == null || !node.isArray() || node.isEmpty()) {
+            return List.of();
+        }
+        List<TaskDtos.ArtifactView> views = new ArrayList<>();
+        for (JsonNode item : node) {
+            String path = item.path("path").asText(null);
+            String fileName = item.path("fileName").asText(path == null ? "产物" : path);
+            views.add(new TaskDtos.ArtifactView(
+                    stepId,
+                    stepTitle,
+                    fileName,
+                    path,
+                    item.path("size").asLong(0),
+                    downloadUrl(row.getExecutionId(), path)));
+        }
+        return views;
+    }
+
+    /** 产物下载地址：走工作空间文件下载接口，path 作为查询参数以兼容多级目录 */
+    private String downloadUrl(String taskId, String path) {
+        if (path == null || path.isBlank()) {
+            return null;
+        }
+        return "/api/v1/tasks/" + taskId + "/artifacts/download?path=" + encode(path);
+    }
+
+    /** 查询参数编码：文件名可能含中文与空格，必须编码后再拼 URL */
+    private String encode(String value) {
+        return java.net.URLEncoder.encode(value, java.nio.charset.StandardCharsets.UTF_8).replace("+", "%20");
     }
 
     /** 进度百分比：成功直接 100；其余按已完成步骤数计算，上限 99 避免「跑完显示 100 但未成功」 */

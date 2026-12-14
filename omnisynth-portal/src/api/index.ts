@@ -2237,6 +2237,26 @@ export interface TaskStepView {
   errorMessage?: string | null
   startedAt?: string | null
   finishedAt?: string | null
+  /** 是否发生过降级（T-M2-09）：失败后换执行方式并成功 */
+  degraded?: boolean
+  /** 降级后的执行方式：model / knowledge / tool */
+  degradeType?: string | null
+  /** 降级原因（含原步骤失败原因） */
+  degradeReason?: string | null
+  /** 降级后是否成功 */
+  degradeSucceeded?: boolean
+  /** 本步产物清单（T-M2-10） */
+  artifacts?: TaskArtifactView[]
+}
+
+/** 任务产物视图（T-M2-10） */
+export interface TaskArtifactView {
+  stepId?: string | null
+  stepTitle?: string | null
+  fileName: string
+  path: string
+  size: number
+  downloadUrl?: string | null
 }
 
 /** 任务视图（列表与详情共用） */
@@ -2381,5 +2401,29 @@ export const taskApi = {
       method: 'POST',
       body: { approved, opinion: opinion || '' }
     })
+  },
+
+  /** 任务产物清单（T-M2-10）：按步骤汇总可下载产物 */
+  artifacts(taskId: string) {
+    return request<TaskArtifactView[]>(`/v1/tasks/${encodeURIComponent(taskId)}/artifacts`)
+  },
+
+  /** 产物下载地址（T-M2-10）：浏览器直接下载，无需走 request 封装 */
+  artifactDownloadUrl(taskId: string, path: string) {
+    return `/api/v1/tasks/${encodeURIComponent(taskId)}/artifacts/download?path=${encodeURIComponent(path)}`
+  },
+
+  /** 产物预览地址（T-M2-10）：内联返回内容，用于 iframe / 图片预览 */
+  artifactContentUrl(taskId: string, path: string) {
+    return `/api/v1/tasks/${encodeURIComponent(taskId)}/artifacts/content?path=${encodeURIComponent(path)}`
+  },
+
+  /**
+   * 一键交付（T-M2-10）。
+   *
+   * <p>内容为空时服务端自动取最后一步成功输出，前端「交付」按钮无需回传长文本。</p>
+   */
+  deliver(taskId: string, body: { fileName?: string | null; content?: string | null; contentFormat?: string | null }) {
+    return request<TaskArtifactView>(`/v1/tasks/${encodeURIComponent(taskId)}/deliver`, { method: 'POST', body })
   }
 }

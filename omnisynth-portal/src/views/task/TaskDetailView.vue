@@ -119,12 +119,28 @@
                 <span v-if="step.toolName" class="chip">{{ step.toolName }}</span>
                 <span v-if="step.risky" class="chip danger">高风险</span>
                 <span v-if="step.retryCount > 0" class="chip warning">重试 {{ step.retryCount }} 次</span>
+                <span v-if="step.degraded" class="chip warning" :title="step.degradeReason || ''">
+                  已降级{{ step.degradeSucceeded ? '成功' : '失败' }} · {{ typeText(step.degradeType) }}
+                </span>
               </div>
               <div v-if="step.detail" class="step-detail">{{ step.detail }}</div>
               <div v-if="step.dependsOn?.length" class="step-deps">
                 依赖：{{ step.dependsOn.join('、') }}
               </div>
+              <div v-if="step.degraded" class="step-degrade">
+                降级路径：{{ step.degradeReason }}
+              </div>
               <div v-if="step.errorMessage" class="step-error">{{ step.errorMessage }}</div>
+              <div v-if="step.artifacts?.length" class="step-artifacts">
+                <div class="artifacts-label">产物（{{ step.artifacts.length }}）</div>
+                <div v-for="file in step.artifacts" :key="file.path" class="artifact-row">
+                  <icon-file class="artifact-icon" />
+                  <span class="artifact-name">{{ file.fileName }}</span>
+                  <span class="artifact-size">{{ formatSize(file.size) }}</span>
+                  <a-link :href="taskApi.artifactContentUrl(taskId, file.path)" target="_blank">预览</a-link>
+                  <a-link :href="taskApi.artifactDownloadUrl(taskId, file.path)">下载</a-link>
+                </div>
+              </div>
               <div v-if="step.output" class="step-output">
                 <a-collapse :bordered="false">
                   <a-collapse-item :header="`查看输出（${(step.output || '').length} 字）`">
@@ -176,7 +192,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
-import { IconArrowLeft, IconRefresh } from '@arco-design/web-vue/es/icon'
+import { IconArrowLeft, IconFile, IconRefresh } from '@arco-design/web-vue/es/icon'
 import { taskApi } from '@/api'
 import type { TaskBudgetView, TaskStepView, TaskView } from '@/api'
 
@@ -204,6 +220,15 @@ function formatElapsed(seconds: number) {
   const m = Math.floor(total / 60)
   const s = total % 60
   return m > 0 ? `${m} 分 ${s} 秒` : `${s} 秒`
+}
+
+/** 产物大小格式化（T-M2-10）：B / KB / MB，便于用户判断产物体量 */
+function formatSize(bytes?: number | null) {
+  const size = Number(bytes ?? 0)
+  if (size <= 0) return '-'
+  if (size < 1024) return `${size} B`
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+  return `${(size / 1024 / 1024).toFixed(2)} MB`
 }
 
 /** 确认意见草稿（T-M2-08） */
@@ -581,6 +606,13 @@ onBeforeUnmount(disconnect)
 .step-detail { margin-top: 4px; font-size: 12px; color: var(--ink-3); }
 .step-deps { margin-top: 4px; font-size: 12px; color: var(--ink-3); }
 .step-error { margin-top: 6px; font-size: 12px; color: #d93026; background: rgba(245, 63, 63, .06); padding: 6px 8px; border-radius: 6px; }
+.step-degrade { margin-top: 6px; font-size: 12px; color: #d06600; background: rgba(255, 125, 0, .07); padding: 6px 8px; border-radius: 6px; word-break: break-word; }
+.step-artifacts { margin-top: 8px; padding: 8px; border: 1px dashed #dfe5ef; border-radius: 8px; background: #fbfcfe; }
+.artifacts-label { font-size: 12px; color: var(--ink-3); margin-bottom: 6px; }
+.artifact-row { display: flex; gap: 8px; align-items: center; font-size: 12px; padding: 2px 0; }
+.artifact-icon { color: #165dff; flex: none; }
+.artifact-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-1); }
+.artifact-size { color: var(--ink-3); flex: none; }
 .step-output { margin-top: 6px; }
 .step-meta { margin-top: 6px; display: flex; gap: 12px; font-size: 12px; color: var(--ink-3); }
 .output-pre { margin: 0; max-height: 320px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; background: #f7f9fc; padding: 8px; border-radius: 6px; }

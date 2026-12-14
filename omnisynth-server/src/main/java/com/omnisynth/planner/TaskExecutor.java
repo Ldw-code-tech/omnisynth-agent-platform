@@ -71,8 +71,6 @@ public class TaskExecutor {
 
     /** 模型步骤默认提示词：未配置 prompt 时也能跑出有意义的结果 */
     private static final String DEFAULT_MODEL_PROMPT = "请完成以下任务目标，并输出可直接交付的内容：{{goal}}\n已完成的步骤结果：{{prev}}";
-    /** 交付步骤的默认文件名 */
-    private static final String DEFAULT_DELIVER_FILE = "交付结果.md";
     /** 重试退避基数（毫秒）：500 → 1000 → 2000 … */
     private static final long RETRY_BACKOFF_MS = 500L;
     /** 重试退避上限（毫秒）：避免一次退避就吃光任务超时预算 */
@@ -94,6 +92,8 @@ public class TaskExecutor {
     private final TaskEventPublisher eventPublisher;
     /** 执行线程池（一期引擎同池：任务与工作流共用并发配额，避免任务把机器打满） */
     private final org.springframework.core.task.TaskExecutor enginePool;
+    /** 产物交付服务（T-M2-10）：统一交付命名与落点 */
+    private final TaskArtifactService artifactService;
 
     public TaskExecutor(TaskStore taskStore,
                         TaskViewAssembler assembler,
@@ -106,6 +106,7 @@ public class TaskExecutor {
                         SandboxService sandboxService,
                         AuditService auditService,
                         TaskEventPublisher eventPublisher,
+                        TaskArtifactService artifactService,
                         @Qualifier("engineExecutor") org.springframework.core.task.TaskExecutor engineExecutor) {
         this.taskStore = taskStore;
         this.assembler = assembler;
@@ -118,6 +119,7 @@ public class TaskExecutor {
         this.sandboxService = sandboxService;
         this.auditService = auditService;
         this.eventPublisher = eventPublisher;
+        this.artifactService = artifactService;
         this.enginePool = engineExecutor;
     }
 
@@ -279,6 +281,15 @@ public class TaskExecutor {
     /**
      * 执行单个步骤。
      *
+     * <p>失败处理三级链路（T-M2-09）：</p>
+     * <ol>
+     *   <li><b>指数退避重试</b>：只对瞬时性错误（{@link ToolException#retryable()}）生效；</li>
+     *   <li><b>降级方案</b>：重试耗尽后，若计划为该步配置了降级方案，则换一种执行方式再跑一次；</li>
+     *   <li><b>人工介入</b>：降级不可用或也失败时，任务停在 WAITING_HITL 等人工决定继续/终止。</li>
+     * </ol>
+     * <p>重试次数、降级路径、失败原因分别落到节点的 {@code retry_count} /
+     * {@code degrade_json} / {@code error_message}，前端可完整还原失败现场。</p>
+     *
      * @return true 表示因等待人工确认而暂停（主循环据此直接返回）
      */
     private boolean executeStep(MutableContext ctx, TaskPlan.PlanStep step, Map<String, String> outputs) {
@@ -294,31 +305,85 @@ public class TaskExecutor {
 
         state.startNode(taskId, step.stepId(), step.title());
         ToolResult result;
+        int retryCount = 0;
         try {
             result = dispatch(ctx, step, stepType, outputs);
-        } catch (ToolException e) {
-            result = retry(ctx, step, stepType, outputs, e);
         } catch (BizException e) {
+            // 控制闸触顶等确定性终止：不重试、不降级，直接收口
             state.failNode(taskId, step.stepId(), e.getMessage(), 0);
             throw e;
+        } catch (RuntimeException e) {
+            // 执行失败（ToolException 也是 RuntimeException）：先落 FAILED，再走「重试 → 降级 → 人工介入」链路
+            state.failNode(taskId, step.stepId(), lastFailure(e), 0);
+            StepOutcome outcome = handleFailure(ctx, step, stepType, outputs, e);
+            if (outcome == null) {
+                // 失败已升级为人工决策：节点保持 FAILED，任务停在 WAITING_HITL
+                return true;
+            }
+            result = outcome.result();
+            retryCount = outcome.retryCount();
         }
 
-        state.succeedNode(taskId, step.stepId(), result, 0);
+        state.succeedNode(taskId, step.stepId(), result, retryCount);
         outputs.put(step.stepId(), result.summary());
         auditService.success("任务步骤完成", taskId, "任务",
-                "步骤 " + step.stepId() + "（" + step.title() + "）· " + summarize(result.summary()));
+                "步骤 " + step.stepId() + "（" + step.title() + "）· " + summarize(result.summary())
+                        + (retryCount > 0 ? " · 重试 " + retryCount + " 次" : ""));
         return false;
     }
 
-    /** 重试包装：可重试错误按指数退避重试；重试耗尽后把节点置失败并抛业务异常由主循环收口 */
-    private ToolResult retry(MutableContext ctx, TaskPlan.PlanStep step, String stepType,
-                             Map<String, String> outputs, ToolException first) {
-        int retries = Math.max(0, step.retries());
-        if (!first.retryable()) {
-            state.failNode(ctx.taskId, step.stepId(), first.getMessage(), 0);
-            throw BizException.conflict("步骤「" + step.title() + "」失败：" + first.getMessage());
+    /** 步骤执行成功的统一结果（含累计重试次数，用于落库与前端展示） */
+    private record StepOutcome(ToolResult result, int retryCount) {
+    }
+
+    /**
+     * 失败处理总入口：重试 → 降级 → 人工介入。
+     *
+     * @return 成功时的结果；返回 null 表示已转入人工决策（主循环需停止推进）
+     */
+    private StepOutcome handleFailure(MutableContext ctx, TaskPlan.PlanStep step, String stepType,
+                                      Map<String, String> outputs, RuntimeException error) {
+        // 一级：指数退避重试。返回值里带回「最后一次失败原因」，供降级与人工介入展示
+        RetryOutcome tried = retry(ctx, step, stepType, outputs, error);
+        if (tried.succeeded != null) {
+            return tried.succeeded;
         }
-        ToolException last = first;
+        // 二级：重试不可用或已耗尽 → 降级
+        StepOutcome degraded = degrade(ctx, step, outputs, tried.lastMessage);
+        if (degraded != null) {
+            return degraded;
+        }
+        // 三级：降级不可用 → 转人工介入
+        escalate(ctx.taskId, step, tried.lastMessage);
+        return null;
+    }
+
+    /** 重试结果：成功时带结果；失败时带最后一次错误文案（降级与人工介入都要用） */
+    private record RetryOutcome(StepOutcome succeeded, String lastMessage) {
+    }
+
+    /** 取失败原因文案：ToolException 优先，其余退回异常消息 */
+    private String lastFailure(RuntimeException error) {
+        if (error == null) {
+            return "未知错误";
+        }
+        String message = error.getMessage();
+        return message == null || message.isBlank() ? error.getClass().getSimpleName() : message;
+    }
+
+    /**
+     * 重试包装：可重试错误按指数退避重试；不可重试或重试耗尽返回失败原因，
+     * 交由上层走降级 / 人工介入（不在此处判死任务）。
+     */
+    private RetryOutcome retry(MutableContext ctx, TaskPlan.PlanStep step, String stepType,
+                               Map<String, String> outputs, RuntimeException first) {
+        // 只有 ToolException 且标记可重试才走退避；业务异常（参数非法、被拦截）重试无意义
+        if (!(first instanceof ToolException toolError) || !toolError.retryable()) {
+            log.info("步骤失败且不可重试：taskId={} stepId={} 原因：{}", ctx.taskId, step.stepId(), lastFailure(first));
+            return new RetryOutcome(null, lastFailure(first));
+        }
+        int retries = Math.max(0, step.retries());
+        String lastMessage = lastFailure(toolError);
         for (int i = 1; i <= retries; i++) {
             long backoff = Math.min(RETRY_BACKOFF_CAP_MS, RETRY_BACKOFF_MS << (i - 1));
             try {
@@ -330,16 +395,95 @@ public class TaskExecutor {
             }
             try {
                 ToolResult result = dispatch(ctx, step, stepType, outputs);
-                state.succeedNode(ctx.taskId, step.stepId(), result, i);
                 log.info("步骤重试成功：taskId={} stepId={} 第 {} 次重试", ctx.taskId, step.stepId(), i);
-                return result;
-            } catch (ToolException e) {
-                last = e;
-                log.warn("步骤重试失败：taskId={} stepId={} 第 {} 次，原因：{}", ctx.taskId, step.stepId(), i, e.getMessage());
+                return new RetryOutcome(new StepOutcome(result, i), null);
+            } catch (BizException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                // ToolException 也属于 RuntimeException，这里统一按「本次重试失败」处理
+                lastMessage = lastFailure(e);
+                log.warn("步骤重试失败：taskId={} stepId={} 第 {} 次，原因：{}", ctx.taskId, step.stepId(), i, lastMessage);
             }
         }
-        state.failNode(ctx.taskId, step.stepId(), last.getMessage(), retries);
-        throw BizException.conflict("步骤「" + step.title() + "」重试 " + retries + " 次后仍失败：" + last.getMessage());
+        log.warn("步骤重试耗尽：taskId={} stepId={} 重试 {} 次，原因：{}", ctx.taskId, step.stepId(), retries, lastMessage);
+        // 重试次数落库，前端「重试 N 次仍失败」可见（任务清单验收口径）
+        state.failNode(ctx.taskId, step.stepId(), lastMessage, retries);
+        return new RetryOutcome(null, lastMessage);
+    }
+
+    /**
+     * 降级执行（T-M2-09 第二级）。
+     *
+     * <p>降级只跑一次、不参与重试：避免「降级失败→再降级」的递归放大。
+     * 降级结果无论成败都写入 {@code degrade_json}，让用户在步骤流里看到
+     * 「原方式失败 → 换用哪种方式 → 最终是否成功」。</p>
+     *
+     * @return 降级成功的结果；无降级方案或降级也失败时返回 null
+     */
+    private StepOutcome degrade(MutableContext ctx, TaskPlan.PlanStep step, Map<String, String> outputs,
+                                String originalError) {
+        TaskPlan.Fallback fallback = step.fallback();
+        if (fallback == null || !fallback.usable()) {
+            return null;
+        }
+        String type = fallback.type().strip().toLowerCase();
+        String label = switch (type) {
+            case TaskPlan.PlanStep.TYPE_KNOWLEDGE -> "知识检索";
+            case TaskPlan.PlanStep.TYPE_TOOL -> "工具「" + fallback.toolName() + "」";
+            default -> "模型生成";
+        };
+        // 降级步骤 = 原步骤的副本 + 降级字段覆盖（stepId/title/dependsOn 保持不变）
+        TaskPlan.PlanStep alternative = new TaskPlan.PlanStep(
+                step.stepId(),
+                step.title(),
+                step.detail(),
+                type,
+                TaskPlan.PlanStep.TYPE_TOOL.equals(type) ? fallback.toolName() : null,
+                step.toolArgs(),
+                step.modelRef(),
+                fallback.prompt() == null || fallback.prompt().isBlank() ? step.prompt() : fallback.prompt(),
+                TaskPlan.PlanStep.TYPE_KNOWLEDGE.equals(type) ? fallback.knowledgeIds() : step.knowledgeIdsOrEmpty(),
+                step.dependsOnOrEmpty(),
+                step.phase(),
+                step.risky(),
+                step.retries(),
+                null);
+        String reasonText = (fallback.reason() == null || fallback.reason().isBlank() ? "步骤失败后降级" : fallback.reason())
+                + "；原失败原因：" + originalError;
+        try {
+            ToolResult result = dispatch(ctx, alternative, type, outputs);
+            state.recordDegrade(ctx.taskId, step.stepId(), type, fallback.toolName(), reasonText, true);
+            auditService.record("任务步骤降级成功", ctx.taskId, "任务", "降级",
+                    "步骤 " + step.stepId() + "（" + step.title() + "）降级为" + label + " · " + summarize(reasonText));
+            log.info("步骤降级成功：taskId={} stepId={} 降级为{}", ctx.taskId, step.stepId(), type);
+            return new StepOutcome(result, Math.max(0, step.retries()));
+        } catch (BizException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            String message = reasonText + "；降级失败：" + lastFailure(e);
+            state.recordDegrade(ctx.taskId, step.stepId(), type, fallback.toolName(), message, false);
+            log.warn("步骤降级失败：taskId={} stepId={} 降级为{}，原因：{}", ctx.taskId, step.stepId(), type, lastFailure(e));
+            return null;
+        }
+    }
+
+    /**
+     * 转人工介入（T-M2-09 第三级）。
+     *
+     * <p>重试耗尽且降级不可用时，不再「一步失败整单判死」：把失败步骤留在
+     * FAILED、任务置 WAITING_HITL，由人决定「确认继续」（下游继续跑）或
+     * 「驳回终止」。这样长任务里一次偶发失败不会白白浪费前面所有步骤的成果。</p>
+     */
+    private void escalate(String taskId, TaskPlan.PlanStep step, String failureReason) {
+        ExecutionNodeEntity row = taskStore.node(taskId, step.stepId()).orElse(null);
+        if (row == null) {
+            throw BizException.conflict("步骤「" + step.title() + "」失败，且无法定位执行节点");
+        }
+        String reason = "步骤失败待人工决策：" + (failureReason == null || failureReason.isBlank()
+                ? (row.getErrorMessage() == null ? "执行失败" : row.getErrorMessage())
+                : failureReason);
+        log.warn("步骤失败转人工介入：taskId={} stepId={}", taskId, step.stepId());
+        state.escalateToHuman(taskId, row, reason);
     }
 
     /** 按步骤类型分派 */
@@ -428,9 +572,13 @@ public class TaskExecutor {
     }
 
     /**
-     * 交付步骤：把上游内容归档进任务工作空间，产物清单落节点行（T-M2-10 前置）。
+     * 交付步骤：把上游内容归档进任务工作空间，产物清单落节点行（T-M2-10）。
      *
      * <p>内容来源优先级：本步 toolArgs.content → 直接依赖的输出 → 全流程最后一段输出。</p>
+     *
+     * <p>命名与落点统一由 {@link TaskArtifactService} 负责（写入「/交付物」目录、
+     * 统一「标题_时间戳.扩展名」规范），保证执行期自动交付与用户手动一键交付
+     * 产出的文件名风格一致，且多次重跑不会互相覆盖。</p>
      */
     private ToolResult runDeliver(MutableContext ctx, TaskPlan.PlanStep step, Map<String, String> outputs) {
         String content = step.toolArgs() == null ? "" : String.valueOf(step.toolArgs().getOrDefault("content", ""));
@@ -440,17 +588,15 @@ public class TaskExecutor {
         if (content.isBlank()) {
             return ToolResult.text("交付步骤没有可归档的内容，已跳过落盘");
         }
-        String fileName = step.toolArgs() == null ? "" : String.valueOf(step.toolArgs().getOrDefault("fileName", ""));
-        if (fileName.isBlank()) {
-            fileName = DEFAULT_DELIVER_FILE;
-        }
-        String finalName = fileName;
-        String finalContent = content;
-        BuiltinTool writer = toolRegistry.require("file_write");
-        ToolResult result = writer.invoke(ctx.toToolContext(step.stepId()),
-                Map.of("path", "/" + finalName, "content", finalContent));
-        return new ToolResult("已交付产物：" + finalName + "（" + finalContent.length() + " 字）",
-                result.artifacts(), result.meta());
+        ExecutionEntity task = taskStore.require(ctx.taskId);
+        TaskDtos.DeliverRequest request = new TaskDtos.DeliverRequest(
+                step.toolArgs() == null ? null : String.valueOf(step.toolArgs().getOrDefault("fileName", "")),
+                content,
+                step.toolArgs() == null ? null : String.valueOf(step.toolArgs().getOrDefault("contentFormat", "")));
+        TaskDtos.ArtifactView artifact = artifactService.deliver(task, request);
+        return new ToolResult("已交付产物：" + artifact.fileName() + "（" + content.length() + " 字）",
+                List.of(new ToolResult.Artifact(artifact.fileName(), artifact.path(), artifact.size(), "text/markdown")),
+                Map.of("delivered", artifact.path()));
     }
 
     /* ============================================================

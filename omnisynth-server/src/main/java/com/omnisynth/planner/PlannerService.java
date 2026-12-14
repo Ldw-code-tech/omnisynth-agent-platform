@@ -150,7 +150,15 @@ public class PlannerService {
                       "prompt": "stepType=model 时给模型的指令，可使用 {{goal}} 与 {{prev}} 占位符",
                       "dependsOn": ["依赖的上游 stepId"],
                       "phase": "所属阶段，例如 资料收集 / 分析 / 产出",
-                      "risky": false
+                      "risky": false,
+                      "retries": 2,
+                      "fallback": {
+                        "type": "model | knowledge | tool",
+                        "toolName": "type=tool 时填工具名",
+                        "knowledgeIds": ["type=knowledge 时填知识库 ID"],
+                        "prompt": "type=model 时的替代指令，可用 {{goal}} 与 {{prev}}",
+                        "reason": "为什么要这样降级，一句话"
+                      }
                     }
                   ]
                 }
@@ -163,7 +171,9 @@ public class PlannerService {
                 4. dependsOn 只能引用排在前面的 stepId，不能自引用、不能循环依赖；
                 5. 任何会对外发送消息、删除数据、执行高危命令的步骤，risky 必须为 true；
                 6. 最后一个步骤如果产出文件，请使用 stepType=deliver；
-                7. 不要编造工具名，没有合适工具时用 stepType=model 让模型直接生成。
+                7. 不要编造工具名，没有合适工具时用 stepType=model 让模型直接生成；
+                8. 对可能不稳定的步骤（调模型、跑代码、抓网页），请给出 fallback 降级方案：
+                   与原步骤类型不同、且能产出等效成果；确定不需要降级时可省略 fallback。
                 """.formatted(stepLimit, tools.toString().strip());
     }
 
@@ -245,12 +255,50 @@ public class PlannerService {
                     pruneDepends(node.path("dependsOn"), ids, stepId),
                     node.path("phase").asText(""),
                     node.path("risky").asBoolean(false) || isDeliverRisky(stepType),
-                    clampRetries(node.path("retries").asInt(2))));
+                    clampRetries(node.path("retries").asInt(2)),
+                    parseFallback(node.path("fallback"), stepType)));
         }
         if (steps.isEmpty()) {
             return null;
         }
         return new TaskPlan(goal, summary.isBlank() ? "共 " + steps.size() + " 步" : summary, 0, steps);
+    }
+
+    /**
+     * 解析计划中的降级方案（T-M2-09）。
+     *
+     * <p>规划提示词里已要求模型为「可能不稳定的步骤」给出降级方案，
+     * 但模型输出不可信，这里做三重把关：类型必须在白名单、工具必须在注册表、
+     * 知识库步骤必须带 ID；任一条不满足就当作无降级。</p>
+     *
+     * <p>刻意不为工具步骤自动生成降级：自动降级容易产出语义不符的结果，
+     * 宁可让执行器走「转人工介入」这条更安全的路径。</p>
+     */
+    private TaskPlan.Fallback parseFallback(JsonNode node, String stepType) {
+        if (node == null || node.isMissingNode() || node.isNull() || !node.isObject()) {
+            return null;
+        }
+        String type = normalizeStepType(node.path("type").asText(""));
+        if (type == null || TaskPlan.PlanStep.TYPE_HITL.equals(type) || TaskPlan.PlanStep.TYPE_DELIVER.equals(type)) {
+            return null;
+        }
+        // 降级与原步骤同类型没有意义（等于原样再跑一遍）
+        if (type.equals(stepType)) {
+            return null;
+        }
+        String toolName = TaskPlan.PlanStep.TYPE_TOOL.equals(type) ? node.path("toolName").asText("").strip() : null;
+        if (TaskPlan.PlanStep.TYPE_TOOL.equals(type) && !BUILTIN_TOOLS.containsKey(toolName)) {
+            return null;
+        }
+        List<String> kbIds = TaskPlan.PlanStep.TYPE_KNOWLEDGE.equals(type) ? toStringList(node.path("knowledgeIds")) : List.of();
+        if (TaskPlan.PlanStep.TYPE_KNOWLEDGE.equals(type) && kbIds.isEmpty()) {
+            return null;
+        }
+        String prompt = node.path("prompt").asText("").strip();
+        String reason = node.path("reason").asText("").strip();
+        return new TaskPlan.Fallback(type, toolName, kbIds,
+                prompt.isEmpty() ? null : prompt,
+                reason.isEmpty() ? "步骤失败后按计划降级方案执行" : reason);
     }
 
     /** 从模型输出中抠出 JSON 对象：兼容 ```json 包裹与前后废话 */

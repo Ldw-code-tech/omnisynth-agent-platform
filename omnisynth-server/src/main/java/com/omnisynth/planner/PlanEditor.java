@@ -192,12 +192,35 @@ public class PlanEditor {
             result.add(new TaskPlan.PlanStep(stepId, step.title().strip(), step.detail(), stepType, toolName,
                     step.toolArgs(), step.modelRef(), step.prompt(), step.knowledgeIdsOrEmpty(), depends,
                     step.phase(), step.risky() || TaskPlan.PlanStep.TYPE_DELIVER.equals(stepType),
-                    Math.max(0, Math.min(step.retries(), 4))));
+                    Math.max(0, Math.min(step.retries(), 4)),
+                    normalizeFallback(step.fallback())));
         }
         if (result.isEmpty()) {
             throw BizException.badRequest("计划中没有一个合法步骤（需至少包含标题）");
         }
         return result;
+    }
+
+    /**
+     * 降级方案规范化（T-M2-09）。
+     *
+     * <p>用户手改的计划同样可能写出非法的降级配置（例如降级到不存在的工具）。
+     * 这里统一过滤：类型不合法、缺工具名、缺知识库的降级一律丢弃，
+     * 由执行器按「无降级」处理 —— 宁可提前判死，也不要在执行期才发现降级也不可用。</p>
+     */
+    private TaskPlan.Fallback normalizeFallback(TaskPlan.Fallback fallback) {
+        if (fallback == null || !fallback.usable()) {
+            return null;
+        }
+        String type = fallback.type().strip().toLowerCase();
+        String toolName = TaskPlan.PlanStep.TYPE_TOOL.equals(type) ? fallback.toolName().strip() : null;
+        if (TaskPlan.PlanStep.TYPE_TOOL.equals(type) && !PlannerService.BUILTIN_TOOLS.containsKey(toolName)) {
+            return null;
+        }
+        List<String> kbIds = TaskPlan.PlanStep.TYPE_KNOWLEDGE.equals(type)
+                ? fallback.knowledgeIds().stream().filter(id -> id != null && !id.isBlank()).toList()
+                : List.of();
+        return new TaskPlan.Fallback(type, toolName, kbIds, fallback.prompt(), fallback.reason());
     }
 
     /** 摘要：用户手改后不信任模型摘要，按步骤数重新生成一句 */
@@ -249,9 +272,18 @@ public class PlanEditor {
     public void markHitlApproved(ExecutionEntity task, String stepId, String opinion) {
         ExecutionNodeEntity row = taskStore.node(task.getId(), stepId)
                 .orElseThrow(() -> BizException.conflict("待确认步骤已不存在，无法放行：" + stepId));
-        row.setStatus("SUCCESS");
-        row.setOutputJson("人工确认通过" + (opinion == null || opinion.isBlank() ? "" : "：" + opinion));
-        row.setErrorMessage(null);
+        // 失败转人工（T-M2-09）与高风险确认（T-M2-08）共用本方法：
+        // 前者节点可能已是 FAILED，且续跑位点已被置为「下一步」，
+        // 因此这里只把「非失败态」的挂起步骤置成功，避免把一次真实失败粉饰成成功。
+        boolean failedEscalation = "FAILED".equals(row.getStatus());
+        if (!failedEscalation) {
+            row.setStatus("SUCCESS");
+            row.setOutputJson("人工确认通过" + (opinion == null || opinion.isBlank() ? "" : "：" + opinion));
+        } else {
+            row.setErrorMessage(null);
+            row.setOutputJson("人工确认放行" + (opinion == null || opinion.isBlank() ? "" : "：" + opinion)
+                    + "（该步执行失败，已由人工决定继续后续步骤）");
+        }
         row.setFinishedAt(java.time.LocalDateTime.now());
         taskStore.nodeRepository().save(row);
         // 清理挂起标记：步骤已放行，任务从该步之后继续
