@@ -1286,18 +1286,23 @@ public class KnowledgeService {
         return actor.equals(kb.getOwner()) || "admin".equals(roleOf(actor));
     }
 
+    /** 操作人在 JWT 链路里是姓名、在开发态可能是 ID，按姓名与 ID 双路解析用户 */
+    private java.util.Optional<UserEntity> resolveUser(String actor) {
+        return userRepository.findFirstByName(actor).or(() -> userRepository.findById(actor));
+    }
+
     private String roleOf(String actor) {
         if (actor == null || actor.isBlank()) {
             return "";
         }
-        return userRepository.findById(actor).map(UserEntity::getRole).orElse("");
+        return resolveUser(actor).map(UserEntity::getRole).orElse("");
     }
 
     private String departmentOf(String actor) {
         if (actor == null || actor.isBlank()) {
             return "";
         }
-        return userRepository.findById(actor)
+        return resolveUser(actor)
                 .map(UserEntity::getDepartment)
                 .orElse("");
     }
