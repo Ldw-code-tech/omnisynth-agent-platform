@@ -891,7 +891,7 @@ public class KnowledgeService {
         int failed = 0;
         int embedded = 0;
         for (KnowledgeBaseEntity kb : bases) {
-            List<KnowledgeChunkEntity> pending = chunkRepository.findByKbIdAndVectorSyncedFalse(kb.getId());
+            List<KnowledgeChunkEntity> pending = chunkRepository.findByKbIdAndEmbeddingIsNotNull(kb.getId());
             total += pending.size();
             if (pending.isEmpty()) {
                 continue;
@@ -910,22 +910,28 @@ public class KnowledgeService {
                 if (!missing.isEmpty()) {
                     List<double[]> vectors = embeddingClient.embedAll(missing.stream()
                             .map(chunk -> chunk.getContent() == null ? "" : chunk.getContent()).toList());
+                    List<KnowledgeChunkEntity> filled = new ArrayList<>(missing.size());
                     for (int i = 0; i < missing.size(); i++) {
-                        missing.get(i).setEmbedding(embeddingClient.toJson(vectors.get(i)));
-                        missing.get(i).setEmbeddingDim(vectors.get(i).length);
-                        missing.get(i).setEmbeddingModel(kb.getEmbeddingModel());
+                        if (i >= vectors.size()) {
+                            break;
+                        }
+                        KnowledgeChunkEntity chunk = missing.get(i);
+                        chunk.setEmbedding(embeddingClient.toJson(vectors.get(i)));
+                        chunk.setEmbeddingDim(vectors.get(i).length);
+                        chunk.setEmbeddingModel(kb.getEmbeddingModel());
+                        filled.add(chunk);
                     }
-                    chunkRepository.saveAll(missing);
-                    embedded += missing.size();
+                    chunkRepository.saveAll(filled);
+                    embedded += filled.size();
                 }
                 try {
                     int written = vectorStoreRouter.write(kb, toEntries(slice));
+                    // 同步状态仅内存标记，不落库（vectorSynced 为 @Transient）
                     for (KnowledgeChunkEntity chunk : slice) {
                         chunk.setVectorSynced(true);
                         chunk.setVectorCollection(vectorStoreRouter.collectionOf(kb));
                         chunk.setVectorId(chunk.getId());
                     }
-                    chunkRepository.saveAll(slice);
                     baseRepository.save(kb);
                     migrated += written;
                 } catch (Exception e) {
@@ -1024,7 +1030,7 @@ public class KnowledgeService {
                 (int) bases.stream().filter(kb -> "启用".equals(kb.getStatus())).count(),
                 docCount, chunkCount, processing, failed, retrieveCount, hitCount,
                 retrieveCount == 0 ? 0 : Math.round(hitCount * 1000.0 / retrieveCount) / 10.0,
-                chunkRepository.countByVectorSyncedFalse(),
+                chunkRepository.countByEmbeddingIsNotNull(),
                 (int) chunkRepository.countByEmbeddingIsNull(),
                 urlDocs, workspaceDocs, topKbs);
     }
@@ -1120,8 +1126,8 @@ public class KnowledgeService {
             baseRepository.findById(entry.getKey()).ifPresent(kb -> {
                 try {
                     vectorStoreRouter.write(kb, toEntries(entry.getValue()));
+                    // 同步状态仅内存标记，不落库（vectorSynced 为 @Transient）
                     entry.getValue().forEach(chunk -> chunk.setVectorSynced(true));
-                    chunkRepository.saveAll(entry.getValue());
                 } catch (Exception e) {
                     log.warn("补齐向量后同步失败：kb={} 原因={}", kb.getId(), e.getMessage());
                 }

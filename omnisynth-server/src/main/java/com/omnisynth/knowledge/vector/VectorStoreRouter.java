@@ -102,7 +102,7 @@ public class VectorStoreRouter {
     public KnowledgeDtos.VectorBackendView status() {
         String configured = properties.getKnowledge().getVectorBackend();
         boolean milvusUp = milvusVectorStore.available();
-        long pending = chunkRepository.countByVectorSyncedFalse();
+        long pending = chunkRepository.countByEmbeddingIsNotNull();
         return new KnowledgeDtos.VectorBackendView(
                 "milvus".equalsIgnoreCase(configured) && milvusUp ? "milvus" : "memory",
                 configured,

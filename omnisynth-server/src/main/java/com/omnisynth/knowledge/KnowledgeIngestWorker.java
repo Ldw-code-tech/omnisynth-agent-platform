@@ -190,7 +190,7 @@ public class KnowledgeIngestWorker {
             chunk.setSeq(seq);
             chunk.setContent(item.content());
             chunk.setKeywords(textProcessor.keywords(item.content()));
-            // BM25 双字段（T-M17-17）：词频表与词项总数入库加速打分
+            // BM25 双字段（T-M17-17）：词频表与词项总数在内存中参与打分，不落库
             chunk.setTermFreqJson(textProcessor.termFreqJson(item.content()));
             chunk.setTermCount(textProcessor.termCount(item.content()));
             chunk.setPageFrom(item.pageFrom());
@@ -264,13 +264,11 @@ public class KnowledgeIngestWorker {
                         chunk.getDocName(), chunk.getSeq()));
             }
             vectorStoreRouter.write(kb, entries);
-            transactionTemplate.executeWithoutResult(status -> {
-                for (KnowledgeChunkEntity chunk : chunks) {
-                    chunk.setVectorSynced(true);
-                    chunk.setVectorCollection(kb.getVectorCollection());
-                }
-                chunkRepository.saveAll(chunks);
-            });
+            // 向量同步状态只存在于内存对象，无需回写切片表
+            for (KnowledgeChunkEntity chunk : chunks) {
+                chunk.setVectorSynced(true);
+                chunk.setVectorCollection(kb.getVectorCollection());
+            }
         } catch (Exception e) {
             // 向量库写失败不影响检索可用性：内存/回表路径仍能工作，标记待补偿即可
             log.warn("向量库写入失败，已标记待补偿：kb={} 原因={}", kb.getId(), e.getMessage());

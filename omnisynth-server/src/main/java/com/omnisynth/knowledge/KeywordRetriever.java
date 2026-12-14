@@ -59,6 +59,12 @@ public class KeywordRetriever implements RetrievalEngine {
         if (terms.isEmpty() || chunks == null || chunks.isEmpty()) {
             return List.of();
         }
+        // BM25 的长度因子与词频表在检索时按正文现算：切片表不保存这两列，
+        // 保证「库里没落库的位置/词频信息」不会让打分失真。
+        Map<String, Map<String, Integer>> freqCache = new HashMap<>();
+        for (KnowledgeChunkEntity chunk : chunks) {
+            freqCache.put(chunk.getId(), parseTermFreq(chunk.getTermFreqJson()));
+        }
         // 全库平均词项数：BM25 长度归一化的基准值
         double avgLength = chunks.stream()
                 .mapToInt(c -> c.getTermCount() > 0 ? c.getTermCount() : tokensOf(c).size())
@@ -68,7 +74,7 @@ public class KeywordRetriever implements RetrievalEngine {
         }
         List<Scored> scored = new ArrayList<>();
         for (KnowledgeChunkEntity chunk : chunks) {
-            double score = bm25(chunk, terms, avgLength);
+            double score = bm25(chunk, terms, avgLength, freqCache.get(chunk.getId()));
             if (score > 0) {
                 scored.add(new Scored(chunk, score));
             }
@@ -99,8 +105,9 @@ public class KeywordRetriever implements RetrievalEngine {
      * <p>公式：score = Σ IDF(term) × tf×(k1+1) / (tf + k1×(1-b+b×dl/avgdl))。
      * IDF 用「1 + ln(N/(df+0.5))」近似，只对命中的词求和。</p>
      */
-    private double bm25(KnowledgeChunkEntity chunk, List<String> terms, double avgLength) {
-        Map<String, Integer> freq = parseTermFreq(chunk.getTermFreqJson());
+    private double bm25(KnowledgeChunkEntity chunk, List<String> terms, double avgLength,
+                        Map<String, Integer> freq) {
+        Map<String, Integer> termFreq = freq == null ? Map.of() : freq;
         String text = chunk.getContent() == null ? "" : chunk.getContent().toLowerCase(Locale.ROOT);
         String keywords = chunk.getKeywords() == null
                 ? "" : chunk.getKeywords().toLowerCase(Locale.ROOT);
@@ -111,7 +118,7 @@ public class KeywordRetriever implements RetrievalEngine {
         double score = 0;
         for (String term : terms) {
             // 词频优先取入库时算好的词频表；老数据缺失时回退到子串统计
-            int tf = freq.isEmpty() ? countOccurrences(text, term) : freq.getOrDefault(term, 0);
+            int tf = termFreq.isEmpty() ? countOccurrences(text, term) : termFreq.getOrDefault(term, 0);
             if (tf <= 0) {
                 continue;
             }

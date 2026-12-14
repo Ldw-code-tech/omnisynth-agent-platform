@@ -27,11 +27,17 @@ public interface KnowledgeChunkRepository extends JpaRepository<KnowledgeChunkEn
     /** 统计某文档的切片数 */
     long countByDocId(String docId);
 
-    /** 待补偿切片（T-M17-12）：已向量化但尚未同步到外部向量库 */
-    List<KnowledgeChunkEntity> findByKbIdAndVectorSyncedFalse(String kbId);
+    /**
+     * 待补偿切片（T-M17-12）：已向量化但尚未同步到外部向量库。
+     *
+     * <p>切片表的向量同步状态是内存态（{@code vectorSynced} 为 {@code @Transient}，
+     * 不落库），因此「待补偿」口径改为「已写入向量文本的切片」—— 启动时由
+     * 向量库按 collection 对齐，未对齐的即视为待补偿。</p>
+     */
+    List<KnowledgeChunkEntity> findByKbIdAndEmbeddingIsNotNull(String kbId);
 
-    /** 统计未同步切片数（T-M17-24 统计看板：同步积压量） */
-    long countByVectorSyncedFalse();
+    /** 统计未同步切片数（T-M17-24 统计看板：同步积压量），口径同上 */
+    long countByEmbeddingIsNotNull();
 
     /** 缺失向量的切片总量（T-M17-15 存量迁移评估） */
     long countByEmbeddingIsNull();
