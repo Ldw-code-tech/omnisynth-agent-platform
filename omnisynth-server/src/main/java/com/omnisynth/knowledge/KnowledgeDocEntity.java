@@ -40,7 +40,7 @@ public class KnowledgeDocEntity {
     /** 文件大小（字节）：文本内容按 UTF-8 计算 */
     private long sizeBytes;
 
-    /** 解析状态：已完成 / 处理中 / 失败 */
+    /** 解析状态：待处理 / 处理中 / 已完成 / 失败（T-M17-01 状态机） */
     @Column(nullable = false, length = 12)
     private String status = "已完成";
 
@@ -52,4 +52,51 @@ public class KnowledgeDocEntity {
     private String errorMessage;
 
     private LocalDateTime uploadedAt;
+
+    /* ============================================================
+     * M17 扩展字段（T-M17-01）：均为可空列，存量数据零迁移
+     * ============================================================ */
+
+    /**
+     * 来源类型：upload（本地上传）/ workspace（工作空间）/ url（网页抓取）/
+     * datasource（第三方数据源）。
+     *
+     * <p>用于区分「文档从哪来」，决定重试与版本重建时是否需要回到原始位置取数。</p>
+     */
+    @Column(length = 20)
+    private String sourceType;
+
+    /** 来源地址：URL 原始链接、工作空间相对路径或数据源标识，便于溯源与重新解析 */
+    @Column(length = 500)
+    private String sourceUri;
+
+    /** 数据源编码（sourceType=datasource 时有效），对应 SourceAdapter#code() */
+    @Column(length = 40)
+    private String sourceCode;
+
+    /** 解析进度百分比 0~100，异步解析中前端据此展示进度条 */
+    private int progress;
+
+    /** 解析耗时（毫秒），用于统计看板展示平均处理时长 */
+    private long parseCostMs;
+
+    /** 文档版本号，从 1 开始；重建索引时递增，便于回滚到上一版本（T-M17-14） */
+    private int versionNo = 1;
+
+    /** 切分策略快照（T-M17-09）：fixed / heading / semantic / table */
+    @Column(length = 20)
+    private String chunkStrategy;
+
+    /** 切分窗口大小（字符）快照，保证重建索引用同一口径 */
+    private int chunkSize;
+
+    /** 切分重叠字符数快照 */
+    private int chunkOverlap;
+
+    /** 向量化模型快照：更换模型后据此判断是否需要重建向量 */
+    @Column(length = 80)
+    private String embeddingModel;
+
+    /** 最近一次解析开始时间：超时未完成的任务据此判定为「僵尸任务」并可重试 */
+    private LocalDateTime parsedAt;
 }

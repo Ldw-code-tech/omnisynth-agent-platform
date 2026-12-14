@@ -55,33 +55,49 @@ public class KnowledgeReranker {
     }
 
     /**
-     * 重排并截断。
+     * 重排并截断（兼容一期签名，按配置开关决定是否重排）。
      *
      * @param query 用户查询
      * @param hits  合并后的候选片段（可能超过 topK）
      * @param topK  最终返回条数
      */
     public List<KnowledgeDtos.HitView> rerank(String query, List<KnowledgeDtos.HitView> hits, int topK) {
-        if (hits.isEmpty()) {
-            return hits;
+        return rerank(query, hits, topK, properties.getKnowledge().isRerankEnabled());
+    }
+
+    /**
+     * 重排并截断（T-M17-18 / T-M17-22 支持显式开关）。
+     *
+     * <p>检索测试台需要「重排前后对比」，因此把开关显式化：请求侧可临时
+     * 覆盖全局配置，便于运营人员直观看到重排效果。</p>
+     *
+     * @param enabled false 时保持原有相似度排序，仅做截断
+     */
+    public List<KnowledgeDtos.HitView> rerank(String query, List<KnowledgeDtos.HitView> hits, int topK,
+                                              boolean enabled) {
+        if (hits == null || hits.isEmpty()) {
+            return hits == null ? List.of() : hits;
         }
-        // 开关关闭时保持原有相似度排序，仅做截断
-        if (!properties.getKnowledge().isRerankEnabled()) {
+        if (!enabled) {
             return hits.size() <= topK ? hits : hits.subList(0, topK);
         }
+        // 重排候选倍数（T-M17-18）：多召回一些再精排，避免好片段在初排阶段就被截掉
+        int candidates = Math.max(1, properties.getKnowledge().getRerankCandidates());
+        int pool = Math.min(hits.size(), Math.max(topK, topK * candidates));
+        List<KnowledgeDtos.HitView> limited = hits.size() <= pool ? hits : hits.subList(0, pool);
         // 配置了远程 Rerank 服务时优先使用真实模型，失败自动回退启发式
         if (rerankUrl != null && !rerankUrl.isBlank()) {
-            List<KnowledgeDtos.HitView> remote = remoteRerank(query, hits, topK);
+            List<KnowledgeDtos.HitView> remote = remoteRerank(query, limited, topK);
             if (!remote.isEmpty()) {
                 return remote;
             }
         }
         List<String> terms = KeywordRetriever.tokenize(query);
         if (terms.isEmpty()) {
-            return hits.size() <= topK ? hits : hits.subList(0, topK);
+            return limited.size() <= topK ? limited : limited.subList(0, topK);
         }
-        List<Scored> scored = new ArrayList<>(hits.size());
-        for (KnowledgeDtos.HitView hit : hits) {
+        List<Scored> scored = new ArrayList<>(limited.size());
+        for (KnowledgeDtos.HitView hit : limited) {
             String text = hit.text() == null ? "" : hit.text().toLowerCase(Locale.ROOT);
             String docName = hit.docName() == null ? "" : hit.docName().toLowerCase(Locale.ROOT);
             int matched = 0;

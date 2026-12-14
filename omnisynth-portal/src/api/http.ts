@@ -75,7 +75,9 @@ export async function request<T>(path: string, init: Omit<RequestInit, 'body'> &
   if (actor) headers['X-Actor'] = encodeURIComponent(actor)
 
   let body = init.body as BodyInit | undefined
-  if (init.body !== undefined && typeof init.body !== 'string') {
+  // FormData / Blob 由浏览器自动生成带 boundary 的 Content-Type，不能手动指定
+  const binaryBody = typeof FormData !== 'undefined' && init.body instanceof FormData
+  if (init.body !== undefined && typeof init.body !== 'string' && !binaryBody) {
     headers['Content-Type'] = 'application/json'
     body = JSON.stringify(init.body)
   }

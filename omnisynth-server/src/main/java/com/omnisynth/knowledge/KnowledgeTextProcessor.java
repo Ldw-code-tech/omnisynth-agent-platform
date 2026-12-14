@@ -81,4 +81,54 @@ public class KnowledgeTextProcessor {
                 .reduce((a, b) -> a + "," + b)
                 .orElse("");
     }
+
+    /* ============================================================
+     * M17 扩展（T-M17-17 BM25 / T-M17-09 切分策略）
+     * ============================================================ */
+
+    /**
+     * 词频表（BM25 打分用）。
+     *
+     * <p>入库时算一次落库，检索时直接读，避免每次查询都重新分词全库切片。
+     * 输出为 JSON：{"词": 频次}，与 {@link KnowledgeChunkEntity#getTermFreqJson()} 对齐。</p>
+     */
+    public String termFreqJson(String content) {
+        List<String> tokenized = KeywordRetriever.tokenize(content);
+        Map<String, Integer> freq = new LinkedHashMap<>();
+        for (String term : tokenized) {
+            freq.merge(term, 1, Integer::sum);
+        }
+        StringBuilder json = new StringBuilder("{");
+        boolean first = true;
+        for (Map.Entry<String, Integer> entry : freq.entrySet()) {
+            if (!first) {
+                json.append(',');
+            }
+            json.append('"').append(entry.getKey().replace("\"", "\\\"")).append("\":")
+                    .append(entry.getValue());
+            first = false;
+        }
+        return json.append('}').toString();
+    }
+
+    /** 词项总数：BM25 的文档长度归一化因子 */
+    public int termCount(String content) {
+        return KeywordRetriever.tokenize(content).size();
+    }
+
+    /** 当前配置的切分窗口大小 */
+    public int defaultChunkSize() {
+        return Math.max(80, properties.getKnowledge().getChunkSize());
+    }
+
+    /** 当前配置的重叠字符数，且不超过窗口的一半 */
+    public int defaultChunkOverlap() {
+        return Math.min(defaultChunkSize() / 2,
+                Math.max(0, properties.getKnowledge().getChunkOverlap()));
+    }
+
+    /** 当前配置的默认切分策略 */
+    public String defaultStrategy() {
+        return properties.getKnowledge().getChunkStrategy();
+    }
 }

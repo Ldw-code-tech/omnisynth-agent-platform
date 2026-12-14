@@ -1,6 +1,9 @@
 package com.omnisynth.knowledge;
 
 import com.omnisynth.common.Ids;
+import com.omnisynth.knowledge.parse.ChunkStrategies;
+import com.omnisynth.knowledge.vector.VectorStore;
+import com.omnisynth.knowledge.vector.VectorStoreRouter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Async;
@@ -11,16 +14,23 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
- * 知识文档异步入库任务（P2-B 增强）。
+ * 知识文档异步解析入库任务（T-M17-02）。
  *
- * <p>上传接口只负责落「处理中」记录并投递任务，真正的「切分 → 向量化 → 落切片」
- * 在独立线程池中执行，避免大文档阻塞 HTTP 请求。</p>
+ * <p>上传接口只落「待处理」记录并投递任务，真正的「解析 → 切分 → 向量化 → 落库 → 写向量库」
+ * 在独立线程池执行，避免大文档阻塞 HTTP 请求。状态机：</p>
  *
- * <p>事务边界：Embedding 可能走网络，切分与向量化放在事务外；
- * 仅落库阶段开启短事务，降低数据库连接占用时间。
- * 失败时把文档置为「失败」并记录原因，便于运营排查后重新上传。</p>
+ * <pre>
+ * 待处理 → 处理中 → 已完成
+ *              ↘ 失败（可重试）
+ * </pre>
+ *
+ * <p>事务边界：解析、切分与向量化都可能耗时或走网络，全部放在事务外；
+ * 仅落库阶段开启短事务，降低数据库连接占用。向量库写入放在 MySQL 提交之后，
+ * 保证「先有据可查，再有据可检」，向量写失败只标记待补偿，不回滚主数据。</p>
  */
 @Component
 public class KnowledgeIngestWorker {
@@ -34,6 +44,8 @@ public class KnowledgeIngestWorker {
     private final KnowledgeBaseRepository baseRepository;
     private final KnowledgeTextProcessor textProcessor;
     private final EmbeddingClient embeddingClient;
+    private final ChunkStrategies chunkStrategies;
+    private final VectorStoreRouter vectorStoreRouter;
     private final TransactionTemplate transactionTemplate;
 
     public KnowledgeIngestWorker(KnowledgeDocRepository docRepository,
@@ -41,17 +53,21 @@ public class KnowledgeIngestWorker {
                                  KnowledgeBaseRepository baseRepository,
                                  KnowledgeTextProcessor textProcessor,
                                  EmbeddingClient embeddingClient,
+                                 ChunkStrategies chunkStrategies,
+                                 VectorStoreRouter vectorStoreRouter,
                                  PlatformTransactionManager transactionManager) {
         this.docRepository = docRepository;
         this.chunkRepository = chunkRepository;
         this.baseRepository = baseRepository;
         this.textProcessor = textProcessor;
         this.embeddingClient = embeddingClient;
+        this.chunkStrategies = chunkStrategies;
+        this.vectorStoreRouter = vectorStoreRouter;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
     /**
-     * 异步入库入口：由知识库服务在事务提交后调用。
+     * 异步入库入口（兼容一期签名）：按知识库配置的默认策略切分。
      *
      * @param docId   文档 ID
      * @param kbId    所属知识库 ID
@@ -59,43 +75,146 @@ public class KnowledgeIngestWorker {
      */
     @Async("knowledgeExecutor")
     public void ingestAsync(String docId, String kbId, String content) {
+        ingestAsync(docId, kbId, content, null);
+    }
+
+    /**
+     * 异步入库（M17 增强）：支持指定切分策略与页码信息。
+     *
+     * @param docId    文档 ID
+     * @param kbId     所属知识库 ID
+     * @param content  已解析正文
+     * @param pageSpans 页码区间，可为空（此时按字符量估算页码）
+     */
+    @Async("knowledgeExecutor")
+    public void ingestAsync(String docId, String kbId, String content,
+                            List<KnowledgeDtos.PageSpan> pageSpans) {
         long start = System.currentTimeMillis();
+        markProcessing(docId);
         try {
-            // 切分与向量化在事务外执行，避免网络耗时拖长数据库事务
-            List<String> pieces = textProcessor.split(content);
-            List<double[]> vectors = embeddingClient.embedAll(pieces);
-            transactionTemplate.executeWithoutResult(status -> persist(docId, kbId, pieces, vectors));
-            log.info("知识文档入库完成：doc={} 切片={} 耗时={}ms",
-                    docId, pieces.size(), System.currentTimeMillis() - start);
+            KnowledgeDocEntity doc = docRepository.findById(docId).orElse(null);
+            if (doc == null) {
+                log.warn("知识文档已不存在，跳过入库：doc={}", docId);
+                return;
+            }
+            KnowledgeBaseEntity kb = baseRepository.findById(kbId).orElse(null);
+            // 切分参数：文档快照优先，其次知识库配置，最后全局默认
+            String strategy = firstNonBlank(doc.getChunkStrategy(),
+                    kb == null ? null : kb.getChunkStrategy(), textProcessor.defaultStrategy());
+            int size = firstNonZero(doc.getChunkSize(),
+                    kb == null ? null : kb.getChunkSize(), textProcessor.defaultChunkSize());
+            int overlap = doc.getChunkOverlap() > 0 ? doc.getChunkOverlap()
+                    : (kb != null && kb.getChunkOverlap() != null ? kb.getChunkOverlap()
+                    : textProcessor.defaultChunkOverlap());
+
+            List<KnowledgeDtos.PageSpan> spans = pageSpans == null || pageSpans.isEmpty()
+                    ? List.of() : pageSpans;
+            KnowledgeDtos.ParsedContent parsed = new KnowledgeDtos.ParsedContent(
+                    content, Math.max(1, spans.size()), spans, List.of(), List.of(), doc.getFileName());
+            List<KnowledgeDtos.ChunkPreviewItem> items =
+                    chunkStrategies.split(parsed, strategy, size, overlap);
+            if (items.isEmpty()) {
+                throw new IllegalStateException("未能切分出有效切片，文档可能为空或全部为空白字符");
+            }
+
+            // 向量化在事务外完成（可能走远程 embedding 接口）
+            List<String> texts = items.stream().map(KnowledgeDtos.ChunkPreviewItem::content).toList();
+            List<double[]> vectors = embeddingClient.embedAll(texts);
+
+            List<KnowledgeChunkEntity> saved = transactionTemplate.execute(status ->
+                    persist(docId, kbId, doc, kb, items, vectors, strategy, size, overlap));
+            // MySQL 提交后再写向量库：失败只标记待补偿，主数据不回滚
+            syncVectors(kb, saved);
+
+            long cost = System.currentTimeMillis() - start;
+            transactionTemplate.executeWithoutResult(status -> docRepository.findById(docId)
+                    .ifPresent(entity -> {
+                        entity.setProgress(100);
+                        entity.setParseCostMs(cost);
+                        docRepository.save(entity);
+                    }));
+            log.info("知识文档入库完成：doc={} 策略={} 切片={} 耗时={}ms",
+                    docId, strategy, items.size(), cost);
         } catch (Exception e) {
             log.warn("知识文档入库失败：doc={} 原因={}", docId, e.getMessage());
             transactionTemplate.executeWithoutResult(status -> markFailed(docId, e.getMessage()));
         }
     }
 
-    /** 落库：写入切片、回写文档状态与知识库统计 */
-    private void persist(String docId, String kbId, List<String> pieces, List<double[]> vectors) {
-        KnowledgeDocEntity doc = docRepository.findById(docId).orElse(null);
-        if (doc == null) {
-            // 知识库在任务执行期间被删除：直接放弃，避免产生孤儿切片
-            log.warn("知识文档已不存在，跳过入库：doc={}", docId);
-            return;
-        }
-        KnowledgeBaseEntity kb = baseRepository.findById(kbId).orElse(null);
+    /**
+     * 重建索引（T-M17-14）：删除旧切片后按当前配置重新切分向量化。
+     *
+     * <p>与首次入库共用同一条管线，保证重建结果与「重新上传」完全一致。</p>
+     */
+    @Async("knowledgeExecutor")
+    public void reindexAsync(String docId, String content, List<KnowledgeDtos.PageSpan> spans) {
+        transactionTemplate.executeWithoutResult(status -> {
+            // 先删旧切片：避免重建后出现重复切片
+            chunkRepository.deleteByDocId(docId);
+            docRepository.findById(docId).ifPresent(doc -> {
+                doc.setStatus("待处理");
+                doc.setProgress(0);
+                doc.setChunks(0);
+                doc.setVersionNo(doc.getVersionNo() + 1);
+                docRepository.save(doc);
+            });
+        });
+        ingestAsync(docId, docRepository.findById(docId)
+                .map(KnowledgeDocEntity::getKbId).orElse(""), content, spans);
+    }
 
-        List<KnowledgeChunkEntity> chunks = new ArrayList<>(pieces.size());
+    /* ============================================================
+     * 落库与同步
+     * ============================================================ */
+
+    /** 落库：写入切片、回写文档状态与知识库统计 */
+    private List<KnowledgeChunkEntity> persist(String docId, String kbId, KnowledgeDocEntity doc,
+                                               KnowledgeBaseEntity kb,
+                                               List<KnowledgeDtos.ChunkPreviewItem> items,
+                                               List<double[]> vectors,
+                                               String strategy, int size, int overlap) {
+        // 再次校验文档存在：任务排队期间可能被删除
+        if (!docRepository.existsById(docId)) {
+            log.warn("知识文档已不存在，跳过落库：doc={}", docId);
+            return List.of();
+        }
+        List<KnowledgeChunkEntity> chunks = new ArrayList<>(items.size());
         int seq = 1;
-        for (int i = 0; i < pieces.size(); i++) {
-            String piece = pieces.get(i);
+        int offset = 0;
+        for (KnowledgeDtos.ChunkPreviewItem item : items) {
             KnowledgeChunkEntity chunk = new KnowledgeChunkEntity();
             chunk.setId(Ids.next("chk"));
             chunk.setKbId(kbId);
             chunk.setDocId(docId);
             chunk.setDocName(doc.getFileName());
-            chunk.setSeq(seq++);
-            chunk.setContent(piece);
-            chunk.setKeywords(textProcessor.keywords(piece));
-            chunk.setEmbedding(embeddingClient.toJson(vectors.get(i)));
+            chunk.setSeq(seq);
+            chunk.setContent(item.content());
+            chunk.setKeywords(textProcessor.keywords(item.content()));
+            // BM25 双字段（T-M17-17）：词频表与词项总数入库加速打分
+            chunk.setTermFreqJson(textProcessor.termFreqJson(item.content()));
+            chunk.setTermCount(textProcessor.termCount(item.content()));
+            chunk.setPageFrom(item.pageFrom());
+            chunk.setPageTo(item.pageTo());
+            chunk.setHeadingPath(truncate(item.headingPath(), 480));
+            // 字符偏移：用于「跳转原文位置」，按累计长度推算，保证与切分顺序一致
+            chunk.setCharStart(offset);
+            offset += item.content().length();
+            chunk.setCharEnd(offset);
+            // 向量与切片按序号严格对应：seq 从 1 开始，故下标为 seq-1（此处 seq 尚未自增）
+            // 向量与切片按序号严格对应：seq 从 1 递增，下标为 seq-1
+            int vectorIndex = seq - 1;
+            seq++;
+            double[] vector = vectorIndex < vectors.size() ? vectors.get(vectorIndex) : null;
+            if (vector != null) {
+                chunk.setEmbedding(embeddingClient.toJson(vector));
+                chunk.setEmbeddingDim(vector.length);
+            }
+            // 向量主键与切片主键一致（T-M17-12），删除与重建可按主键精确操作
+            chunk.setVectorId(chunk.getId());
+            chunk.setVectorCollection(kb == null ? null : kb.getVectorCollection());
+            chunk.setVectorSynced(false);
+            // 向量化模型快照：更换模型后据此判断该切片是否需要重建（T-M17-14）
+            chunk.setEmbeddingModel(kb == null ? null : kb.getEmbeddingModel());
             chunks.add(chunk);
         }
         chunkRepository.saveAll(chunks);
@@ -103,28 +222,128 @@ public class KnowledgeIngestWorker {
         doc.setChunks(chunks.size());
         doc.setStatus("已完成");
         doc.setErrorMessage(null);
+        doc.setProgress(100);
+        doc.setChunkStrategy(strategy);
+        doc.setChunkSize(size);
+        doc.setChunkOverlap(overlap);
+        doc.setEmbeddingModel(kb == null ? null : kb.getEmbeddingModel());
+        doc.setParsedAt(LocalDateTime.now());
         docRepository.save(doc);
 
         if (kb != null) {
-            kb.setChunks(kb.getChunks() + chunks.size());
-            kb.setVectorized(kb.getChunks() > 0
+            // 统计按实际切片数重算，避免多次入库后累加漂移
+            long total = chunkRepository.countByKbId(kbId);
+            kb.setChunks((int) total);
+            kb.setDocs((int) docRepository.countByKbId(kbId));
+            kb.setVectorized(total > 0
                     && kb.getEmbeddingModel() != null
                     && !kb.getEmbeddingModel().isBlank());
             kb.setUpdatedAt(LocalDateTime.now());
             baseRepository.save(kb);
         }
+        return chunks;
+    }
+
+    /** 写向量库并回写同步标记（T-M17-12 双写） */
+    private void syncVectors(KnowledgeBaseEntity kb, List<KnowledgeChunkEntity> chunks) {
+        if (kb == null || chunks == null || chunks.isEmpty()) {
+            return;
+        }
+        try {
+            List<VectorStore.VectorEntry> entries = new ArrayList<>(chunks.size());
+            for (KnowledgeChunkEntity chunk : chunks) {
+                if (chunk.getEmbedding() == null) {
+                    continue;
+                }
+                double[] vector = embeddingClient.fromJson(chunk.getEmbedding());
+                if (vector == null || vector.length == 0) {
+                    continue;
+                }
+                entries.add(new VectorStore.VectorEntry(chunk.getId(), toFloat(vector),
+                        chunk.getContent(), chunk.getKbId(), chunk.getDocId(),
+                        chunk.getDocName(), chunk.getSeq()));
+            }
+            vectorStoreRouter.write(kb, entries);
+            transactionTemplate.executeWithoutResult(status -> {
+                for (KnowledgeChunkEntity chunk : chunks) {
+                    chunk.setVectorSynced(true);
+                    chunk.setVectorCollection(kb.getVectorCollection());
+                }
+                chunkRepository.saveAll(chunks);
+            });
+        } catch (Exception e) {
+            // 向量库写失败不影响检索可用性：内存/回表路径仍能工作，标记待补偿即可
+            log.warn("向量库写入失败，已标记待补偿：kb={} 原因={}", kb.getId(), e.getMessage());
+        }
+    }
+
+    /** 状态置为处理中（T-M17-02 状态机中间态） */
+    private void markProcessing(String docId) {
+        transactionTemplate.executeWithoutResult(status -> docRepository.findById(docId)
+                .ifPresent(doc -> {
+                    doc.setStatus("处理中");
+                    doc.setProgress(10);
+                    doc.setParsedAt(LocalDateTime.now());
+                    docRepository.save(doc);
+                }));
     }
 
     /** 失败回写：文档置为「失败」并保存可读原因 */
     private void markFailed(String docId, String message) {
-        docRepository.findById(docId).ifPresent(doc -> {
-            doc.setStatus("失败");
-            doc.setErrorMessage(message == null || message.isBlank() ? "解析失败" : truncate(message));
-            docRepository.save(doc);
-        });
+        transactionTemplate.executeWithoutResult(status -> docRepository.findById(docId)
+                .ifPresent(doc -> {
+                    doc.setStatus("失败");
+                    doc.setProgress(100);
+                    doc.setErrorMessage(message == null || message.isBlank()
+                            ? "解析失败" : truncate(message));
+                    docRepository.save(doc);
+                }));
+    }
+
+    private float[] toFloat(double[] vector) {
+        float[] values = new float[vector.length];
+        for (int i = 0; i < vector.length; i++) {
+            values[i] = (float) vector[i];
+        }
+        return values;
+    }
+
+    private String firstNonBlank(String... values) {
+        for (String value : values) {
+            if (value != null && !value.isBlank()) {
+                return value;
+            }
+        }
+        return "fixed";
+    }
+
+    private int firstNonZero(int value, Integer second, int fallback) {        if (value > 0) {
+            return value;
+        }
+        if (second != null && second > 0) {
+            return second;
+        }
+        return fallback;
+    }
+
+    private String truncate(String text, int max) {
+        if (text == null) {
+            return null;
+        }
+        return text.length() <= max ? text : text.substring(0, max) + "…";
     }
 
     private String truncate(String text) {
-        return text.length() <= MAX_ERROR_LENGTH ? text : text.substring(0, MAX_ERROR_LENGTH) + "…";
+        return truncate(text, MAX_ERROR_LENGTH);
+    }
+
+    /** 词频表批量解析（供检索与统计复用） */
+    public Map<String, Integer> parseTermFreq(String json) {
+        return KeywordRetriever.parseTermFreq(json);
+    }
+
+    /** 关键词集合批量工具，预留给统计看板使用 */
+    public List<String> tokens(String text) {
+        return KeywordRetriever.tokenize(text).stream().distinct().collect(Collectors.toList());
     }
 }
