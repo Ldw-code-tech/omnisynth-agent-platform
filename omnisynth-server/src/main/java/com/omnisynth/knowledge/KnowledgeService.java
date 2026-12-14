@@ -423,7 +423,7 @@ public class KnowledgeService {
         KnowledgeDtos.ParsedContent parsed = adapter.fetch(itemId, params);
         String title = defaultIfBlank(parsed.title(),
                 defaultIfBlank(params.get("title"), fileNameOf(itemId)));
-        String fileName = nameWithExt(title, defaultIfBlank(params.get("ext"), "txt"));
+        String fileName = nameWithExt(title, defaultIfBlank(params.get("ext"), extOf(itemId)));
         return ingestParsed(kb, fileName, parserRegistry.fileTypeOf(fileName, null),
                 parsed.text().length(), parsed, "datasource", itemId,
                 request.sourceCode(), request.chunkStrategy(), null, null);
