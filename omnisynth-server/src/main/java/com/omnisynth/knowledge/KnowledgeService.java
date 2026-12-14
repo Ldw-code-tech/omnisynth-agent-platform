@@ -386,7 +386,7 @@ public class KnowledgeService {
         KnowledgeDtos.ParsedContent parsed = adapter.fetch(request.path(),
                 Map.of("path", request.path()));
         String fileName = parsed.title() == null || parsed.title().isBlank()
-                ? fileNameOf(request.path()) : truncateName(parsed.title()) + "." + extOf(request.path());
+                ? fileNameOf(request.path()) : nameWithExt(parsed.title(), extOf(request.path()));
         String fileType = parserRegistry.fileTypeOf(fileName, null);
         return ingestParsed(kb, fileName, fileType, parsed.text().length(), parsed, "workspace",
                 request.path(), "workspace", request.chunkStrategy(),
@@ -423,7 +423,7 @@ public class KnowledgeService {
         KnowledgeDtos.ParsedContent parsed = adapter.fetch(itemId, params);
         String title = defaultIfBlank(parsed.title(),
                 defaultIfBlank(params.get("title"), fileNameOf(itemId)));
-        String fileName = truncateName(title) + "." + defaultIfBlank(params.get("ext"), "txt");
+        String fileName = nameWithExt(title, defaultIfBlank(params.get("ext"), "txt"));
         return ingestParsed(kb, fileName, parserRegistry.fileTypeOf(fileName, null),
                 parsed.text().length(), parsed, "datasource", itemId,
                 request.sourceCode(), request.chunkStrategy(), null, null);
@@ -1287,8 +1287,7 @@ public class KnowledgeService {
     }
 
     /** 操作人在 JWT 链路里是姓名、在开发态可能是 ID，按姓名与 ID 双路解析用户 */
-    private java.util.Optional<UserEntity> resolveUser(String actor) {
-        return userRepository.findFirstByName(actor).or(() -> userRepository.findById(actor));
+    private java.util.Optional<UserEntity> resolveUser(String actor) {        return userRepository.findFirstByName(actor).or(() -> userRepository.findById(actor));
     }
 
     private String roleOf(String actor) {
@@ -1337,6 +1336,15 @@ public class KnowledgeService {
     private static String truncateName(String name) {
         String safe = name == null || name.isBlank() ? "未命名文档" : name.trim();
         return safe.length() <= 80 ? safe : safe.substring(0, 80);
+    }
+
+    /** 文件名补扩展名：名称已带该扩展名时不重复追加，避免出现 xxx.md.md */
+    private static String nameWithExt(String base, String ext) {
+        String name = truncateName(base);
+        if (ext == null || ext.isBlank() || name.toLowerCase().endsWith("." + ext.toLowerCase())) {
+            return name;
+        }
+        return name + "." + ext;
     }
 
     /** 从路径中取文件名：兼容 / 与 \ 两种分隔符 */
