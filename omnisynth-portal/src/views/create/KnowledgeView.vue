@@ -553,7 +553,7 @@
 
         <a-divider>存量迁移</a-divider>
         <div class="row between">
-          <a-checkbox v-model="migrateForm.dryRun">仅演练（不写库）</a-checkbox>
+          <a-checkbox :model-value="migrateDryRun" @change="onDryRunChange">仅演练（不写库）</a-checkbox>
           <a-button type="primary" size="small" :loading="migrating" @click="runMigrate">
             执行迁移
           </a-button>
@@ -754,6 +754,7 @@ async function submitCreate() {
   try {
     if (serverMode.value) {
       const payload = {
+        name,
         description: createForm.description.trim(),
         department: createForm.department.trim(),
         retrieval: createForm.retrieval,
@@ -1305,7 +1306,7 @@ const stats = ref<KnowledgeStats | null>(null)
 // 向量后端状态
 const vectorStatus = ref<VectorBackendStatus | null>(null)
 // 迁移表单：默认演练，避免误写生产向量库
-const migrateForm = reactive({ dryRun: true })
+const migrateDryRun = ref(true)
 const migrating = ref(false)
 const migrateResult = ref<KnowledgeMigrateResult | null>(null)
 
@@ -1334,11 +1335,16 @@ async function loadVectorStatus() {
   }
 }
 
+/** 迁移演练开关 */
+function onDryRunChange(v: unknown) {
+  migrateDryRun.value = !!v
+}
+
 /** 执行存量向量迁移：批量补齐缺失向量并写入向量库 */
 async function runMigrate() {
   migrating.value = true
   try {
-    migrateResult.value = await runtime.migrateKnowledgeVectors({ dryRun: migrateForm.dryRun })
+    migrateResult.value = await runtime.migrateKnowledgeVectors({ dryRun: migrateDryRun.value })
     Message.success(migrateResult.value.message || '迁移完成')
     await Promise.all([loadStats(), loadVectorStatus()])
     list.value = await runtime.listKnowledgeBases()
