@@ -2,20 +2,94 @@
   <div class="wf-list">
     <div class="page-head">
       <div>
-        <h1>工作流编排</h1>
+        <h1>编排中心</h1>
+        <p class="sub">两种编排模式共用同一套执行链路：拖拽画布精确控制每一步，或用一句话让智能体自主规划</p>
       </div>
       <div class="acts">
         <a-button @click="openDrafts">
           <template #icon><icon-file /></template>我的草稿
         </a-button>
-        <a-button type="primary" @click="createVisible = true">
+        <a-button v-if="mode === 'flow'" type="primary" @click="createVisible = true">
           <template #icon><icon-plus /></template>新建工作流
         </a-button>
       </div>
     </div>
 
+    <!-- 双模式切换（T-M2-14）：流程编排 = 手绘 DAG；自主规划 = 目标驱动，由 Planner 拆解步骤 -->
+    <div class="mode-switch">
+      <div
+        v-for="m in MODES"
+        :key="m.key"
+        class="mode-card"
+        :class="{ active: mode === m.key }"
+        @click="switchMode(m.key)"
+      >
+        <span class="mode-icon"><component :is="m.icon" /></span>
+        <div class="mode-body">
+          <b>{{ m.title }}</b>
+          <span class="mode-desc">{{ m.desc }}</span>
+        </div>
+        <span v-if="mode === m.key" class="chip primary">当前</span>
+      </div>
+    </div>
+
+    <!-- ============ 自主规划模式（T-M2-14 / 复用 M2 任务运行时） ============ -->
+    <template v-if="mode === 'plan'">
+      <div class="panel plan-panel">
+        <div class="panel-b">
+          <div class="plan-head">
+            <b>用一句话描述目标，智能体自动拆解步骤</b>
+            <span class="small muted">计划生成后可预览、修改、重排，确认后才开始消耗 Token</span>
+          </div>
+          <a-textarea
+            v-model="planGoal"
+            placeholder="例如：调研三家同类产品的定价策略，汇总成对比表并输出一份 800 字分析结论"
+            :auto-size="{ minRows: 3, maxRows: 6 }"
+            class="mt12"
+          />
+          <div class="plan-acts">
+            <a-input-number v-model="planMaxSteps" :min="1" :max="60" size="small" style="width: 120px">
+              <template #prefix>步数上限</template>
+            </a-input-number>
+            <a-input-number v-model="planTokenBudget" :min="1000" :step="10000" size="small" style="width: 170px">
+              <template #prefix>Token 预算</template>
+            </a-input-number>
+            <a-button type="primary" :loading="planning" @click="submitPlanTask">
+              <template #icon><icon-thunderbolt /></template>生成计划
+            </a-button>
+            <a-button @click="goTaskList">查看我的任务</a-button>
+          </div>
+          <div class="small muted mt8">
+            生成后可在任务详情页查看步骤流与实时进度；两者共用同一执行引擎，控制闸、人工确认与失败处理完全一致。
+          </div>
+        </div>
+      </div>
+
+      <!-- 最近任务：让用户从编排中心直接回到正在跑的任务 -->
+      <div class="panel mt16">
+        <div class="panel-b">
+          <div class="row between">
+            <b>最近任务</b>
+            <a-link @click="loadRecentTasks">刷新</a-link>
+          </div>
+          <div v-if="taskLoading" class="empty-box small muted">加载中…</div>
+          <div v-else-if="!recentTasks.length" class="empty-box small muted">
+            暂无任务。在上方输入目标即可让智能体自主规划并执行。
+          </div>
+          <div v-else class="task-list mt8">
+            <div v-for="t in recentTasks" :key="t.id" class="task-row" @click="openTask(t.id)">
+              <span class="chip" :class="taskStatusClass(t.status)">{{ t.statusText }}</span>
+              <span class="task-goal">{{ t.goal }}</span>
+              <span class="task-progress">{{ t.finishedSteps }}/{{ t.totalSteps }} 步</span>
+              <span class="task-time">{{ t.startedAt || '—' }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </template>
+
     <!-- 指标概览：流程总数、已上线、灰度中与平均成功率，用于判断流程资产运行健康度 -->
-    <div class="stats">
+    <div v-if="mode === 'flow'" class="stats">
       <div class="stat-card">
         <div class="k"><span>流程总数</span><span class="stat-icon"><icon-branch /></span></div>
         <div class="v">{{ stats.total }}<small>个</small></div>
@@ -39,7 +113,7 @@
     </div>
 
     <!-- 筛选区：关键词匹配名称/责任人/描述，并可按业务域与生命周期状态收窄 -->
-    <div class="panel filter-panel">
+    <div v-if="mode === 'flow'" class="panel filter-panel">
       <div class="panel-b filter-bar">
         <a-input v-model="filter.kw" placeholder="搜索流程名称 / 责任人 / 描述" allow-clear style="max-width: 280px">
           <template #prefix><icon-search /></template>
@@ -54,13 +128,13 @@
       </div>
     </div>
 
-    <div v-if="!filtered.length" class="panel mt16 empty-box">
+    <div v-if="mode === 'flow' && !filtered.length" class="panel mt16 empty-box">
       <icon-search :size="26" />
       <div class="mt8">未找到匹配的工作流，请调整筛选条件</div>
     </div>
 
     <!-- 工作流卡片：状态、触发方式、节点数与 HITL 标记，底部展示运行指标与版本链操作 -->
-    <div v-else class="wf-grid mt16">
+    <div v-else-if="mode === 'flow'" class="wf-grid mt16">
       <div v-for="wf in filtered" :key="wf.id" class="wf-card panel">
         <div class="card-top">
           <span class="wf-ic"><icon-branch /></span>
@@ -172,9 +246,11 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import {
-  IconBarChart, IconBranch, IconCheckCircle, IconClockCircle, IconFile, IconInfoCircle, IconPlus, IconSearch
+  IconBarChart, IconBranch, IconCheckCircle, IconClockCircle, IconFile, IconInfoCircle, IconPlus, IconSearch,
+  IconThunderbolt
 } from '@arco-design/web-vue/es/icon'
-import { api } from '@/api'
+import { api, taskApi } from '@/api'
+import type { TaskView } from '@/api'
 import { runtime, runtimeAvailable } from '@/api/runtime'
 import type { LifecycleStatus, Workflow, WorkflowCard } from '@/types'
 
@@ -199,6 +275,96 @@ const copyingId = ref('')
 const draftsVisible = ref(false)
 const draftLoading = ref(false)
 const drafts = ref<WorkflowCard[]>([])
+
+/* ============ 双模式入口（T-M2-14） ============ */
+
+/** 编排模式：flow = 流程编排（手绘 DAG）；plan = 自主规划（目标驱动） */
+const mode = ref<'flow' | 'plan'>('flow')
+
+/** 模式卡片配置：图标、标题与一句话说明，让用户一眼分清两种编排方式的差异 */
+const MODES = [
+  {
+    key: 'flow' as const,
+    title: '流程编排',
+    desc: '拖拽节点画出确定流程，每一步可控、可审计',
+    icon: IconBranch
+  },
+  {
+    key: 'plan' as const,
+    title: '自主规划',
+    desc: '描述目标，智能体自动拆解步骤并逐步执行',
+    icon: IconThunderbolt
+  }
+]
+
+/** 自主规划模式的状态 */
+const planGoal = ref('')
+const planMaxSteps = ref<number>(20)
+const planTokenBudget = ref<number>(200000)
+const planning = ref(false)
+const recentTasks = ref<TaskView[]>([])
+const taskLoading = ref(false)
+
+/** 切换模式：进入自主规划时顺带拉一次最近任务，避免用户看到空白 */
+function switchMode(next: 'flow' | 'plan') {
+  mode.value = next
+  if (next === 'plan') {
+    loadRecentTasks()
+  }
+}
+
+/** 生成计划：调用 M2 任务接口，成功后跳转任务详情页做计划预览与确认 */
+async function submitPlanTask() {
+  const goal = planGoal.value.trim()
+  if (!goal) {
+    Message.warning('请先描述要完成的任务目标')
+    return
+  }
+  planning.value = true
+  try {
+    const created = await taskApi.create({
+      goal,
+      maxSteps: planMaxSteps.value,
+      tokenBudget: planTokenBudget.value
+    })
+    Message.success('计划已生成，请预览并确认后开始执行')
+    planGoal.value = ''
+    router.push({ name: 'task-detail', params: { id: created.id } })
+  } catch (e) {
+    Message.error((e as Error).message || '生成计划失败')
+  } finally {
+    planning.value = false
+  }
+}
+
+/** 最近任务列表：只取本人发起的，避免看到他人的任务 */
+async function loadRecentTasks() {
+  taskLoading.value = true
+  try {
+    recentTasks.value = await taskApi.list(true, 10)
+  } catch {
+    recentTasks.value = []
+  } finally {
+    taskLoading.value = false
+  }
+}
+
+function openTask(id: string) {
+  router.push({ name: 'task-detail', params: { id } })
+}
+
+function goTaskList() {
+  router.push({ name: 'task-list' })
+}
+
+/** 任务状态色：与任务详情页保持同一套语义色 */
+function taskStatusClass(status?: string) {
+  if (status === 'SUCCESS') return 'success'
+  if (status === 'FAILED') return 'danger'
+  if (status === 'WAITING_HITL') return 'warning'
+  if (status === 'RUNNING') return 'primary'
+  return ''
+}
 
 // 业务域选项从现有流程中去重得到，避免出现无数据的空筛选项
 const domains = computed(() => [...new Set(workflows.value.map(w => w.domain))])
@@ -359,6 +525,39 @@ async function removeDraft(id: string) {
 </script>
 
 <style scoped>
+/* 页头副标题（T-M2-14）：说明双模式定位 */
+.page-head .sub { margin: 4px 0 0; font-size: 12px; color: var(--ink-3); }
+/* 双模式切换卡片：选中态用主色描边 + 浅底，未选中保持中性，视觉上强调「二选一」 */
+.mode-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.mode-card {
+  display: flex; align-items: center; gap: 12px; cursor: pointer;
+  padding: 14px 16px; border-radius: 12px; border: 1px solid var(--line-1, #e5e6eb);
+  background: #fff; transition: 0.18s;
+}
+.mode-card:hover { border-color: var(--primary-3, #94bfff); }
+.mode-card.active { border-color: var(--brand, #165dff); background: var(--brand-bg, #f2f7ff); }
+.mode-icon {
+  width: 38px; height: 38px; border-radius: 10px; flex: 0 0 38px;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--fill-1, #f7f8fa); font-size: 18px; color: var(--ink-2);
+}
+.mode-card.active .mode-icon { background: #fff; color: var(--brand, #165dff); }
+.mode-body { display: flex; flex-direction: column; gap: 3px; flex: 1; }
+.mode-body b { font-size: 14px; }
+.mode-desc { font-size: 12px; color: var(--ink-3); }
+/* 自主规划面板 */
+.plan-panel { padding: 0; }
+.plan-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.plan-acts { display: flex; align-items: center; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+/* 最近任务列表：整行可点，进入任务详情 */
+.task-list { display: flex; flex-direction: column; gap: 6px; }
+.task-row {
+  display: flex; align-items: center; gap: 10px; cursor: pointer;
+  padding: 9px 12px; border-radius: 8px; background: var(--fill-1, #f7f8fa);
+}
+.task-row:hover { background: var(--fill-2, #f2f3f5); }
+.task-goal { flex: 1; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-progress, .task-time { font-size: 12px; color: var(--ink-3); }
 .wf-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .wf-card { padding: 15px 16px; transition: 0.18s; }
 .wf-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(20, 32, 57, 0.09); border-color: var(--primary-3, #94bfff); }

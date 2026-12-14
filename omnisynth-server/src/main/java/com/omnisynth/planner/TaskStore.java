@@ -120,6 +120,31 @@ public class TaskStore {
         return executionRepository.save(task);
     }
 
+    /**
+     * 查询某任务的派生分支（T-M2-12 血缘追溯）。
+     *
+     * <p>按开始时间升序返回：分支的创建先后即血缘的演进顺序，前端按此顺序
+     * 画血缘树才能保持稳定的层级关系。</p>
+     */
+    public List<ExecutionEntity> listChildren(String parentId) {
+        if (parentId == null || parentId.isBlank()) {
+            return List.of();
+        }
+        return executionRepository.findAll().stream()
+                .filter(ExecutionEntity::isTaskMode)
+                .filter(t -> parentId.equals(t.getParentExecutionId()))
+                .filter(t -> tenantScope.canAccess(t.getTenantId()))
+                .sorted((a, b) -> {
+                    LocalDateTime left = a.getStartedAt();
+                    LocalDateTime right = b.getStartedAt();
+                    if (left == null) {
+                        return right == null ? 0 : 1;
+                    }
+                    return right == null ? -1 : left.compareTo(right);
+                })
+                .toList();
+    }
+
     /** 当前用户的任务列表（按开始时间倒序），mine=false 时返回租户内全部任务 */
     public List<ExecutionEntity> list(boolean mine) {
         String actor = ActorContext.get();
@@ -189,6 +214,11 @@ public class TaskStore {
     /** 定位某个步骤行 */
     public Optional<ExecutionNodeEntity> node(String taskId, String stepId) {
         return nodeRepository.findByExecutionIdAndNodeId(taskId, stepId);
+    }
+
+    /** 节点仓储出口：执行器需要「单行立即落库」，由 TaskExecutionState 统一开事务写入 */
+    public ExecutionNodeRepository nodeRepository() {
+        return nodeRepository;
     }
 
     /**

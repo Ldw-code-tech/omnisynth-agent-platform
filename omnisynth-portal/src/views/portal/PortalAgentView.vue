@@ -9,20 +9,20 @@
  *    流程执行完成后可通过回放接口查看节点输出并导出 JSON；
  * 4. 全部数据来自真实后端接口，不使用本地 Mock。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Message, Modal } from '@arco-design/web-vue'
+import { Message } from '@arco-design/web-vue'
 import {
-  IconArrowLeft, IconCheckCircle, IconCloseCircle, IconDelete, IconDown, IconDownload,
-  IconLoading, IconPlus, IconRefresh, IconRight, IconSend
+  IconArrowLeft, IconCheckCircle, IconCloseCircle, IconDownload,
+  IconLoading, IconRefresh
 } from '@arco-design/web-vue/es/icon'
 import { api } from '@/api'
-import { openStream } from '@/api/http'
 import { openExecutionStream, runtime } from '@/api/runtime'
 import { useSettingsStore } from '@/stores/settings'
 import { useUserStore } from '@/stores/user'
+import AgentChatPanel from '@/components/ai-chat/AgentChatPanel.vue'
 import type {
-  Agent, ChatSession, ExecutionReplayView, ExecutionReplayNode, ExecutionView, HitlView
+  Agent, ExecutionReplayView, ExecutionReplayNode, ExecutionView, HitlView
 } from '@/types'
 
 const route = useRoute()
@@ -65,146 +65,6 @@ function fmtDur(ms: number): string {
   if (ms < 1000) return `${ms}ms`
   if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`
   return `${Math.floor(ms / 60000)}m${Math.round((ms % 60000) / 1000)}s`
-}
-
-/* ---------------- 对话问答 ---------------- */
-const sessions = ref<ChatSession[]>([])
-const activeSessionId = ref('')
-const messages = ref<ChatSession['messages']>([])
-const input = ref('')
-const sending = ref(false)
-const elapsed = ref(0)
-const lastTokens = ref(0)
-const lastLatency = ref(0)
-const scrollRef = ref<HTMLElement | null>(null)
-let elapsedTimer: number | undefined
-
-function startElapsed() {
-  elapsed.value = 0
-  stopElapsed()
-  elapsedTimer = window.setInterval(() => { elapsed.value += 1 }, 1000)
-}
-function stopElapsed() {
-  if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = undefined }
-}
-
-/** 刷新当前智能体的历史会话（后端按登录人隔离） */
-async function refreshSessions() {
-  const list = await api.listSessions()
-  sessions.value = list
-    .filter(s => s.agentId === agentId.value)
-    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
-}
-
-function newChat() {
-  activeSessionId.value = ''
-  messages.value = []
-  input.value = ''
-  lastTokens.value = 0
-  lastLatency.value = 0
-  scrollToBottom()
-}
-
-function selectSession(s: ChatSession) {
-  activeSessionId.value = s.id
-  messages.value = s.messages.slice()
-  lastTokens.value = 0
-  lastLatency.value = 0
-  scrollToBottom()
-}
-
-function removeSession(s: ChatSession) {
-  Modal.confirm({
-    title: '删除会话',
-    content: `确定删除「${s.title || '未命名会话'}」？删除后历史消息不可恢复。`,
-    okText: '删除',
-    cancelText: '取消',
-    onOk: async () => {
-      try {
-        await api.deleteSession(s.id)
-        if (activeSessionId.value === s.id) newChat()
-        await refreshSessions()
-        Message.success('会话已删除')
-      } catch (e) {
-        Message.error(`删除失败：${errorText(e)}`)
-      }
-    }
-  })
-}
-
-function scrollToBottom() {
-  nextTick(() => {
-    const el = scrollRef.value
-    if (el) el.scrollTop = el.scrollHeight
-  })
-}
-
-/** 发送消息：首次自动创建会话，SSE 流式接收思考过程与正文（打字机效果） */
-async function send() {
-  const text = input.value.trim()
-  if (!text || sending.value) return
-  if (!agent.value) return
-  input.value = ''
-  messages.value.push({ role: 'user', content: text, time: new Date().toISOString() })
-  sending.value = true
-  startElapsed()
-  scrollToBottom()
-  try {
-    let sid = activeSessionId.value
-    if (!sid) {
-      const session = await api.startSession({
-        agentId: agent.value.id,
-        agentName: agent.value.name,
-        title: text.slice(0, 24),
-        modelId: agent.value.modelId
-      })
-      sid = session.id
-      activeSessionId.value = sid
-    }
-    // 本地流式助手消息：思考过程与正文随 SSE 分片逐步填充
-    const streamMsg: ChatSession['messages'][number] = {
-      role: 'assistant', content: '', thinking: '', time: new Date().toISOString(), streaming: true
-    }
-    messages.value.push(streamMsg)
-    scrollToBottom()
-    await openStream('/v1/chat/stream', { sessionId: sid, content: text }, (event, data) => {
-      const piece = String(data.text ?? '')
-      if (event === 'thinking') {
-        streamMsg.thinking = (streamMsg.thinking || '') + piece
-        scrollToBottom()
-      } else if (event === 'delta') {
-        // 正文开始输出后自动收起思考过程
-        if (streamMsg.thinking && streamMsg.thinkOpen !== false) streamMsg.thinkOpen = false
-        streamMsg.content += piece
-        scrollToBottom()
-      } else if (event === 'done') {
-        lastTokens.value = Number(data.tokens ?? 0)
-        lastLatency.value = Number(data.latencyMs ?? 0)
-        if (data.sessionId) activeSessionId.value = String(data.sessionId)
-      } else if (event === 'error') {
-        throw new Error(String(data.message ?? '回复失败'))
-      }
-    })
-    streamMsg.streaming = false
-    await refreshSessions()
-  } catch (e) {
-    messages.value.push({
-      role: 'assistant',
-      content: `（系统提示）本次请求失败：${errorText(e)}`,
-      time: new Date().toISOString()
-    })
-    Message.error(`回复失败：${errorText(e)}`)
-  } finally {
-    sending.value = false
-    stopElapsed()
-    scrollToBottom()
-  }
-}
-
-/** 空态推荐问题：点击直接发送 */
-function askPreset(q: string) {
-  input.value = q
-  void send()
 }
 
 /* ---------------- 流程执行 ---------------- */
@@ -464,18 +324,13 @@ async function loadPage() {
   if (!agentId.value) { pageError.value = '缺少智能体编号'; loading.value = false; return }
   loading.value = true
   try {
-    const [a, s] = await Promise.allSettled([api.getAgent(agentId.value), api.listSessions()])
+    const [a] = await Promise.allSettled([api.getAgent(agentId.value)])
     if (a.status === 'fulfilled') agent.value = a.value || null
     else pageError.value = `智能体加载失败：${errorText(a.reason)}`
     if (!agent.value) {
       pageError.value = pageError.value || '未找到该智能体'
       loading.value = false
       return
-    }
-    if (s.status === 'fulfilled' && !isWorkflowAgent.value) {
-      sessions.value = s.value
-        .filter(item => item.agentId === agentId.value)
-        .sort((x, y) => String(y.updatedAt).localeCompare(String(x.updatedAt)))
     }
     if (isWorkflowAgent.value) {
       try {
@@ -491,7 +346,9 @@ async function loadPage() {
   }
 }
 
-watch(messages, () => scrollToBottom(), { deep: true })
+watch(() => agent.value?.id, () => {
+  if (agent.value && !isWorkflowAgent.value) document.title = `${agent.value.name} · 在线使用`
+})
 
 onMounted(() => {
   // 路由守卫已做登录拦截，这里再兜底一次，避免直接访问时出现空页面
@@ -503,7 +360,6 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  stopElapsed()
   stopRunTimer()
   stopPolling()
   stopStreaming()
@@ -547,38 +403,25 @@ onBeforeUnmount(() => {
       <button class="top-btn" @click="router.push('/portal')">返回门户</button>
     </div>
 
-    <div v-else class="pa-body">
-      <!-- 左栏：对话历史 / 执行记录 -->
-      <aside class="side">
-        <button class="new-btn" @click="isWorkflowAgent ? resetRun() : newChat()">
-          <IconPlus /> {{ isWorkflowAgent ? '新建执行' : '新建对话' }}
+    <div v-else class="pa-body" :class="{ 'is-chat': !isWorkflowAgent }">
+      <!-- 左栏：对话历史由 AgentChatPanel 内置，此处仅承载执行记录 -->
+      <aside v-if="isWorkflowAgent" class="side">
+        <button class="new-btn" @click="resetRun()">
+          <IconRefresh /> 新建执行
         </button>
-        <div class="side-title">{{ isWorkflowAgent ? '执行记录' : '历史对话' }}</div>
+        <div class="side-title">执行记录</div>
         <div class="side-list">
-          <template v-if="!isWorkflowAgent">
-            <div
-              v-for="s in sessions" :key="s.id" class="side-item"
-              :class="{ active: s.id === activeSessionId }" @click="selectSession(s)"
-            >
-              <div class="si-t">{{ s.title || '未命名会话' }}</div>
-              <div class="si-m">{{ fmtTime(s.updatedAt) }} · {{ s.messages.length }} 条消息</div>
-              <button class="si-del" title="删除会话" @click.stop="removeSession(s)"><IconDelete /></button>
+          <div
+            v-for="e in recentExecutions" :key="e.id" class="side-item"
+            :class="{ active: e.id === execution?.id }" @click="viewExecution(e)"
+          >
+            <div class="si-t">{{ e.workflowName || workflowName || '流程执行' }}</div>
+            <div class="si-m">
+              <span class="dot" :class="e.status.toLowerCase()"></span>
+              {{ e.statusText }} · {{ fmtTime(e.startedAt) }}
             </div>
-            <div v-if="!sessions.length" class="side-empty">暂无历史对话，发送第一条消息即可创建</div>
-          </template>
-          <template v-else>
-            <div
-              v-for="e in recentExecutions" :key="e.id" class="side-item"
-              :class="{ active: e.id === execution?.id }" @click="viewExecution(e)"
-            >
-              <div class="si-t">{{ e.workflowName || workflowName || '流程执行' }}</div>
-              <div class="si-m">
-                <span class="dot" :class="e.status.toLowerCase()"></span>
-                {{ e.statusText }} · {{ fmtTime(e.startedAt) }}
-              </div>
-            </div>
-            <div v-if="!recentExecutions.length" class="side-empty">暂无执行记录，发起一次执行后自动留存</div>
-          </template>
+          </div>
+          <div v-if="!recentExecutions.length" class="side-empty">暂无执行记录，发起一次执行后自动留存</div>
         </div>
       </aside>
 
@@ -596,62 +439,14 @@ onBeforeUnmount(() => {
           </div>
         </header>
 
-        <!-- 对话问答 -->
-        <template v-if="!isWorkflowAgent">
-          <div ref="scrollRef" class="chat-scroll">
-            <div v-if="!messages.length" class="chat-empty">
-              <span class="empty-avatar">{{ agent.name.slice(0, 1) }}</span>
-              <h3>你好，我是{{ agent.name }}</h3>
-              <p>{{ agent.description }}</p>
-              <div class="presets">
-                <button v-for="q in ['你能帮我做什么？', '请介绍一下你的能力', '给我一个典型使用示例']"
-                        :key="q" class="preset" @click="askPreset(q)">{{ q }}</button>
-              </div>
-            </div>
-
-            <div v-for="(m, i) in messages" :key="i" class="msg" :class="m.role">
-              <span class="msg-avatar">{{ m.role === 'user' ? (user.name.slice(0, 1) || '我') : agent.name.slice(0, 1) }}</span>
-              <div class="msg-bubble">
-                <div class="msg-role">{{ m.role === 'user' ? (user.name || '我') : agent.name }}</div>
-                <!-- 思考过程：流式阶段自动展示，正文开始后自动收起，可手动展开回看 -->
-                <div v-if="m.role === 'assistant' && m.thinking" class="msg-think">
-                  <button type="button" class="think-toggle" @click="m.thinkOpen = m.thinkOpen === false">
-                    <IconRight v-if="m.thinkOpen === false" :size="12" />
-                    <IconDown v-else :size="12" />
-                    <span>思考过程</span>
-                  </button>
-                  <div v-show="m.thinkOpen !== false" class="think-body">{{ m.thinking }}</div>
-                </div>
-                <div class="msg-content">
-                  {{ m.content }}<span v-if="m.streaming && m.content" class="type-caret"></span>
-                </div>
-                <!-- 等待首片数据：思考与正文都还没到，展示打点动画 -->
-                <div v-if="m.role === 'assistant' && m.streaming && !m.content && !m.thinking" class="thinking">
-                  正在思考<span class="dots"><i></i><i></i><i></i></span> {{ elapsed }}s
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="composer">
-            <div class="composer-box">
-              <textarea
-                v-model="input" class="composer-input" rows="2"
-                placeholder="输入问题，Enter 发送，Shift + Enter 换行"
-                :disabled="sending"
-                @keydown.enter.exact.prevent="send"
-              ></textarea>
-              <button class="send-btn" :disabled="sending || !input.trim()" title="发送" @click="send">
-                <IconLoading v-if="sending" class="spin" />
-                <IconSend v-else />
-              </button>
-            </div>
-            <div class="composer-foot">
-              <span>内容由 AI 生成，无法确保真实准确，仅供参考。</span>
-              <span v-if="lastTokens" class="token-meta">本次 {{ lastTokens }} tokens · {{ fmtDur(lastLatency) }}</span>
-            </div>
-          </div>
-        </template>
+        <!-- 对话问答：Ant Design X 组件层（会话列表、思考过程、提示词、引用来源、消息操作一体） -->
+        <AgentChatPanel
+          v-if="!isWorkflowAgent"
+          class="env-chat"
+          :agent="agent"
+          :user-name="user.name"
+          :show-head="false"
+        />
 
         <!-- 流程执行 -->
         <template v-else>
@@ -839,6 +634,10 @@ onBeforeUnmount(() => {
   flex: 1; min-height: 0; display: grid; grid-template-columns: 240px minmax(0, 1fr) 300px;
   gap: 16px; padding: 16px; max-width: 1560px; width: 100%; margin: 0 auto;
 }
+/* 对话型智能体：会话列表已内置在对话组件内，主区与信息栏两栏铺满 */
+.pa-body.is-chat { grid-template-columns: minmax(0, 1fr) 320px; height: calc(100vh - 60px); }
+.pa-body.is-chat .main { padding: 12px 8px 4px 16px; }
+.env-chat { flex: 1; min-height: 0; }
 .side, .info, .main { background: #fff; border-radius: 14px; box-shadow: 0 2px 12px rgba(29,33,41,.04); }
 
 /* 左栏 */
@@ -895,86 +694,8 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis; white-space: nowrap;
 }
 
-/* 对话区 */
-.chat-scroll { flex: 1; overflow-y: auto; padding: 24px 22px; min-height: 0; }
-.chat-empty { max-width: 620px; margin: 48px auto; text-align: center; }
-.empty-avatar { width: 64px; height: 64px; border-radius: 18px; font-size: 26px; margin: 0 auto 16px; }
-.chat-empty h3 { margin: 0 0 8px; font-size: 20px; }
-.chat-empty p { margin: 0; color: #86909c; font-size: 13px; line-height: 1.7; }
-.presets { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 22px; }
-.preset {
-  padding: 8px 14px; border-radius: 999px; border: 1px solid #e5e6eb; background: #fff;
-  color: #4e5969; font-size: 13px; cursor: pointer; transition: all .15s;
-}
-.preset:hover { border-color: #4d6bfe; color: #4d6bfe; background: #f7f9ff; }
-.msg { display: flex; gap: 10px; margin-bottom: 22px; }
-.msg.user { flex-direction: row-reverse; }
-.msg-avatar {
-  width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
-  font-size: 13px; font-weight: 700; color: #fff; background: linear-gradient(135deg, #4d6bfe, #7c5cff); flex: none;
-}
-.msg.user .msg-avatar { background: linear-gradient(135deg, #00b42a, #23c343); }
-.msg-bubble { max-width: min(680px, 78%); }
-.msg.user .msg-bubble { text-align: right; }
-.msg-role { font-size: 12px; color: #86909c; margin-bottom: 5px; }
-.msg-content {
-  display: inline-block; text-align: left; padding: 12px 14px; border-radius: 12px;
-  background: #f7f8fa; font-size: 14px; line-height: 1.75; white-space: pre-wrap; word-break: break-word;
-}
-.msg.user .msg-content { background: #4d6bfe; color: #fff; }
-/* 思考过程：可折叠块（灰底斜体小字），与正文气泡区分 */
-.msg-think { margin-bottom: 8px; }
-.think-toggle {
-  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
-  border: none; border-radius: 999px; cursor: pointer;
-  background: #f2f3f5; color: #86909c; font-size: 12px;
-}
-.think-toggle:hover { background: #e8f3ff; color: #4d6bfe; }
-.think-body {
-  margin-top: 6px; padding: 10px 12px; border-radius: 10px;
-  background: #f7f8fa; border-left: 3px solid #c9cdd4;
-  color: #86909c; font-size: 12.5px; font-style: italic; line-height: 1.7;
-  white-space: pre-wrap; word-break: break-word; text-align: left;
-}
-/* 打字机光标：流式输出时跟随正文闪烁 */
-.type-caret {
-  display: inline-block; width: 2px; height: 1em; margin-left: 2px;
-  vertical-align: -0.15em; background: #4d6bfe; animation: caret-blink 0.9s steps(1) infinite;
-}
-@keyframes caret-blink { 50% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .type-caret { animation: none; } }
-.thinking { font-size: 13px; color: #86909c; display: flex; align-items: center; gap: 4px; padding: 8px 0; }
-.dots { display: inline-flex; gap: 3px; }
-.dots i {
-  width: 5px; height: 5px; border-radius: 50%; background: #4d6bfe;
-  animation: blink 1.2s infinite;
-}
-.dots i:nth-child(2) { animation-delay: .2s; }
-.dots i:nth-child(3) { animation-delay: .4s; }
-@keyframes blink { 0%, 80%, 100% { opacity: .25 } 40% { opacity: 1 } }
-
-/* 输入区 */
-.composer { padding: 12px 22px 16px; border-top: 1px solid #f2f3f5; flex: none; }
-.composer-box {
-  display: flex; align-items: flex-end; gap: 10px; padding: 10px 12px;
-  border: 1px solid #e5e6eb; border-radius: 12px; background: #fbfcfe; transition: border-color .15s;
-}
-.composer-box:focus-within { border-color: #4d6bfe; background: #fff; }
-.composer-input {
-  flex: 1; border: none; outline: none; resize: none; background: transparent;
-  font-size: 14px; line-height: 1.6; color: #1d2129; max-height: 140px; font-family: inherit;
-}
-.send-btn {
-  width: 38px; height: 38px; border-radius: 10px; border: none; flex: none;
-  display: grid; place-items: center; color: #fff; font-size: 18px;
-  background: linear-gradient(135deg, #4d6bfe, #7c5cff); cursor: pointer; transition: opacity .15s;
-}
-.send-btn:disabled { opacity: .45; cursor: not-allowed; }
-.composer-foot {
-  display: flex; justify-content: space-between; gap: 12px; margin-top: 8px;
-  font-size: 11px; color: #a9aeb8;
-}
-.token-meta { color: #86909c; }
+/* 对话区（Ant Design X 组件层，样式见 components/ai-chat/AgentChatPanel.vue） */
+.main-head { flex: none; }
 
 /* 流程执行 */
 .run-scroll { flex: 1; overflow-y: auto; padding: 20px 22px 28px; min-height: 0; }

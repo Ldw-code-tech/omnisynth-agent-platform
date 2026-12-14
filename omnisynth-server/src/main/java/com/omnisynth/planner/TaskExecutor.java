@@ -1,0 +1,802 @@
+package com.omnisynth.planner;
+
+import com.omnisynth.audit.AuditService;
+import com.omnisynth.common.ActorContext;
+import com.omnisynth.common.BizException;
+import com.omnisynth.engine.ExecutionEntity;
+import com.omnisynth.engine.ExecutionNodeEntity;
+import com.omnisynth.engine.ExecutionRepository;
+import com.omnisynth.engine.HitlGate;
+import com.omnisynth.knowledge.KnowledgeDtos;
+import com.omnisynth.knowledge.KnowledgeService;
+import com.omnisynth.model.ModelDtos;
+import com.omnisynth.model.ModelRouterService;
+import com.omnisynth.planner.tools.BuiltinTool;
+import com.omnisynth.planner.tools.BuiltinToolRegistry;
+import com.omnisynth.planner.tools.ToolContext;
+import com.omnisynth.planner.tools.ToolException;
+import com.omnisynth.planner.tools.ToolResult;
+import com.omnisynth.sandbox.SandboxDtos;
+import com.omnisynth.sandbox.SandboxService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.stereotype.Service;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 任务执行器（T-M2-04）。
+ *
+ * <h3>执行模型</h3>
+ * <p>任务是一个「线性步骤流 + 显式依赖」的结构：按 {@code seq} 依次尝试每一步，
+ * 每步执行前先做三件事：</p>
+ * <ol>
+ *   <li><b>取消感知</b>：每步开头重读任务主记录，若已被取消 / 失败 / 成功则立即停止
+ *       （用户点「取消」后不会等整轮跑完）；</li>
+ *   <li><b>控制闸预检</b>：步数与墙钟超时超限即停止并写入明确结论
+ *       （完整的三闸控制见 T-M2-07，这里先保证「不会无限跑」）；</li>
+ *   <li><b>依赖校验</b>：依赖步骤未成功则该步记为 SKIPPED 并向下游传染，
+ *       这是断点续跑（T-M2-13）正确的基础。</li>
+ * </ol>
+ *
+ * <h3>步骤类型分派</h3>
+ * <ul>
+ *   <li>{@code model}：调模型路由，提示词支持 {{goal}} / {{prev}} 占位符；</li>
+ *   <li>{@code knowledge}：RAG 检索知识库，命中片段作为上下文；</li>
+ *   <li>{@code tool}：从 {@link BuiltinToolRegistry} 取工具执行，产物清单落节点行；</li>
+ *   <li>{@code hitl}：需要人工确认，任务停在 WAITING_HITL（完整交互见 T-M2-08）；</li>
+ *   <li>{@code deliver}：把上游内容归档到工作空间（完整交付见 T-M2-10）。</li>
+ * </ul>
+ *
+ * <h3>失败处理</h3>
+ * <p>可重试错误（{@link ToolException#retryable()}）做指数退避重试
+ * （500ms 起，逐次翻倍，上限 step.retries()）；确定性失败或重试耗尽后，
+ * 任务直接置 FAILED 并写明是第几步、什么原因，便于用户续跑或改计划
+ * （完整的「降级 → 人工介入」链路在 T-M2-09 增量补齐）。</p>
+ *
+ * <h3>线程与上下文</h3>
+ * <p>执行在 {@code engineExecutor} 线程池中进行，不占用 HTTP 线程。
+ * 执行器不持有任何请求级状态：租户与操作人由任务主记录携带，
+ * 工作空间归属由 {@link com.omnisynth.workspace.WorkspaceService} 从数据行推断，
+ * 因此异步线程不需要 ThreadLocal 透传。</p>
+ */
+@Service("taskExecutor")
+public class TaskExecutor {
+
+    private static final Logger log = LoggerFactory.getLogger(TaskExecutor.class);
+
+    /** 模型步骤默认提示词：未配置 prompt 时也能跑出有意义的结果 */
+    private static final String DEFAULT_MODEL_PROMPT = "请完成以下任务目标，并输出可直接交付的内容：{{goal}}\n已完成的步骤结果：{{prev}}";
+    /** 重试退避基数（毫秒）：500 → 1000 → 2000 … */
+    private static final long RETRY_BACKOFF_MS = 500L;
+    /** 重试退避上限（毫秒）：避免一次退避就吃光任务超时预算 */
+    private static final long RETRY_BACKOFF_CAP_MS = 8_000L;
+
+    private final TaskStore taskStore;
+    private final TaskViewAssembler assembler;
+    private final TaskExecutionState state;
+    /** 控制闸（T-M2-07）：步数 / Token / 超时三道闸的统一判定入口 */
+    private final TaskBudgetGuard budgetGuard;
+    /** 人工确认闸（T-M14-06）：判定哪些动作必须先经人工确认 */
+    private final HitlGate hitlGate;
+    private final BuiltinToolRegistry toolRegistry;
+    private final ModelRouterService modelRouterService;
+    private final KnowledgeService knowledgeService;
+    private final SandboxService sandboxService;
+    private final AuditService auditService;
+    /** 步骤流推送器（T-M2-06）：执行过程中的关键节点实时推给前端 */
+    private final TaskEventPublisher eventPublisher;
+    /** 执行线程池（一期引擎同池：任务与工作流共用并发配额，避免任务把机器打满） */
+    private final org.springframework.core.task.TaskExecutor enginePool;
+    /** 产物交付服务（T-M2-10）：统一交付命名与落点 */
+    private final TaskArtifactService artifactService;
+
+    public TaskExecutor(TaskStore taskStore,
+                        TaskViewAssembler assembler,
+                        TaskExecutionState state,
+                        TaskBudgetGuard budgetGuard,
+                        HitlGate hitlGate,
+                        BuiltinToolRegistry toolRegistry,
+                        ModelRouterService modelRouterService,
+                        KnowledgeService knowledgeService,
+                        SandboxService sandboxService,
+                        AuditService auditService,
+                        TaskEventPublisher eventPublisher,
+                        TaskArtifactService artifactService,
+                        @Qualifier("engineExecutor") org.springframework.core.task.TaskExecutor engineExecutor) {
+        this.taskStore = taskStore;
+        this.assembler = assembler;
+        this.state = state;
+        this.budgetGuard = budgetGuard;
+        this.hitlGate = hitlGate;
+        this.toolRegistry = toolRegistry;
+        this.modelRouterService = modelRouterService;
+        this.knowledgeService = knowledgeService;
+        this.sandboxService = sandboxService;
+        this.auditService = auditService;
+        this.eventPublisher = eventPublisher;
+        this.artifactService = artifactService;
+        this.enginePool = engineExecutor;
+    }
+
+    /**
+     * 启动任务执行（T-M2-04 入口）。
+     *
+     * <p>前置校验全部同步完成，异常直接抛给接口调用方：
+     * 计划必须已确认、任务不能处在终态或执行中、控制闸未耗尽。
+     * 校验通过后立即返回，真正的逐步推进在后台线程中进行。</p>
+     *
+     * @param taskId  任务 ID
+     * @param fromSeq 从第几步开始（<=0 或为空表示按断点续跑位点自动推断）
+     * @return 提交线程池后的任务视图（前端据此立即刷新为「执行中」）
+     */
+    public TaskDtos.TaskView start(String taskId, Integer fromSeq) {
+        ExecutionEntity task = taskStore.require(taskId);
+        TaskPlan plan = taskStore.readPlan(task)
+                .orElseThrow(() -> BizException.conflict("任务尚无计划，请先生成计划并确认"));
+
+        // 计划闸：未确认不允许执行（「计划预览与干预」的核心约束）
+        if (PlanStatus.DRAFT.equals(task.getPlanStatus())) {
+            throw BizException.conflict("计划尚未确认，请先确认计划后再执行");
+        }
+        if (PlanStatus.EXECUTING.equals(task.getPlanStatus()) && TaskStatus.RUNNING.name().equals(task.getStatus())) {
+            throw BizException.conflict("任务正在执行中，请勿重复启动");
+        }
+        // 断点续跑（T-M2-13）：被取消的任务允许恢复执行，其余终态（成功/失败）仍拒绝重启。
+        // 失败任务应走「阶段重跑」（T-M2-11），成功的任务没有续跑意义。
+        TaskStatus current = TaskStatus.parse(task.getStatus());
+        // 恢复标记：用于审计与 SSE 文案，必须在改写状态之前确定
+        boolean resumed = TaskStatus.CANCELLED == current;
+        if (resumed) {
+            task.setStatus(TaskStatus.RUNNING.name());
+            task.setStopReason(null);
+            task.setFinishedAt(null);
+            task.setDurationMs(0L);
+            taskStore.save(task);
+            log.info("恢复已取消的任务（断点续跑）：taskId={}", taskId);
+        } else if (current.terminal()) {
+            throw BizException.conflict("任务已结束（" + current.text()
+                    + "），请重新发起任务、重跑指定阶段或从失败处派生分支");
+        }
+        int resumeSeq = fromSeq != null && fromSeq > 0 ? fromSeq : nextResumeSeq(task, plan);
+        TaskBudget budget = assembler.readBudget(task);
+        // 控制闸预检（T-M2-07）：步数 / Token / 超时任一触顶即拒绝启动，并写明是哪一闸
+        budgetGuard.requireStartable(task, plan, budget, resumeSeq);
+
+        // 先同步落库为 EXECUTING：保证前端「点执行」的响应里就能看到状态变化
+        state.markExecuting(taskId, resumeSeq);
+        String actor = ActorContext.get();
+        ExecutionEntity fresh = taskStore.require(taskId);
+
+        // 后台推进：用任务发起人身份运行，审计与配额归属才正确
+        enginePool.execute(() -> {
+            ActorContext.set(actor);
+            try {
+                run(fresh, plan, budget, resumeSeq);
+            } catch (Exception e) {
+                log.error("任务执行线程异常退出，taskId={}", taskId, e);
+                failSafe(taskId, "执行线程异常：" + e.getMessage());
+            } finally {
+                ActorContext.clear();
+            }
+        });
+        auditService.success("启动任务", taskId, "任务",
+                "从第 " + resumeSeq + " 步开始 · 共 " + plan.stepsOrEmpty().size() + " 步 · 操作人 " + actor
+                        + (resumed ? " · 断点续跑" : ""));
+        eventPublisher.task(taskId, resumed
+                ? "任务已恢复，从第 " + resumeSeq + " 步继续执行（已完成的步骤不会重复执行）"
+                : "任务已启动，从第 " + resumeSeq + " 步开始执行（已完成的步骤不会重复执行）");
+        return assembler.toView(taskStore.require(taskId));
+    }
+
+    /* ============================================================
+     * 执行主循环
+     * ============================================================ */
+
+    /**
+     * 逐步推进任务（后台线程）。
+     *
+     * <p>任何一步失败都会 break 出循环，由循环尾部统一收口状态，
+     * 保证「任务状态与步骤状态不会互相矛盾」。</p>
+     */
+    public void run(ExecutionEntity task, TaskPlan plan, TaskBudget budget, int resumeSeq) {
+        String taskId = task.getId();
+        // 执行上下文簿：步骤输出按 stepId 存档，供依赖引用与占位符替换
+        Map<String, String> outputs = new LinkedHashMap<>();
+        // 工具运行上下文：沙箱按需分配，只分配一次
+        MutableContext ctx = new MutableContext(taskId, task.getWorkspaceId(), outputs);
+        String failReason = null;
+
+        // 恢复历史输出：断点续跑时下游步骤仍能引用已成功步骤的结果
+        for (ExecutionNodeEntity row : taskStore.nodes(taskId)) {
+            if ("SUCCESS".equals(row.getStatus()) && row.getOutputJson() != null) {
+                outputs.put(row.getNodeId(), row.getOutputJson());
+            }
+        }
+
+        try {
+            for (TaskPlan.PlanStep step : plan.stepsOrEmpty()) {
+                // ① 取消感知：每步开头重读任务，用户取消后立刻退出
+                ExecutionEntity latest = taskStore.find(taskId).orElse(null);
+                if (latest == null) {
+                    failReason = "任务记录已不存在";
+                    break;
+                }
+                if (!TaskStatus.RUNNING.name().equals(latest.getStatus())) {
+                    log.info("任务状态已变更为 {}，停止推进：taskId={}", latest.getStatus(), taskId);
+                    return;
+                }
+                // ② 断点：序号小于续跑位点的步骤视为已完成，直接跳过
+                if (resumeSeq > 0) {
+                    ExecutionNodeEntity row = taskStore.node(taskId, step.stepId()).orElse(null);
+                    if (row != null && row.getSeq() < resumeSeq) {
+                        continue;
+                    }
+                }
+                // ③ 控制闸（T-M2-07）：步数 / Token / 超时任一触顶即停止，并写明结论
+                //    用量取最新的任务记录：上一步的模型调用可能刚把 Token 用满
+                TaskBudgetGuard.BudgetVerdict verdict =
+                        budgetGuard.check(latest, plan, budget, resumeSeq);
+                if (verdict.exhausted()) {
+                    failReason = verdict.reason();
+                    log.warn("任务控制闸触顶：taskId={} gate={} reason={}", taskId, verdict.gate(), verdict.reason());
+                    auditService.record("任务控制闸触顶", taskId, "任务", "停止",
+                            "闸门 " + verdict.gate() + " · " + verdict.reason());
+                    // 步骤层面也留痕：把仍处于 RUNNING 的节点标记失败，避免前端显示「永远执行中」
+                    budgetGuard.markStopped(taskStore.nodes(taskId), verdict);
+                    break;
+                }
+                // ④ 依赖校验：依赖未成功则跳过并向下游传染
+                List<String> pending = unfinishedDependencies(taskId, step);
+                if (!pending.isEmpty()) {
+                    state.skipNode(taskId, step.stepId(), "依赖步骤未成功，已跳过：" + String.join("、", pending));
+                    log.info("步骤依赖未满足，跳过：taskId={} stepId={} deps={}", taskId, step.stepId(), pending);
+                    continue;
+                }
+
+                // ⑤ 执行该步
+                state.currentStep(taskId, step.title());
+                boolean waitHitl = executeStep(ctx, step, outputs);
+                if (waitHitl) {
+                    // 高风险步骤需要人工确认：已停在 WAITING_HITL，等确认后从该步续跑
+                    auditService.record("任务暂停待确认", taskId, "任务", "等待",
+                            "步骤 " + step.stepId() + "（" + step.title() + "）需要人工确认");
+                    return;
+                }
+            }
+        } catch (BizException e) {
+            failReason = e.getMessage();
+        } catch (Exception e) {
+            log.error("任务执行出现未预期异常，taskId={}", taskId, e);
+            failReason = "执行异常：" + e.getMessage();
+        } finally {
+            releaseSandbox(ctx);
+        }
+
+        if (failReason == null) {
+            // 全部步骤走完：成功（被跳过或人工驳回报的失败会通过 failReason 反映）
+            state.finish(taskId, TaskStatus.SUCCESS, null);
+            auditService.success("任务执行完成", taskId, "任务",
+                    "共 " + plan.stepsOrEmpty().size() + " 步 · 消耗 " + taskStore.require(taskId).getUsedTokens() + " token");
+            // 步骤流：任务成功收口，推送终态并关闭长连接
+            eventPublisher.done(taskId, "任务执行完成");
+            return;
+        }
+        log.warn("任务执行失败：taskId={} 原因={}", taskId, failReason);
+        state.finish(taskId, TaskStatus.FAILED, failReason);
+        auditService.record("任务执行失败", taskId, "任务", "失败", failReason);
+        eventPublisher.done(taskId, "任务执行失败：" + failReason);
+    }
+
+    /**
+     * 执行单个步骤。
+     *
+     * <p>失败处理三级链路（T-M2-09）：</p>
+     * <ol>
+     *   <li><b>指数退避重试</b>：只对瞬时性错误（{@link ToolException#retryable()}）生效；</li>
+     *   <li><b>降级方案</b>：重试耗尽后，若计划为该步配置了降级方案，则换一种执行方式再跑一次；</li>
+     *   <li><b>人工介入</b>：降级不可用或也失败时，任务停在 WAITING_HITL 等人工决定继续/终止。</li>
+     * </ol>
+     * <p>重试次数、降级路径、失败原因分别落到节点的 {@code retry_count} /
+     * {@code degrade_json} / {@code error_message}，前端可完整还原失败现场。</p>
+     *
+     * @return true 表示因等待人工确认而暂停（主循环据此直接返回）
+     */
+    private boolean executeStep(MutableContext ctx, TaskPlan.PlanStep step, Map<String, String> outputs) {
+        String taskId = ctx.taskId;
+        String stepType = step.stepType() == null ? TaskPlan.PlanStep.TYPE_MODEL : step.stepType();
+
+        // 高风险 / 外部发送 / 不可逆动作：执行前强制停在人工确认点（T-M14-06 + T-M2-08）
+        HitlGate.RiskVerdict risk = evaluateRisk(step);
+        if (risk.hitlRequired()) {
+            state.waitForHitl(taskId, step, risk.reason());
+            return true;
+        }
+
+        state.startNode(taskId, step.stepId(), step.title());
+        ToolResult result;
+        int retryCount = 0;
+        try {
+            result = dispatch(ctx, step, stepType, outputs);
+        } catch (BizException e) {
+            // 控制闸触顶等确定性终止：不重试、不降级，直接收口
+            state.failNode(taskId, step.stepId(), e.getMessage(), 0);
+            throw e;
+        } catch (RuntimeException e) {
+            // 执行失败（ToolException 也是 RuntimeException）：先落 FAILED，再走「重试 → 降级 → 人工介入」链路
+            state.failNode(taskId, step.stepId(), lastFailure(e), 0);
+            StepOutcome outcome = handleFailure(ctx, step, stepType, outputs, e);
+            if (outcome == null) {
+                // 失败已升级为人工决策：节点保持 FAILED，任务停在 WAITING_HITL
+                return true;
+            }
+            result = outcome.result();
+            retryCount = outcome.retryCount();
+        }
+
+        state.succeedNode(taskId, step.stepId(), result, retryCount);
+        outputs.put(step.stepId(), result.summary());
+        auditService.success("任务步骤完成", taskId, "任务",
+                "步骤 " + step.stepId() + "（" + step.title() + "）· " + summarize(result.summary())
+                        + (retryCount > 0 ? " · 重试 " + retryCount + " 次" : ""));
+        return false;
+    }
+
+    /** 步骤执行成功的统一结果（含累计重试次数，用于落库与前端展示） */
+    private record StepOutcome(ToolResult result, int retryCount) {
+    }
+
+    /**
+     * 失败处理总入口：重试 → 降级 → 人工介入。
+     *
+     * @return 成功时的结果；返回 null 表示已转入人工决策（主循环需停止推进）
+     */
+    private StepOutcome handleFailure(MutableContext ctx, TaskPlan.PlanStep step, String stepType,
+                                      Map<String, String> outputs, RuntimeException error) {
+        // 一级：指数退避重试。返回值里带回「最后一次失败原因」，供降级与人工介入展示
+        RetryOutcome tried = retry(ctx, step, stepType, outputs, error);
+        if (tried.succeeded != null) {
+            return tried.succeeded;
+        }
+        // 二级：重试不可用或已耗尽 → 降级
+        StepOutcome degraded = degrade(ctx, step, outputs, tried.lastMessage);
+        if (degraded != null) {
+            return degraded;
+        }
+        // 三级：降级不可用 → 转人工介入
+        escalate(ctx.taskId, step, tried.lastMessage);
+        return null;
+    }
+
+    /** 重试结果：成功时带结果；失败时带最后一次错误文案（降级与人工介入都要用） */
+    private record RetryOutcome(StepOutcome succeeded, String lastMessage) {
+    }
+
+    /** 取失败原因文案：ToolException 优先，其余退回异常消息 */
+    private String lastFailure(RuntimeException error) {
+        if (error == null) {
+            return "未知错误";
+        }
+        String message = error.getMessage();
+        return message == null || message.isBlank() ? error.getClass().getSimpleName() : message;
+    }
+
+    /**
+     * 重试包装：可重试错误按指数退避重试；不可重试或重试耗尽返回失败原因，
+     * 交由上层走降级 / 人工介入（不在此处判死任务）。
+     */
+    private RetryOutcome retry(MutableContext ctx, TaskPlan.PlanStep step, String stepType,
+                               Map<String, String> outputs, RuntimeException first) {
+        // 只有 ToolException 且标记可重试才走退避；业务异常（参数非法、被拦截）重试无意义
+        if (!(first instanceof ToolException toolError) || !toolError.retryable()) {
+            log.info("步骤失败且不可重试：taskId={} stepId={} 原因：{}", ctx.taskId, step.stepId(), lastFailure(first));
+            return new RetryOutcome(null, lastFailure(first));
+        }
+        int retries = Math.max(0, step.retries());
+        String lastMessage = lastFailure(toolError);
+        for (int i = 1; i <= retries; i++) {
+            long backoff = Math.min(RETRY_BACKOFF_CAP_MS, RETRY_BACKOFF_MS << (i - 1));
+            try {
+                Thread.sleep(backoff);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                state.failNode(ctx.taskId, step.stepId(), "执行被中断", i - 1);
+                throw BizException.conflict("任务执行被中断");
+            }
+            try {
+                ToolResult result = dispatch(ctx, step, stepType, outputs);
+                log.info("步骤重试成功：taskId={} stepId={} 第 {} 次重试", ctx.taskId, step.stepId(), i);
+                return new RetryOutcome(new StepOutcome(result, i), null);
+            } catch (BizException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                // ToolException 也属于 RuntimeException，这里统一按「本次重试失败」处理
+                lastMessage = lastFailure(e);
+                log.warn("步骤重试失败：taskId={} stepId={} 第 {} 次，原因：{}", ctx.taskId, step.stepId(), i, lastMessage);
+            }
+        }
+        log.warn("步骤重试耗尽：taskId={} stepId={} 重试 {} 次，原因：{}", ctx.taskId, step.stepId(), retries, lastMessage);
+        // 重试次数落库，前端「重试 N 次仍失败」可见（任务清单验收口径）
+        state.failNode(ctx.taskId, step.stepId(), lastMessage, retries);
+        return new RetryOutcome(null, lastMessage);
+    }
+
+    /**
+     * 降级执行（T-M2-09 第二级）。
+     *
+     * <p>降级只跑一次、不参与重试：避免「降级失败→再降级」的递归放大。
+     * 降级结果无论成败都写入 {@code degrade_json}，让用户在步骤流里看到
+     * 「原方式失败 → 换用哪种方式 → 最终是否成功」。</p>
+     *
+     * @return 降级成功的结果；无降级方案或降级也失败时返回 null
+     */
+    private StepOutcome degrade(MutableContext ctx, TaskPlan.PlanStep step, Map<String, String> outputs,
+                                String originalError) {
+        TaskPlan.Fallback fallback = step.fallback();
+        if (fallback == null || !fallback.usable()) {
+            return null;
+        }
+        String type = fallback.type().strip().toLowerCase();
+        String label = switch (type) {
+            case TaskPlan.PlanStep.TYPE_KNOWLEDGE -> "知识检索";
+            case TaskPlan.PlanStep.TYPE_TOOL -> "工具「" + fallback.toolName() + "」";
+            default -> "模型生成";
+        };
+        // 降级步骤 = 原步骤的副本 + 降级字段覆盖（stepId/title/dependsOn 保持不变）
+        TaskPlan.PlanStep alternative = new TaskPlan.PlanStep(
+                step.stepId(),
+                step.title(),
+                step.detail(),
+                type,
+                TaskPlan.PlanStep.TYPE_TOOL.equals(type) ? fallback.toolName() : null,
+                step.toolArgs(),
+                step.modelRef(),
+                fallback.prompt() == null || fallback.prompt().isBlank() ? step.prompt() : fallback.prompt(),
+                TaskPlan.PlanStep.TYPE_KNOWLEDGE.equals(type) ? fallback.knowledgeIds() : step.knowledgeIdsOrEmpty(),
+                step.dependsOnOrEmpty(),
+                step.phase(),
+                step.risky(),
+                step.retries(),
+                null);
+        String reasonText = (fallback.reason() == null || fallback.reason().isBlank() ? "步骤失败后降级" : fallback.reason())
+                + "；原失败原因：" + originalError;
+        try {
+            ToolResult result = dispatch(ctx, alternative, type, outputs);
+            state.recordDegrade(ctx.taskId, step.stepId(), type, fallback.toolName(), reasonText, true);
+            auditService.record("任务步骤降级成功", ctx.taskId, "任务", "降级",
+                    "步骤 " + step.stepId() + "（" + step.title() + "）降级为" + label + " · " + summarize(reasonText));
+            log.info("步骤降级成功：taskId={} stepId={} 降级为{}", ctx.taskId, step.stepId(), type);
+            return new StepOutcome(result, Math.max(0, step.retries()));
+        } catch (BizException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            String message = reasonText + "；降级失败：" + lastFailure(e);
+            state.recordDegrade(ctx.taskId, step.stepId(), type, fallback.toolName(), message, false);
+            log.warn("步骤降级失败：taskId={} stepId={} 降级为{}，原因：{}", ctx.taskId, step.stepId(), type, lastFailure(e));
+            return null;
+        }
+    }
+
+    /**
+     * 转人工介入（T-M2-09 第三级）。
+     *
+     * <p>重试耗尽且降级不可用时，不再「一步失败整单判死」：把失败步骤留在
+     * FAILED、任务置 WAITING_HITL，由人决定「确认继续」（下游继续跑）或
+     * 「驳回终止」。这样长任务里一次偶发失败不会白白浪费前面所有步骤的成果。</p>
+     */
+    private void escalate(String taskId, TaskPlan.PlanStep step, String failureReason) {
+        ExecutionNodeEntity row = taskStore.node(taskId, step.stepId()).orElse(null);
+        if (row == null) {
+            throw BizException.conflict("步骤「" + step.title() + "」失败，且无法定位执行节点");
+        }
+        String reason = "步骤失败待人工决策：" + (failureReason == null || failureReason.isBlank()
+                ? (row.getErrorMessage() == null ? "执行失败" : row.getErrorMessage())
+                : failureReason);
+        log.warn("步骤失败转人工介入：taskId={} stepId={}", taskId, step.stepId());
+        state.escalateToHuman(taskId, row, reason);
+    }
+
+    /** 按步骤类型分派 */
+    private ToolResult dispatch(MutableContext ctx, TaskPlan.PlanStep step, String stepType,
+                                Map<String, String> outputs) {
+        return switch (stepType) {
+            case TaskPlan.PlanStep.TYPE_TOOL -> runTool(ctx, step, outputs);
+            case TaskPlan.PlanStep.TYPE_KNOWLEDGE -> runKnowledge(step);
+            case TaskPlan.PlanStep.TYPE_DELIVER -> runDeliver(ctx, step, outputs);
+            case TaskPlan.PlanStep.TYPE_HITL -> ToolResult.text("人工确认占位步骤已自动通过");
+            default -> runModel(ctx, step, outputs);
+        };
+    }
+
+    /** 模型生成步骤：占位符替换后调用模型路由，Token 计入任务预算 */
+    private ToolResult runModel(MutableContext ctx, TaskPlan.PlanStep step, Map<String, String> outputs) {
+        String prompt = step.prompt() == null || step.prompt().isBlank() ? DEFAULT_MODEL_PROMPT : step.prompt();
+        String rendered = render(prompt, step, outputs);
+        String system = "你是任务执行助手，正在完成自主规划任务中的第「" + step.title() + "」步。"
+                + "请直接输出这一步的成果，不要输出与任务无关的解释。";
+        try {
+            ModelDtos.ChatResult result = modelRouterService.chat(
+                    step.modelRef(), system, rendered, step.knowledgeIdsOrEmpty(), 5, 0.3, 2000);
+            long tokens = result.usage() == null ? 0 : result.usage().totalTokens();
+            ExecutionEntity fresh = taskStore.require(ctx.taskId);
+            state.addTokens(fresh, tokens);
+
+            // Token 实时护栏（T-M2-07）：本次调用可能刚好把预算用穿，
+            // 此时不应再进入下一步（下一步可能还要调模型/工具），
+            // 立即以业务异常终止，由主循环统一收口为「预算耗尽」。
+            TaskBudget config = assembler.readBudget(fresh);
+            TaskBudgetGuard.BudgetVerdict verdict = budgetGuard.checkTokens(fresh, config);
+            if (verdict.exhausted()) {
+                throw BizException.conflict(verdict.reason());
+            }
+
+            String content = result.content() == null ? "" : result.content().strip();
+            return ToolResult.of(content, List.of(),
+                    Map.of("model", result.modelName() == null ? "" : result.modelName(), "tokens", tokens));
+        } catch (BizException e) {
+            // 控制闸触顶是确定性终止，不参与重试
+            throw e;
+        } catch (Exception e) {
+            // 模型调用失败通常是上游瞬时不可用，按可重试处理
+            throw ToolException.retryable("模型调用失败：" + e.getMessage());
+        }
+    }
+
+    /** 知识检索步骤：命中片段既是本步产物，也回填到上下文供下游模型使用 */
+    private ToolResult runKnowledge(TaskPlan.PlanStep step) {
+        List<String> kbIds = step.knowledgeIdsOrEmpty();
+        if (kbIds.isEmpty()) {
+            throw ToolException.fatal("知识检索步骤未配置知识库（knowledgeIds）");
+        }
+        String query = step.detail() == null || step.detail().isBlank() ? step.title() : step.detail();
+        List<KnowledgeDtos.HitView> hits = knowledgeService.retrieveForRuntime(kbIds, query, 5);
+        if (hits == null || hits.isEmpty()) {
+            return ToolResult.of("知识库未命中相关内容（问题：" + query + "）", List.of(),
+                    Map.of("hits", 0));
+        }
+        StringBuilder text = new StringBuilder("检索到 " + hits.size() + " 条相关片段：\n");
+        for (KnowledgeDtos.HitView hit : hits) {
+            text.append("- [").append(hit.docName()).append(" #").append(hit.chunkNo()).append("] ")
+                    .append(truncate(hit.text(), 400)).append('\n');
+        }
+        return ToolResult.of(text.toString(), List.of(), Map.of("hits", hits.size()));
+    }
+
+    /**
+     * 工具步骤：注入上下文（工作空间 / 沙箱 / 上一步输出）后交给注册表执行。
+     *
+     * <p>参数补全策略：计划里的 toolArgs 是静态的，常见场景需要「把上一步结果写进文件」，
+     * 因此当参数里出现 {@code $prev} 或 {@code {{prev}}} 时替换为上一步输出。</p>
+     */
+    private ToolResult runTool(MutableContext ctx, TaskPlan.PlanStep step, Map<String, String> outputs) {
+        String toolName = step.toolName();
+        if (toolName == null || toolName.isBlank()) {
+            throw ToolException.fatal("工具步骤缺少 toolName");
+        }
+        // 代码执行类工具需要沙箱：执行前按需分配一次，分配失败由工具给出明确失败原因
+        ensureSandbox(ctx, toolName);
+        BuiltinTool tool = toolRegistry.require(toolName);
+        Map<String, Object> args = resolveArgs(step, outputs);
+        ToolContext toolCtx = ctx.toToolContext(step.stepId());
+        return tool.invoke(toolCtx, args);
+    }
+
+    /**
+     * 交付步骤：把上游内容归档进任务工作空间，产物清单落节点行（T-M2-10）。
+     *
+     * <p>内容来源优先级：本步 toolArgs.content → 直接依赖的输出 → 全流程最后一段输出。</p>
+     *
+     * <p>命名与落点统一由 {@link TaskArtifactService} 负责（写入「/交付物」目录、
+     * 统一「标题_时间戳.扩展名」规范），保证执行期自动交付与用户手动一键交付
+     * 产出的文件名风格一致，且多次重跑不会互相覆盖。</p>
+     */
+    private ToolResult runDeliver(MutableContext ctx, TaskPlan.PlanStep step, Map<String, String> outputs) {
+        String content = step.toolArgs() == null ? "" : String.valueOf(step.toolArgs().getOrDefault("content", ""));
+        if (content.isBlank()) {
+            content = lastOutput(step, outputs);
+        }
+        if (content.isBlank()) {
+            return ToolResult.text("交付步骤没有可归档的内容，已跳过落盘");
+        }
+        ExecutionEntity task = taskStore.require(ctx.taskId);
+        TaskDtos.DeliverRequest request = new TaskDtos.DeliverRequest(
+                step.toolArgs() == null ? null : String.valueOf(step.toolArgs().getOrDefault("fileName", "")),
+                content,
+                step.toolArgs() == null ? null : String.valueOf(step.toolArgs().getOrDefault("contentFormat", "")));
+        TaskDtos.ArtifactView artifact = artifactService.deliver(task, request);
+        return new ToolResult("已交付产物：" + artifact.fileName() + "（" + content.length() + " 字）",
+                List.of(new ToolResult.Artifact(artifact.fileName(), artifact.path(), artifact.size(), "text/markdown")),
+                Map.of("delivered", artifact.path()));
+    }
+
+    /* ============================================================
+     * 辅助
+     * ============================================================ */
+
+    /**
+     * 高风险判定（T-M14-06 + T-M2-08）。
+     *
+     * <p>判定统一走 {@link HitlGate}：计划标记、工具不可逆、工具名属外部发送、
+     * 参数含外部发送字段，任一命中都要求人工确认。此前的实现只看两个条件，
+     * 会漏掉「名字叫 mail_send 但没标 irreversible」这类对外动作。</p>
+     */
+    private HitlGate.RiskVerdict evaluateRisk(TaskPlan.PlanStep step) {
+        boolean irreversible = false;
+        if (TaskPlan.PlanStep.TYPE_TOOL.equals(step.stepType()) && step.toolName() != null) {
+            irreversible = toolRegistry.get(step.toolName()).map(BuiltinTool::irreversible).orElse(false);
+        }
+        return hitlGate.evaluate(step, irreversible, step.toolArgs());
+    }
+
+    /** 依赖校验：返回尚未成功的依赖步骤 ID */
+    private List<String> unfinishedDependencies(String taskId, TaskPlan.PlanStep step) {
+        List<String> pending = new ArrayList<>();
+        for (String dep : step.dependsOnOrEmpty()) {
+            ExecutionNodeEntity row = taskStore.node(taskId, dep).orElse(null);
+            if (row == null || !"SUCCESS".equals(row.getStatus())) {
+                pending.add(dep);
+            }
+        }
+        return pending;
+    }
+
+    /** 占位符渲染：{{goal}} 目标原文 / {{prev}} 上游输出 / {{step}} 步骤标题 */
+    private String render(String template, TaskPlan.PlanStep step, Map<String, String> outputs) {
+        if (template == null) {
+            return "";
+        }
+        String prev = lastOutput(step, outputs);
+        String goal = step.detail() == null ? "" : step.detail();
+        return template
+                .replace("{{prev}}", prev)
+                .replace("{{goal}}", goal)
+                .replace("{{step}}", step.title() == null ? "" : step.title());
+    }
+
+    /** 上游输出：优先直接依赖，其次全流程最后一段输出 */
+    private String lastOutput(TaskPlan.PlanStep step, Map<String, String> outputs) {
+        StringBuilder buffer = new StringBuilder();
+        for (String dep : step.dependsOnOrEmpty()) {
+            String text = outputs.get(dep);
+            if (text != null && !text.isBlank()) {
+                buffer.append(text).append("\n\n");
+            }
+        }
+        if (!buffer.isEmpty()) {
+            return truncate(buffer.toString().strip(), 8_000);
+        }
+        String last = "";
+        for (String value : outputs.values()) {
+            last = value;
+        }
+        return truncate(last, 8_000);
+    }
+
+    /** 工具参数补全：静态参数里的占位符替换为上一步输出 */
+    private Map<String, Object> resolveArgs(TaskPlan.PlanStep step, Map<String, String> outputs) {
+        Map<String, Object> args = new LinkedHashMap<>();
+        if (step.toolArgs() != null) {
+            step.toolArgs().forEach((key, value) -> {
+                if (value instanceof String text) {
+                    args.put(key, text.replace("$prev", lastOutput(step, outputs))
+                            .replace("{{prev}}", lastOutput(step, outputs)));
+                } else {
+                    args.put(key, value);
+                }
+            });
+        }
+        return args;
+    }
+
+    /** 断点续跑位点：取第一个未成功的步骤序号；全部成功时从头开始（重新执行场景） */
+    /**
+     * 推断断点续跑位点（T-M2-13）：返回第一个「未成功且未跳过」节点的序号。
+     *
+     * <p>步骤按 seq 升序推进，第一个未成功步骤之前的步骤必然全部成功，
+     * 因此它自己就是最合理的续跑起点；全部完成时返回 1，由上层决定是否拒绝启动。</p>
+     */
+    private int nextResumeSeq(ExecutionEntity task, TaskPlan plan) {
+        List<ExecutionNodeEntity> rows = taskStore.nodes(task.getId());
+        int maxSeq = 0;
+        for (ExecutionNodeEntity row : rows) {
+            maxSeq = Math.max(maxSeq, row.getSeq());
+            if (!"SUCCESS".equals(row.getStatus()) && !"SKIPPED".equals(row.getStatus())) {
+                return Math.max(1, row.getSeq());
+            }
+        }
+        // 所有节点都已完成：续跑位点指向计划末尾之后（计划步数 + 1），
+        // 保证主循环不会因为「resumeSeq 回落到 1」而把已成功的步骤全部重跑。
+        return maxSeq + 1;
+    }
+
+    /** 兜底失败收口：执行线程异常时也必须把任务置为 FAILED，禁止停在 RUNNING */
+    private void failSafe(String taskId, String reason) {
+        try {
+            state.finish(taskId, TaskStatus.FAILED, reason);
+        } catch (Exception e) {
+            log.error("任务失败收口异常，taskId={}，原因：{}", taskId, e.getMessage());
+        }
+    }
+
+    /** 产物与沙箱收尾：任务结束后回收沙箱，工作空间数据保留 */
+    private void releaseSandbox(MutableContext ctx) {
+        if (ctx.sandboxId == null) {
+            return;
+        }
+        try {
+            sandboxService.recycle(ctx.sandboxId);
+        } catch (Exception e) {
+            log.warn("回收沙箱失败（不影响任务结果）：sandboxId={}，原因：{}", ctx.sandboxId, e.getMessage());
+        }
+    }
+
+    /** 按需分配沙箱：只有代码执行类工具才需要，避免白占配额 */
+    private void ensureSandbox(MutableContext ctx, String toolName) {
+        if (ctx.sandboxId != null || !"code_run".equals(toolName)) {
+            return;
+        }
+        try {
+            SandboxDtos.SandboxView view = sandboxService.allocate(ctx.workspaceId, ctx.taskId);
+            ctx.sandboxId = view.id();
+        } catch (Exception e) {
+            // 沙箱分配失败不阻断整条链路：code_run 会以参数缺失的形式给出明确失败
+            log.warn("分配沙箱失败：taskId={}，原因：{}", ctx.taskId, e.getMessage());
+        }
+    }
+
+    /** 审计文案截断 */
+    private String summarize(String text) {
+        return truncate(text == null ? "" : text.replaceAll("\\s+", " ").strip(), 120);
+    }
+
+    private String truncate(String text, int limit) {
+        if (text == null) {
+            return "";
+        }
+        return text.length() > limit ? text.substring(0, limit) + "…" : text;
+    }
+
+    /**
+     * 执行期可变上下文。
+     *
+     * <p>单独定义而不是复用 {@link ToolContext}：沙箱是按需分配的，
+     * 记录不可变，而执行器需要在运行中回填 sandboxId。</p>
+     */
+    private class MutableContext {
+        private final String taskId;
+        private final String workspaceId;
+        /** 步骤输出簿（执行器维护，按 stepId 存档）；工具运行时取最近一条作为「上一步结果」 */
+        private final Map<String, String> outputs;
+        /** 沙箱 ID：按需分配后回填 */
+        private String sandboxId;
+
+        MutableContext(String taskId, String workspaceId, Map<String, String> outputs) {
+            this.taskId = taskId;
+            this.workspaceId = workspaceId;
+            this.outputs = outputs;
+        }
+
+        /** 转成工具契约上下文：变量表只放「上一步结果」，工具可按需取用 */
+        ToolContext toToolContext(String stepId) {
+            Map<String, Object> variables = new LinkedHashMap<>();
+            variables.put("prevOutput", lastValue());
+            return new ToolContext(taskId, workspaceId, sandboxId, stepId, variables);
+        }
+
+        /** 最近一次步骤输出（无输出时为空串） */
+        private String lastValue() {
+            if (outputs.isEmpty()) {
+                return "";
+            }
+            String last = "";
+            for (String value : outputs.values()) {
+                last = value;
+            }
+            return last;
+        }
+    }
+}

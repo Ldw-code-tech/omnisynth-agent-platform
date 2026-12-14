@@ -519,6 +519,41 @@ export interface PermissionItem {
   description: string
 }
 
+/** 对话消息引用的知识库片段 */
+export interface ChatSource {
+  kbId?: string
+  kbName?: string
+  docName?: string
+  chunkNo?: number
+  similarity?: number
+  text?: string
+}
+
+/** 对话消息 */
+export interface ChatMessage {
+  /** 后端消息 ID，消息级操作（反馈 / 重新生成）依赖它 */
+  id?: string
+  role: 'user' | 'assistant'
+  content: string
+  time: string
+  /** 模型思考过程（流式输出时由 SSE 填充，历史会话同样回放） */
+  thinking?: string
+  /** 思考过程折叠状态：undefined = 展开；仅流式会话内使用 */
+  thinkOpen?: boolean
+  /** 标记当前正在打字机流式输出的消息 */
+  streaming?: boolean
+  /** 本次回复消耗的 tokens */
+  tokens?: number
+  /** 本次回复耗时（毫秒） */
+  latencyMs?: number
+  /** 回答引用的知识库片段 */
+  sources?: ChatSource[]
+  /** 消息反馈：up 点赞 / down 点踩 */
+  feedback?: 'up' | 'down' | ''
+  /** 点踩原因 */
+  feedbackText?: string
+}
+
 /** 我的工作：会话 */
 export interface ChatSession {
   id: string
@@ -526,18 +561,19 @@ export interface ChatSession {
   agentName: string
   title: string
   updatedAt: string
-  messages: {
-    role: 'user' | 'assistant'
-    content: string
-    time: string
-    /** 模型思考过程（流式输出时由 SSE 填充，历史会话无此字段） */
-    thinking?: string
-    /** 思考过程折叠状态：undefined = 展开；仅流式会话内使用 */
-    thinkOpen?: boolean
-    /** 标记当前正在打字机流式输出的消息 */
-    streaming?: boolean
-  }[]
+  messages: ChatMessage[]
   status: '进行中' | '已结束'
+}
+
+/** 智能体提示词只读视图 */
+export interface AgentPromptView {
+  agentId: string
+  agentName: string
+  modelId: string
+  systemPrompt: string
+  knowledgeBaseIds: string[]
+  /** true 表示智能体未配置提示词，展示的是平台默认人设 */
+  inherited: boolean
 }
 
 /** 我的工作：任务（工作流执行） */

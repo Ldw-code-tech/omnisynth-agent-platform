@@ -295,8 +295,8 @@
       </a-form>
     </a-modal>
 
-    <!-- 会话抽屉：消息流 + 输入框，发送后调用 api.sendMessage 并刷新列表与指标 -->
-    <a-drawer v-model:visible="chatVisible" :width="520" :footer="false" unmount-on-close>
+    <!-- 会话抽屉：复用 AI 对话组件层（思考过程、引用来源、消息操作、附件、提示词只读） -->
+    <a-drawer v-model:visible="chatVisible" :width="960" :footer="false" unmount-on-close>
       <template #title>
         <div class="row gap8">
           <icon-message /><b>{{ currentSession?.title || '会话' }}</b>
@@ -307,35 +307,13 @@
         </div>
       </template>
       <div v-if="currentSession" class="chat-wrap">
-        <div class="chat-meta">
-          <div class="row gap8">
-            <b>{{ currentSession.agentName }}</b>
-            <span class="chip" :class="sessionClass(currentSession.status)">{{ currentSession.status }}</span>
-          </div>
-          <span class="small muted">{{ currentSession.updatedAt }}</span>
-        </div>
-        <div ref="chatScroll" class="chat-body">
-          <div v-for="(m, i) in currentSession.messages" :key="i" class="msg" :class="m.role">
-            <div class="msg-role">{{ m.role === 'user' ? '我' : currentSession.agentName }}</div>
-            <div class="msg-bubble">{{ m.content }}</div>
-            <div class="msg-time">{{ m.time }}</div>
-          </div>
-          <div v-if="!currentSession.messages.length" class="empty-box">暂无消息，先问一句试试。</div>
-        </div>
-        <div class="chat-input">
-          <a-textarea
-            v-model="chatInput"
-            :rows="2"
-            placeholder="输入消息，Enter 发送，Shift + Enter 换行"
-            @press-enter="onChatEnter"
-          />
-          <div class="row between mt8">
-            <span class="small muted">回复由模型路由生成并写入会话记录</span>
-            <a-button type="primary" :loading="sending" @click="send">
-              <template #icon><icon-send /></template>发送
-            </a-button>
-          </div>
-        </div>
+        <AgentChatPanel
+          :agent="currentAgent"
+          :session-id="currentSession.id"
+          :show-sessions="false"
+          :user-name="userStore.name"
+          @session-created="onSessionCreated"
+        />
         <!-- 会话评价：提交后进入我的反馈，并回写智能体满意度 -->
         <div class="rate-box">
           <div class="row between">
@@ -402,8 +380,12 @@ import {
   IconCheck, IconCheckSquare, IconClockCircle, IconClose, IconExclamationCircle,
   IconMessage, IconRefresh, IconSend, IconThunderbolt
 } from '@arco-design/web-vue/es/icon'
-import type { ApprovalTask, ChatSession, HitlTask, WorkTask } from '@/types'
+import type { Agent, ApprovalTask, ChatSession, HitlTask, WorkTask } from '@/types'
 import { api, type FeedbackStats, type FeedbackView } from '@/api'
+import AgentChatPanel from '@/components/ai-chat/AgentChatPanel.vue'
+import { useUserStore } from '@/stores/user'
+
+const userStore = useUserStore()
 
 const activeTab = ref('sessions')
 const loading = ref(true)
@@ -479,6 +461,8 @@ const currentSession = ref<ChatSession | null>(null)
 const chatInput = ref('')
 const sending = ref(false)
 const chatScroll = ref<HTMLElement | null>(null)
+/** 会话所属智能体：抽屉内对话需要智能体信息（提示词、推荐问题、模型） */
+const currentAgent = ref<Agent | null>(null)
 
 /* ============ HITL 确认抽屉 ============ */
 const hitlVisible = ref(false)
@@ -538,9 +522,15 @@ function scrollChatToBottom() {
 
 function openSession(row: ChatSession) {
   currentSession.value = row
+  currentAgent.value = null
   chatVisible.value = true
+  // 智能体信息异步补齐，未取到时对话面板按会话名降级展示
+  if (row.agentId) {
+    api.getAgent(row.agentId)
+      .then(a => { if (currentSession.value?.id === row.id) currentAgent.value = a || null })
+      .catch(() => { currentAgent.value = null })
+  }
   Message.info(`已打开会话：${row.title}`)
-  nextTick(scrollChatToBottom)
 }
 
 /** 结束会话：保留消息记录，仅把状态置为已结束 */
@@ -579,27 +569,13 @@ function removeSession(row: ChatSession) {
   })
 }
 
-async function send() {
-  const session = currentSession.value
-  if (!session) return
-  const content = chatInput.value.trim()
-  if (!content) {
-    Message.warning('请输入消息内容')
-    return
-  }
-  sending.value = true
-  const updated = await api.sendMessage(session.id, content)
-  sending.value = false
-  if (!updated) {
-    Message.error('会话不存在，请刷新后重试')
-    return
-  }
-  currentSession.value = updated
-  chatInput.value = ''
-  sessions.value = await api.listSessions()
-  Message.success('消息已发送，智能体已回复')
-  await nextTick()
-  scrollChatToBottom()
+/** 抽屉内新会话创建后回写当前会话并刷新列表 */
+function onSessionCreated(id: string) {
+  chatVisible.value = true
+  api.sessionDetail(id)
+    .then(s => { currentSession.value = s })
+    .catch(() => { /* 详情拉取失败不影响对话继续 */ })
+  void api.listSessions().then(list => { sessions.value = list })
 }
 
 /** 提交会话评价：写入反馈中心并回写智能体满意度 */
@@ -622,14 +598,6 @@ async function submitFeedback() {
     Message.error(e instanceof Error ? e.message : '提交评价失败')
   } finally {
     submittingFeedback.value = false
-  }
-}
-
-/** Enter 发送，Shift+Enter 保留换行 */
-function onChatEnter(ev: KeyboardEvent) {
-  if (!ev.shiftKey) {
-    ev.preventDefault()
-    send()
   }
 }
 

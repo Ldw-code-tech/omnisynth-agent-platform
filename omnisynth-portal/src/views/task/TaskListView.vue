@@ -1,0 +1,285 @@
+<template>
+  <div class="task-list">
+    <!-- 任务智能体入口：一句话目标 → 自动拆解计划 → 确认后逐步执行 → 产物落库 -->
+    <div class="page-head">
+      <div>
+        <h1>任务智能体</h1>
+        <p class="sub">用一句话描述目标，平台自动拆解为带依赖的步骤计划；确认计划后逐步执行，全程可见进度与结果。</p>
+      </div>
+      <div class="acts">
+        <a-button :loading="loading" @click="load">
+          <template #icon><icon-refresh /></template>刷新
+        </a-button>
+        <a-button type="primary" @click="openCreate">
+          <template #icon><icon-plus /></template>新建任务
+        </a-button>
+      </div>
+    </div>
+
+    <!-- 概览指标：全部由任务列表实时计算，避免手写常量 -->
+    <div class="stats">
+      <div class="stat-card">
+        <div class="k">任务总数<div class="stat-icon"><icon-command /></div></div>
+        <div class="v">{{ tasks.length }}<small>个</small></div>
+        <div class="d">仅统计我发起的任务</div>
+      </div>
+      <div class="stat-card">
+        <div class="k">执行中<div class="stat-icon"><icon-thunderbolt /></div></div>
+        <div class="v">{{ runningCount }}<small>个</small></div>
+        <div class="d" style="color: var(--ink-3)">点击进入可查看步骤流</div>
+      </div>
+      <div class="stat-card">
+        <div class="k">待确认<div class="stat-icon"><icon-clock-circle /></div></div>
+        <div class="v">{{ waitingCount }}<small>个</small></div>
+        <div class="d" :style="{ color: waitingCount ? 'var(--warning)' : 'var(--ink-3)' }">
+          {{ waitingCount ? '计划待确认或高风险步骤待人工确认' : '暂无待确认任务' }}
+        </div>
+      </div>
+      <div class="stat-card">
+        <div class="k">已完成<div class="stat-icon"><icon-check-circle /></div></div>
+        <div class="v">{{ successCount }}<small>个</small></div>
+        <div class="d" style="color: var(--ink-3)">产物已落在任务工作空间</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <b>任务列表</b>
+        <a-switch v-model="onlyMine" size="small" @change="load">
+          <template #checked>只看我的</template>
+          <template #unchecked>全部</template>
+        </a-switch>
+      </div>
+      <div v-if="!tasks.length && !loading" class="empty-box">
+        还没有任务。点击右上角「新建任务」，输入你想完成的目标，平台会自动生成可干预的执行计划。
+      </div>
+      <a-table
+        v-else
+        :data="tasks"
+        :pagination="{ pageSize: 10 }"
+        row-key="id"
+        :loading="loading"
+        @row-click="(r: any) => open(r.id)"
+      >
+        <template #columns>
+          <a-table-column title="任务目标" :width="340">
+            <template #cell="{ record }">
+              <b>{{ record.goal }}</b>
+              <div class="tbl-sub">{{ record.summary || '（暂无计划摘要）' }}</div>
+            </template>
+          </a-table-column>
+          <a-table-column title="状态" :width="120">
+            <template #cell="{ record }">
+              <span class="chip" :class="statusClass(record.status)">{{ record.statusText }}</span>
+            </template>
+          </a-table-column>
+          <a-table-column title="计划" :width="100">
+            <template #cell="{ record }">
+              <span class="chip" :class="planClass(record.planStatus)">{{ planText(record.planStatus) }}</span>
+            </template>
+          </a-table-column>
+          <a-table-column title="进度" :width="180">
+            <template #cell="{ record }">
+              <a-progress
+                :percent="record.progress / 100"
+                :show-text="false"
+                size="small"
+                :status="record.status === 'FAILED' ? 'danger' : undefined"
+              />
+              <div class="tbl-sub">{{ record.finishedSteps }} / {{ record.totalSteps }} 步</div>
+            </template>
+          </a-table-column>
+          <a-table-column title="Token" :width="130">
+            <template #cell="{ record }">
+              <span class="tbl-sub">{{ record.usedTokens }} / {{ record.tokenBudget }}</span>
+            </template>
+          </a-table-column>
+          <a-table-column title="发起时间" :width="170">
+            <template #cell="{ record }">
+              <span class="tbl-sub">{{ record.startedAt || '—' }}</span>
+            </template>
+          </a-table-column>
+          <a-table-column title="操作" :width="100">
+            <template #cell="{ record }">
+              <a-link @click.stop="open(record.id)">查看</a-link>
+            </template>
+          </a-table-column>
+        </template>
+      </a-table>
+    </div>
+
+    <!-- 新建任务弹窗：目标 + 控制闸参数；创建后直接跳详情页做计划确认 -->
+    <a-modal
+      v-model:visible="createVisible"
+      title="新建任务"
+      :ok-loading="creating"
+      ok-text="生成计划"
+      @ok="submitCreate"
+    >
+      <a-form :model="form" layout="vertical">
+        <a-form-item label="任务目标" required>
+          <a-textarea
+            v-model="form.goal"
+            placeholder="例如：调研 2025 年国产大模型推理成本，输出一份对比报告并存成 Markdown 文件"
+            :auto-size="{ minRows: 4, maxRows: 8 }"
+            show-word-limit
+            :max-length="2000"
+          />
+        </a-form-item>
+        <a-row :gutter="12">
+          <a-col :span="8">
+            <a-form-item label="最大步数">
+              <a-input-number v-model="form.maxSteps" :min="1" :max="100" style="width: 100%" />
+            </a-form-item>
+          </a-col>
+          <a-col :span="8">
+            <a-form-item label="Token 预算">
+              <a-input-number v-model="form.tokenBudget" :min="1000" :step="10000" style="width: 100%" />
+            </a-form-item>
+          </a-col>
+          <a-col :span="8">
+            <a-form-item label="超时（秒）">
+              <a-input-number v-model="form.timeoutSeconds" :min="60" :step="60" style="width: 100%" />
+            </a-form-item>
+          </a-col>
+        </a-row>
+      </a-form>
+    </a-modal>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * 任务智能体列表页（T-M2-06）。
+ *
+ * 页面职责：展示我发起的任务及其进度；新建任务并自动规划后跳转详情页。
+ * 执行态的实时刷新在详情页完成（SSE 步骤流），列表页用「刷新」按钮即可，
+ * 避免列表页也挂长连接造成连接数膨胀。
+ */
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { Message } from '@arco-design/web-vue'
+import { IconRefresh, IconPlus, IconCommand, IconThunderbolt, IconClockCircle, IconCheckCircle } from '@arco-design/web-vue/es/icon'
+import { taskApi } from '@/api'
+import type { TaskView } from '@/api'
+
+const router = useRouter()
+
+const loading = ref(false)
+const creating = ref(false)
+const createVisible = ref(false)
+const onlyMine = ref(true)
+const tasks = ref<TaskView[]>([])
+
+/** 新建任务表单：控制闸参数给默认值，用户不改也能跑 */
+const form = reactive({
+  goal: '',
+  maxSteps: 20,
+  tokenBudget: 200000,
+  timeoutSeconds: 1800
+})
+
+const runningCount = computed(() => tasks.value.filter(t => t.status === 'RUNNING').length)
+const waitingCount = computed(() =>
+  tasks.value.filter(t => t.status === 'WAITING_HITL' || t.planStatus === 'DRAFT').length)
+const successCount = computed(() => tasks.value.filter(t => t.status === 'SUCCESS').length)
+
+/** 加载任务列表 */
+async function load() {
+  loading.value = true
+  try {
+    tasks.value = await taskApi.list(onlyMine.value)
+  } catch (e) {
+    Message.error((e as Error).message || '加载任务失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+function openCreate() {
+  createVisible.value = true
+}
+
+/** 新建任务：后端会同步完成规划，成功后跳详情页让用户确认计划 */
+async function submitCreate() {
+  if (!form.goal.trim()) {
+    Message.warning('请填写任务目标')
+    return
+  }
+  creating.value = true
+  try {
+    const view = await taskApi.create({
+      goal: form.goal.trim(),
+      maxSteps: form.maxSteps,
+      tokenBudget: form.tokenBudget,
+      timeoutSeconds: form.timeoutSeconds
+    })
+    Message.success('计划已生成，请确认后执行')
+    createVisible.value = false
+    form.goal = ''
+    router.push({ name: 'task-detail', params: { id: view.id } })
+  } catch (e) {
+    Message.error((e as Error).message || '创建任务失败')
+  } finally {
+    creating.value = false
+  }
+}
+
+function open(id: string) {
+  router.push({ name: 'task-detail', params: { id } })
+}
+
+/** 任务状态 → 标签配色 */
+function statusClass(status: string) {
+  if (status === 'SUCCESS') return 'success'
+  if (status === 'FAILED') return 'danger'
+  if (status === 'WAITING_HITL') return 'warning'
+  if (status === 'RUNNING') return 'primary'
+  return ''
+}
+
+/** 计划状态 → 标签配色 */
+function planClass(planStatus: string) {
+  if (planStatus === 'CONFIRMED') return 'success'
+  if (planStatus === 'EXECUTING') return 'primary'
+  return 'warning'
+}
+
+function planText(planStatus: string) {
+  if (planStatus === 'CONFIRMED') return '已确认'
+  if (planStatus === 'EXECUTING') return '执行中'
+  return '待确认'
+}
+
+onMounted(load)
+</script>
+
+<style scoped>
+.page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 16px; }
+.page-head h1 { margin: 4px 0; font-size: 22px; }
+.page-head .sub { margin: 0; color: var(--ink-3); font-size: 13px; max-width: 720px; }
+.acts { display: flex; gap: 8px; }
+
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.stat-card { background: #fff; border: 1px solid #e8edf4; border-radius: 12px; padding: 14px 16px; box-shadow: 0 2px 10px rgba(31, 56, 88, .04); }
+.stat-card .k { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--ink-3); }
+.stat-card .v { font-size: 26px; font-weight: 700; margin: 6px 0 2px; }
+.stat-card .v small { font-size: 12px; font-weight: 400; margin-left: 4px; color: var(--ink-3); }
+.stat-card .d { font-size: 12px; }
+.stat-icon { color: var(--ink-3); }
+
+.panel { background: #fff; border: 1px solid #e8edf4; border-radius: 12px; padding: 16px; box-shadow: 0 2px 10px rgba(31, 56, 88, .04); }
+.panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.tbl-sub { font-size: 12px; color: var(--ink-3); margin-top: 2px; word-break: break-all; }
+.empty-box { padding: 40px 16px; text-align: center; color: var(--ink-3); font-size: 13px; }
+
+.chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; background: #f2f4f8; color: var(--ink-2); }
+.chip.success { background: rgba(0, 180, 42, .12); color: #00a02c; }
+.chip.danger { background: rgba(245, 63, 63, .12); color: #d93026; }
+.chip.warning { background: rgba(255, 125, 0, .12); color: #d06600; }
+.chip.primary { background: rgba(22, 93, 255, .12); color: #165dff; }
+
+@media (max-width: 1100px) {
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+</style>

@@ -21,13 +21,15 @@ export const MENUS: MenuItem[] = [
   { key: 'work', title: '我的工作', path: '/work', icon: 'icon-file', module: 'work' },
   // 文件中心：工作空间文件管理（M1 二期新增，挂在「我的工作」模块下）
   { key: 'file-center', title: '文件中心', path: '/workspace/files', icon: 'icon-folder', module: 'work' },
+  // 任务智能体（M2）：一句话目标 → 自动规划 → 逐步执行 → 产物交付
+  { key: 'tasks', title: '任务智能体', path: '/tasks', icon: 'icon-command', module: 'work' },
   // 调度中心是独立一级入口，不设 children：避免 /dispatch/:id 被子路径前缀自动展开
   { key: 'dispatch', title: '智能体调度中心', path: '/dispatch', icon: 'icon-robot', module: 'dispatch' },
   {
     key: 'create', title: '创建中心', path: '/create', icon: 'icon-tool', module: 'create',
     children: [
       { key: 'create-agents', title: '智能体创建', path: '/create/agents', icon: 'icon-robot', module: 'create' },
-      { key: 'create-workflows', title: '工作流编排', path: '/create/workflows', icon: 'icon-branch', module: 'create' },
+      { key: 'create-workflows', title: '编排中心', path: '/create/workflows', icon: 'icon-branch', module: 'create' },
       { key: 'create-knowledge', title: '知识库管理', path: '/create/knowledge', icon: 'icon-book', module: 'create' },
       { key: 'create-models', title: '模型管理', path: '/create/models', icon: 'icon-cloud', module: 'create' }
     ]

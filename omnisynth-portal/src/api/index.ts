@@ -9,7 +9,8 @@
  * 3. 登录成功后写入 JWT，后续请求自动携带 Authorization。
  */
 import type {
-  Agent, Announcement, ApprovalTask, AtomComponent, AuditLog, ChatSession, ComponentItem,
+  Agent, Announcement, ApprovalTask, AtomComponent, AuditLog, ChatMessage, ChatSession,
+  AgentPromptView, ChatSource, ComponentItem,
   HitlTask, KnowledgeBase, McpService, ModelItem, PermissionItem, Role, RoleKey,
   Tenant, User, WorkTask, Workflow, FlowNode, FlowEdge, FlowNodeKind, LifecycleStatus, Priority,
   MenuConfigItem,
@@ -19,7 +20,7 @@ import type {
   DispatchSaveProjectRequest, DispatchAddAgentRequest, DispatchCreateTaskRequest, DispatchRunResult,
   DispatchParsePayloadRequest, DispatchPayloadParseResult
 } from '@/types'
-import { ApiError, request, setToken } from './http'
+import { ApiError, request, setToken, sseUrl } from './http'
 
 /* ================================================================
  * 后端响应结构（仅本文件使用）
@@ -779,6 +780,32 @@ function toHitlTask(row: BackendHitl): HitlTask {
   }
 }
 
+function toMessage(m: {
+  id?: string
+  role: string
+  content: string
+  time: string
+  thinking?: string
+  tokens?: number
+  latencyMs?: number
+  feedback?: string
+  feedbackText?: string
+  sources?: ChatSource[]
+}): ChatMessage {
+  return {
+    id: m.id,
+    role: m.role === 'user' ? 'user' : 'assistant',
+    content: m.content,
+    time: m.time,
+    thinking: m.thinking || undefined,
+    tokens: m.tokens || 0,
+    latencyMs: m.latencyMs || 0,
+    feedback: (m.feedback === 'up' || m.feedback === 'down' ? m.feedback : '') as ChatMessage['feedback'],
+    feedbackText: m.feedbackText || undefined,
+    sources: m.sources || []
+  }
+}
+
 function toSession(row: {
   id: string
   agentId: string
@@ -786,7 +813,7 @@ function toSession(row: {
   title: string
   updatedAt: string
   status: string
-  messages: { role: string; content: string; time: string }[]
+  messages: Parameters<typeof toMessage>[0][]
 }): ChatSession {
   return {
     id: row.id,
@@ -797,7 +824,7 @@ function toSession(row: {
     status: row.status === '已结束' ? '已结束' : '进行中',
     messages: (row.messages || [])
       .filter(m => m.role === 'user' || m.role === 'assistant')
-      .map(m => ({ role: m.role as 'user' | 'assistant', content: m.content, time: m.time }))
+      .map(m => toMessage(m))
   }
 }
 
@@ -1429,6 +1456,12 @@ export const api = {
     return toSession(row)
   },
 
+  /** 单个会话详情：含历史消息（思考过程与引用来源均从后端回读） */
+  async sessionDetail(id: string): Promise<ChatSession> {
+    const row = await request<Parameters<typeof toSession>[0]>(`/v1/chat/sessions/${encodeURIComponent(id)}`)
+    return toSession(row)
+  },
+
   /** 发送消息并返回完整会话、Token 用量与真实耗时 */
   async chatReply(sessionId: string, content: string): Promise<ChatReplyResult> {
     const reply = await request<{
@@ -1464,6 +1497,36 @@ export const api = {
   /** 删除会话：级联删除消息 */
   async deleteSession(id: string): Promise<void> {
     await request(`/v1/chat/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
+  /** 消息反馈：点赞 / 点踩（可带原因），返回更新后的消息 */
+  async feedbackMessage(messageId: string, rating: 'up' | 'down', reason?: string): Promise<ChatMessage> {
+    const row = await request<Parameters<typeof toMessage>[0]>(
+      `/v1/chat/messages/${encodeURIComponent(messageId)}/feedback`,
+      { method: 'POST', body: { rating, reason } })
+    return toMessage(row)
+  },
+
+  /** 重新生成：以上一条用户提问为准覆盖该助手回答 */
+  async regenerateMessage(messageId: string): Promise<ChatMessage> {
+    const row = await request<Parameters<typeof toMessage>[0]>(
+      `/v1/chat/messages/${encodeURIComponent(messageId)}/regenerate`, { method: 'POST' }, 120000)
+    return toMessage(row)
+  },
+
+  /** 智能体提示词只读视图：对话页展示系统提示词与知识库绑定 */
+  async agentPrompt(agentId: string): Promise<AgentPromptView> {
+    return request<AgentPromptView>(`/v1/chat/agents/${encodeURIComponent(agentId)}/prompt`)
+  },
+
+  /** 会话附件上传：文本类文件抽取后作为用户消息进入上下文 */
+  async uploadChatAttachment(sessionId: string, file: File): Promise<ChatMessage> {
+    const form = new FormData()
+    form.append('file', file)
+    const row = await request<Parameters<typeof toMessage>[0]>(
+      `/v1/chat/sessions/${encodeURIComponent(sessionId)}/attachments`,
+      { method: 'POST', body: form }, 60000)
+    return toMessage(row)
   },
 
   /* ============ 模型 Token 计量与成本 ============ */
@@ -2125,5 +2188,280 @@ export const dispatchApi = {
       `/v1/dispatch/projects/${encodeURIComponent(projectId)}/node-bindings`,
       { method: 'PUT', body: { workflowId, bindings } }
     )
+  }
+}
+
+/* ==========================================================================
+ * 通用任务智能体接口分组（M2）
+ * --------------------------------------------------------------------------
+ * 后端前缀 /api/v1/tasks。任务 = 目标 → 计划（步骤 + 依赖）→ 执行 → 产物。
+ * 步骤流走 SSE：/v1/tasks/{id}/events（事件名 snapshot / task / step / done）。
+ * ========================================================================== */
+
+/** 任务计划中的单步：字段与后端 TaskPlan.PlanStep 一一对应 */
+export interface TaskPlanStep {
+  stepId: string
+  title: string
+  detail?: string | null
+  /** model / tool / knowledge / hitl / deliver */
+  stepType: string
+  toolName?: string | null
+  toolArgs?: Record<string, unknown> | null
+  modelRef?: string | null
+  prompt?: string | null
+  knowledgeIds?: string[] | null
+  dependsOn?: string[] | null
+  phase?: string | null
+  risky?: boolean
+  retries?: number
+}
+
+/** 任务步骤视图：计划静态信息 + 真实运行态合并后的结果 */
+export interface TaskStepView {
+  stepId: string
+  nodeId?: string | null
+  seq: number
+  title: string
+  detail?: string | null
+  stepType?: string | null
+  toolName?: string | null
+  dependsOn: string[]
+  phase?: string | null
+  risky: boolean
+  /** PENDING / RUNNING / SUCCESS / WAITING / FAILED / SKIPPED */
+  status: string
+  statusText: string
+  durationMs: number
+  retryCount: number
+  output?: string | null
+  errorMessage?: string | null
+  startedAt?: string | null
+  finishedAt?: string | null
+  /** 是否发生过降级（T-M2-09）：失败后换执行方式并成功 */
+  degraded?: boolean
+  /** 降级后的执行方式：model / knowledge / tool */
+  degradeType?: string | null
+  /** 降级原因（含原步骤失败原因） */
+  degradeReason?: string | null
+  /** 降级后是否成功 */
+  degradeSucceeded?: boolean
+  /** 本步产物清单（T-M2-10） */
+  artifacts?: TaskArtifactView[]
+}
+
+/** 任务产物视图（T-M2-10） */
+export interface TaskArtifactView {
+  stepId?: string | null
+  stepTitle?: string | null
+  fileName: string
+  path: string
+  size: number
+  downloadUrl?: string | null
+}
+
+/** 分支血缘视图（T-M2-12）：父任务详情里展示派生出的子任务 */
+export interface TaskBranchView {
+  taskId: string
+  title?: string | null
+  goal: string
+  status: string
+  statusText: string
+  /** 分叉点：子任务从父任务的第几步开始执行 */
+  branchFromSeq: number
+  startedAt?: string | null
+}
+
+/** 任务视图（列表与详情共用） */
+export interface TaskView {
+  id: string
+  goal: string
+  summary?: string | null
+  /** RUNNING / WAITING_HITL / SUCCESS / FAILED / CANCELLED */
+  status: string
+  statusText: string
+  /** DRAFT / CONFIRMED / EXECUTING */
+  planStatus: string
+  triggerType?: string | null
+  initiator?: string | null
+  progress: number
+  totalSteps: number
+  finishedSteps: number
+  taskMode: boolean
+  workspaceId?: string | null
+  parentExecutionId?: string | null
+  branchFromSeq: number
+  usedTokens: number
+  tokenBudget: number
+  maxSteps: number
+  timeoutSeconds: number
+  stopReason?: string | null
+  errorMessage?: string | null
+  startedAt?: string | null
+  finishedAt?: string | null
+  currentNodeLabel?: string | null
+  hitlStepId?: string | null
+  cancelRequested: boolean
+  steps: TaskStepView[]
+}
+
+/** 新建任务请求 */
+export interface CreateTaskRequest {
+  goal: string
+  workspaceId?: string | null
+  modelRef?: string | null
+  maxSteps?: number | null
+  tokenBudget?: number | null
+  timeoutSeconds?: number | null
+}
+
+/** 计划干预请求：UPDATE 改步骤 / REORDER 调顺序 / CONFIRM 确认 */
+export interface PlanEditRequest {
+  action: 'UPDATE' | 'REORDER' | 'CONFIRM'
+  steps?: TaskPlanStep[]
+  order?: string[]
+  comment?: string
+}
+
+/** 控制闸快照（T-M2-07）：步数 / Token / 超时三个维度的已用与上限 */
+export interface TaskBudgetView {
+  /** 步数上限 */
+  maxSteps: number
+  /** 待执行步数（已成功的不计） */
+  usedSteps: number
+  /** Token 预算上限 */
+  tokenBudget: number
+  /** 已消耗 Token */
+  usedTokens: number
+  /** 超时上限（秒） */
+  timeoutSeconds: number
+  /** 已运行秒数 */
+  elapsedSeconds: number
+  /** 是否已触顶 */
+  exhausted: boolean
+  /** 触顶原因（exhausted=true 时有值） */
+  exhaustedReason?: string | null
+}
+
+export const taskApi = {
+  /** 任务列表（mine 只看自己发起的） */
+  list(mine = true, limit = 50) {
+    return request<TaskView[]>(`/v1/tasks?mine=${mine}&limit=${limit}`)
+  },
+
+  /** 任务详情：主记录 + 计划 + 步骤执行态 */
+  detail(taskId: string) {
+    return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}`)
+  },
+
+  /** 新建任务：创建后立即自动规划，返回带计划的视图 */
+  create(body: CreateTaskRequest) {
+    return request<TaskView>('/v1/tasks', { method: 'POST', body })
+  },
+
+  /** 重新生成计划（会让计划回到 DRAFT，必须重新确认） */
+  replan(taskId: string, modelRef?: string | null) {
+    return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}/plan`, {
+      method: 'POST',
+      body: { modelRef: modelRef || null }
+    })
+  },
+
+  /** 计划干预：修改 / 重排 / 确认 */
+  editPlan(taskId: string, body: PlanEditRequest) {
+    return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}/plan/edit`, { method: 'POST', body })
+  },
+
+  /** 确认计划（快捷封装：等价于 editPlan 的 CONFIRM） */
+  confirmPlan(taskId: string, comment?: string) {
+    return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}/plan/edit`, {
+      method: 'POST',
+      body: { action: 'CONFIRM', comment }
+    })
+  },
+
+  /** 启动执行；fromSeq 可指定从第几步开始（断点续跑） */
+  start(taskId: string, fromSeq?: number | null) {
+    return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}/start`, {
+      method: 'POST',
+      body: { fromSeq: fromSeq ?? null }
+    })
+  },
+
+  /** 取消任务 */
+  cancel(taskId: string) {
+    return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}/cancel`, { method: 'POST' })
+  },
+
+  /** 步骤流 SSE 地址（EventSource 直接使用；Token 由 sseUrl 拼进查询参数） */
+  eventsUrl(taskId: string) {
+    return sseUrl(`/v1/tasks/${encodeURIComponent(taskId)}/events`)
+  },
+
+  /** 控制闸快照（T-M2-07）：实时额度，用于触顶前预警 */
+  budget(taskId: string) {
+    return request<TaskBudgetView>(`/v1/tasks/${encodeURIComponent(taskId)}/budget`)
+  },
+
+  /**
+   * 人工确认决策（T-M2-08）。
+   *
+   * @param approved true 通过并续跑；false 驳回并终止任务
+   * @param opinion  确认意见（可选，驳回时建议说明原因）
+   */
+  decideHitl(taskId: string, approved: boolean, opinion?: string) {
+    return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}/hitl`, {
+      method: 'POST',
+      body: { approved, opinion: opinion || '' }
+    })
+  },
+
+  /** 任务产物清单（T-M2-10）：按步骤汇总可下载产物 */
+  artifacts(taskId: string) {
+    return request<TaskArtifactView[]>(`/v1/tasks/${encodeURIComponent(taskId)}/artifacts`)
+  },
+
+  /** 产物下载地址（T-M2-10）：浏览器直接下载，无需走 request 封装 */
+  artifactDownloadUrl(taskId: string, path: string) {
+    return `/api/v1/tasks/${encodeURIComponent(taskId)}/artifacts/download?path=${encodeURIComponent(path)}`
+  },
+
+  /** 产物预览地址（T-M2-10）：内联返回内容，用于 iframe / 图片预览 */
+  artifactContentUrl(taskId: string, path: string) {
+    return `/api/v1/tasks/${encodeURIComponent(taskId)}/artifacts/content?path=${encodeURIComponent(path)}`
+  },
+
+  /**
+   * 一键交付（T-M2-10）。
+   *
+   * <p>内容为空时服务端自动取最后一步成功输出，前端「交付」按钮无需回传长文本。</p>
+   */
+  deliver(taskId: string, body: { fileName?: string | null; content?: string | null; contentFormat?: string | null }) {
+    return request<TaskArtifactView>(`/v1/tasks/${encodeURIComponent(taskId)}/deliver`, { method: 'POST', body })
+  },
+
+  /**
+   * 阶段重跑（T-M2-11）。
+   *
+   * <p>把目标阶段及其下游步骤回滚为待执行，任务回到「已确认」状态，
+   * 用户再点「开始执行」才真正烧 Token —— 避免误点立即重跑。</p>
+   *
+   * @param body.phase  按阶段名定位（如「资料收集」）
+   * @param body.stepId 按步骤 ID 精确定位（与 phase 二选一）
+   * @param body.reason 重跑原因（写入审计）
+   */
+  rerunStage(taskId: string, body: { phase?: string | null; stepId?: string | null; reason?: string | null }) {
+    return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}/rerun`, { method: 'POST', body })
+  },
+
+  /**
+   * 派生分支（T-M2-12）：从指定步骤处分叉出一个新任务，继承此前的计划与成果。
+   */
+  branch(taskId: string, body: { fromSeq?: number | null; title?: string | null }) {
+    return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}/branch`, { method: 'POST', body })
+  },
+
+  /** 分支血缘（T-M2-12）：本任务派生出的子任务列表 */
+  branches(taskId: string) {
+    return request<TaskBranchView[]>(`/v1/tasks/${encodeURIComponent(taskId)}/branches`)
   }
 }

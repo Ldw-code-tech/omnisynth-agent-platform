@@ -3,7 +3,6 @@ import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
-
 // 工程骨架由官方 create-vue 脚手架生成，此处仅补充业务所需配置：
 // 1. @ 别名指向 src；2. /api 代理一期后端网关；3. 构建产物输出 dist。
 export default defineConfig({
@@ -26,5 +25,16 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     chunkSizeWarningLimit: 1600,
+    rollupOptions: {
+      // mermaid 运行时单独产出固定文件名（mermaid-runtime.js），供对话渲染器运行时按需加载
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        'mermaid-runtime': fileURLToPath(new URL('./src/components/ai-chat/mermaid-runtime.ts', import.meta.url)),
+      },
+      output: {
+        entryFileNames: (chunk) =>
+          chunk.name === 'mermaid-runtime' ? 'assets/mermaid-runtime.js' : 'assets/[name]-[hash].js',
+      },
+    },
   },
 })

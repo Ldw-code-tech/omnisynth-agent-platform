@@ -60,12 +60,32 @@ public final class TaskDtos {
     public record TaskHitlDecision(boolean approved, String opinion) {
     }
 
-    /** 单步重跑请求（T-M2-11 任务编辑：重跑当前阶段） */
-    public record RerunStageRequest(String phase, String reason) {
+    /**
+     * 阶段重跑请求（T-M2-11）。
+     *
+     * <p>{@code phase} 与 {@code stepId} 二选一：按阶段名重跑更符合「重跑当前阶段」的
+     * 业务语义，按步骤 ID 重跑用于用户已经精确定位到某一步的场景。</p>
+     */
+    public record RerunStageRequest(String phase, String stepId, String reason) {
     }
 
     /** 派生分支请求（T-M2-12） */
     public record BranchTaskRequest(Integer fromSeq, String title) {
+    }
+
+    /**
+     * 分支血缘视图（T-M2-12）。
+     *
+     * <p>父任务详情里用这张表展示「这个任务派生了哪些分支、各自跑到哪一步」，
+     * {@code branchFromSeq} 就是分叉点，配合父任务的步骤列表即可还原血缘。</p>
+     */
+    public record BranchView(String taskId,
+                             String title,
+                             String goal,
+                             String status,
+                             String statusText,
+                             Integer branchFromSeq,
+                             String startedAt) {
     }
 
     /** 产物下载请求（T-M2-10） */
@@ -94,7 +114,14 @@ public final class TaskDtos {
                            String output,
                            String errorMessage,
                            String startedAt,
-                           String finishedAt) {
+                           String finishedAt,
+                           /* ---- T-M2-09 失败处理可见性 ---- */
+                           boolean degraded,
+                           String degradeType,
+                           String degradeReason,
+                           boolean degradeSucceeded,
+                           /* ---- T-M2-10 产物交付 ---- */
+                           List<ArtifactView> artifacts) {
     }
 
     /** 任务视图：任务列表与详情统一返回该结构 */
