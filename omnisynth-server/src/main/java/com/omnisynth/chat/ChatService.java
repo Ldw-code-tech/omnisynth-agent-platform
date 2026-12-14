@@ -185,7 +185,7 @@ public class ChatService {
         List<ModelDtos.ChatMessage> messages = composer.withImages(
                 List.of(new ModelDtos.ChatMessage("user", question)), composed.imageDataUrls(), vision);
         ModelDtos.ChatResult result = modelRouterService.chatMessages(
-                updated.getModelId(), systemPromptOf(updated), messages,
+                updated.getModelId(), systemPromptOf(updated), messages, question,
                 readList(updated.getKbIdsJson()), 5, null, null);
         ChatMessageEntity assistant = appendMessage(sessionId, "assistant", result.content(),
                 result.usage() == null ? 0 : result.usage().totalTokens(), result.latencyMs());
@@ -359,7 +359,7 @@ public class ChatService {
 
             // 真实逐 token 流式：上游增量直接转发给前端，不再整包取回后回放
             ModelDtos.ChatResult result = modelRouterService.streamChatMessages(
-                    updated.getModelId(), systemPromptOf(updated), messages,
+                    updated.getModelId(), systemPromptOf(updated), messages, question,
                     readList(updated.getKbIdsJson()), 5, null, null,
                     new LiteLlmClient.StreamHandler() {
                         @Override

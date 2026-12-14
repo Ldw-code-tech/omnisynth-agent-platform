@@ -92,7 +92,7 @@ public class DispatchExecutionService {
 
         dispatchService.markExecutionStarted(task.getId(), session.id());
         String content = buildRoleInput(task);
-        ChatDtos.ReplyView reply = chatService.send(session.id(), content);
+        ChatDtos.ReplyView reply = chatService.send(session.id(), new ChatDtos.SendRequest(content, null));
         String replyText = reply == null || reply.message() == null ? "" : reply.message().content();
         String evidence = write(Map.of(
                 "sessionId", session.id(),

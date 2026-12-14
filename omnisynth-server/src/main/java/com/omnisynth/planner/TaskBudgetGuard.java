@@ -191,9 +191,9 @@ public class TaskBudgetGuard {
                 .count();
     }
 
-    /** 已消耗 Token：直接读主记录累计值，缺失按 0 处理 */
+    /** 已消耗 Token：直接读主记录累计值 */
     public long usedTokens(ExecutionEntity task) {
-        return task.getUsedTokens() == null ? 0L : task.getUsedTokens();
+        return task.getUsedTokens();
     }
 
     /** 已运行秒数：以 started_at 为基准，未来时间按 0 处理避免负数 */
