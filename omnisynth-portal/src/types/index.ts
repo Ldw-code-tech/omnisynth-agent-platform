@@ -161,7 +161,23 @@ export interface KnowledgeBase {
   embeddingModel?: string
   status?: string
   hitRate?: number
+  /** ---- M17 追加：切分与向量配置 ---- */
+  chunkStrategy?: ChunkStrategy
+  chunkSize?: number
+  chunkOverlap?: number
+  vectorBackend?: 'memory' | 'milvus'
+  vectorCollection?: string
+  /** ---- M17 追加：数据分级与访问控制 ---- */
+  secretLevel?: '普通' | '内部' | '机密'
+  allowedDepartments?: string
+  allowedRoles?: string
+  retrieveCount?: number
+  hitCount?: number
+  lastRetrievedAt?: string
 }
+
+/** 切分策略（T-M17-09）：与后端 ChunkStrategies 编码一致 */
+export type ChunkStrategy = 'fixed' | 'heading' | 'semantic' | 'table'
 
 /** 外部大模型 */
 export interface ModelItem {
@@ -905,6 +921,130 @@ export interface KnowledgeDocView {
   uploadedAt: string
   /** 解析失败原因：仅在状态为「失败」时由后端返回 */
   errorMessage?: string
+  /** ---- M17 追加：来源、进度与版本 ---- */
+  sourceType?: 'upload' | 'url' | 'workspace' | 'datasource' | 'seed'
+  sourceUri?: string
+  progress?: number
+  parseCostMs?: number
+  versionNo?: number
+  chunkStrategy?: string
+  embeddingModel?: string
+  parsedAt?: string
+}
+
+/** 解析任务视图（T-M17-02）：进度轮询用 */
+export interface KnowledgeParseJob {
+  docId: string
+  kbId: string
+  fileName: string
+  status: string
+  stage: string
+  progress: number
+  costMs: number
+  errorMessage?: string
+  retryable: boolean
+  updatedAt: string
+}
+
+/** 切片预览条目（T-M17-09） */
+export interface ChunkPreviewItem {
+  seq: number
+  content: string
+  chars: number
+  pageFrom: number
+  pageTo: number
+  headingPath?: string
+}
+
+/** 切片预览响应 */
+export interface ChunkPreviewResult {
+  strategy: string
+  chunkSize: number
+  chunkOverlap: number
+  total: number
+  items: ChunkPreviewItem[]
+}
+
+/** 向量后端状态（T-M17-16） */
+export interface VectorBackendStatus {
+  backend: string
+  configured: string
+  milvusAvailable: boolean
+  milvusUrl: string
+  collectionPrefix: string
+  dimension: number
+  embeddingModel: string
+  embeddingMock: boolean
+  pendingSync: number
+  checkedAt: string
+}
+
+/** 运维动作结果：重建索引 / 存量迁移共用 */
+export interface KnowledgeMigrateResult {
+  kbId?: string
+  total: number
+  migrated: number
+  skipped: number
+  failed: number
+  embedded: number
+  dryRun: boolean
+  costMs: number
+  message: string
+}
+
+/** 统计看板条目 */
+export interface KnowledgeStatItem {
+  kbId: string
+  name: string
+  docs: number
+  chunks: number
+  retrieveCount: number
+  hitRate: number
+}
+
+/** 知识库统计看板（T-M17-24） */
+export interface KnowledgeStats {
+  kbCount: number
+  activeKbCount: number
+  docCount: number
+  chunkCount: number
+  processingCount: number
+  failedCount: number
+  retrieveCount: number
+  hitCount: number
+  hitRate: number
+  pendingVectorSync: number
+  mvCount: number
+  urlDocCount: number
+  workspaceDocCount: number
+  topKbs: KnowledgeStatItem[]
+}
+
+/** 数据源参数定义 */
+export interface KnowledgeSourceParam {
+  key: string
+  label: string
+  required: boolean
+  placeholder?: string
+  defaultValue?: string
+}
+
+/** 数据源适配器描述（T-M17-08） */
+export interface KnowledgeSource {
+  code: string
+  name: string
+  description: string
+  params: KnowledgeSourceParam[]
+  available: boolean
+}
+
+/** 数据源条目 */
+export interface KnowledgeSourceItem {
+  id: string
+  title: string
+  uri: string
+  mimeType?: string
+  updatedAt?: string
 }
 
 /** 检索命中片段：带引用来源（文档名 + 切片序号） */
@@ -916,6 +1056,15 @@ export interface KnowledgeHit {
   chunkNo: number
   similarity: number
   text: string
+  /** ---- M17 追加：溯源定位信息 ---- */
+  chunkId?: string
+  pageFrom?: number
+  pageTo?: number
+  headingPath?: string
+  charStart?: number
+  charEnd?: number
+  sourceUri?: string
+  sourceType?: string
 }
 
 /** 检索响应 */
@@ -926,6 +1075,13 @@ export interface KnowledgeRetrieveResult {
   costMs: number
   scannedChunks: number
   totalChunks: number
+  /** ---- M17 追加：测试台可观测信息 ---- */
+  backend?: string
+  keywordMode?: string
+  keywordWeight?: number
+  rerankApplied?: boolean
+  beforeRerank?: KnowledgeHit[]
+  engines?: string[]
 }
 
 /** MCP 工具定义 */

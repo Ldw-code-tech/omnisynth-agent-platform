@@ -201,6 +201,20 @@ public class OmniProperties {
         private int embeddingDim = 64;
         /** 是否启用启发式重排：按查询词覆盖率与来源标题命中调整排序 */
         private boolean rerankEnabled = true;
+        /** 重排时召回的候选倍数：候选数 = topK × 本值，保证重排有足够选择空间（T-M17-18） */
+        private int rerankCandidates = 3;
+        /** 默认切分策略（T-M17-09）：fixed / heading / semantic / table */
+        private String chunkStrategy = "fixed";
+        /** 混合检索权重：关键词路占比 0~1，其余给向量路（T-M17-17） */
+        private double keywordWeight = 0.4;
+        /** 向量后端（T-M17-16）：memory 走一期内存余弦检索，milvus 走外部向量库 */
+        private String vectorBackend = "memory";
+        /** Milvus 服务地址，例如 http://milvus.internal:19530；为空时自动降级为 memory */
+        private String milvusUrl = "";
+        /** Milvus collection 前缀：每个知识库一个 collection，避免跨库串数据 */
+        private String milvusCollectionPrefix = "omni_kb_";
+        /** Milvus 健康探测结果缓存秒数（T-M17-11） */
+        private int milvusHealthSeconds = 30;
 
         public boolean isVectorEnabled() {
             return vectorEnabled;
@@ -264,6 +278,62 @@ public class OmniProperties {
 
         public void setRerankEnabled(boolean rerankEnabled) {
             this.rerankEnabled = rerankEnabled;
+        }
+
+        public int getRerankCandidates() {
+            return rerankCandidates;
+        }
+
+        public void setRerankCandidates(int rerankCandidates) {
+            this.rerankCandidates = rerankCandidates;
+        }
+
+        public String getChunkStrategy() {
+            return chunkStrategy;
+        }
+
+        public void setChunkStrategy(String chunkStrategy) {
+            this.chunkStrategy = chunkStrategy;
+        }
+
+        public double getKeywordWeight() {
+            return keywordWeight;
+        }
+
+        public void setKeywordWeight(double keywordWeight) {
+            this.keywordWeight = keywordWeight;
+        }
+
+        public String getVectorBackend() {
+            return vectorBackend;
+        }
+
+        public void setVectorBackend(String vectorBackend) {
+            this.vectorBackend = vectorBackend;
+        }
+
+        public String getMilvusUrl() {
+            return milvusUrl;
+        }
+
+        public void setMilvusUrl(String milvusUrl) {
+            this.milvusUrl = milvusUrl;
+        }
+
+        public String getMilvusCollectionPrefix() {
+            return milvusCollectionPrefix;
+        }
+
+        public void setMilvusCollectionPrefix(String milvusCollectionPrefix) {
+            this.milvusCollectionPrefix = milvusCollectionPrefix;
+        }
+
+        public int getMilvusHealthSeconds() {
+            return milvusHealthSeconds;
+        }
+
+        public void setMilvusHealthSeconds(int milvusHealthSeconds) {
+            this.milvusHealthSeconds = milvusHealthSeconds;
         }
     }
 

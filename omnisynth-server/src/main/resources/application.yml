@@ -82,6 +82,21 @@ omnisynth:
     # 远程 Rerank 服务（如 LiteLLM /v1/rerank）；留空时使用内置启发式
     rerank-url: ${OMNI_KB_RERANK_URL:}
     rerank-model: ${OMNI_KB_RERANK_MODEL:bge-reranker-v2-m3}
+    # 重排候选倍数（T-M17-18）：先按 topK × N 多召回，再精排截断
+    rerank-candidates: ${OMNI_KB_RERANK_CANDIDATES:3}
+    # 默认切分策略（T-M17-09）：fixed / heading / semantic / table
+    chunk-strategy: ${OMNI_KB_CHUNK_STRATEGY:fixed}
+    # 混合检索关键词权重（T-M17-20）：0 纯向量，1 纯关键词
+    keyword-weight: ${OMNI_KB_KEYWORD_WEIGHT:0.4}
+    # 向量后端（T-M17-11）：memory 内置全量扫描 / milvus 外部向量库
+    vector-backend: ${OMNI_KB_VECTOR_BACKEND:memory}
+    milvus-url: ${OMNI_KB_MILVUS_URL:}
+    milvus-collection-prefix: ${OMNI_KB_MILVUS_PREFIX:omni_kb_}
+    # Milvus 健康探测缓存秒数，避免每次检索都探活
+    milvus-health-seconds: ${OMNI_KB_MILVUS_HEALTH_SECONDS:30}
+    # 扫描件 OCR 兜底服务（T-M17-05）：留空则扫描 PDF 仅提示无文本层
+    ocr-url: ${OMNI_KB_OCR_URL:}
+    ocr-lang: ${OMNI_KB_OCR_LANG:chi_sim+eng}
   # P2-C MCP 网关：限流、熔断、调用超时与准入控制
   mcp:
     call-timeout-ms: ${OMNI_MCP_TIMEOUT:8000}

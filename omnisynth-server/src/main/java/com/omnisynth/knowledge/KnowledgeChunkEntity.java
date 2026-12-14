@@ -57,4 +57,59 @@ public class KnowledgeChunkEntity {
      */
     @Column(columnDefinition = "TEXT")
     private String embedding;
+
+    /* ============================================================
+     * M17 扩展字段（T-M17-01）：向量/BM25 双字段 + 位置信息
+     * ============================================================ */
+
+    /**
+     * 外部向量库主键（T-M17-12）。
+     *
+     * <p>与 {@link #id} 保持一致即可对齐 Milvus 主键，此处单列是为了
+     * 未来更换向量库（pgvector / ES）时保留「MySQL 主键 ≠ 向量主键」的余地。</p>
+     */
+    @Column(length = 64)
+    private String vectorId;
+
+    /** 所属向量集合（每个知识库一个 collection），空表示尚未写入向量库 */
+    @Column(length = 120)
+    private String vectorCollection;
+
+    /** 是否已同步到外部向量库：false 表示待补偿（T-M17-12 补偿队列据此扫描） */
+    private boolean vectorSynced;
+
+    /** 向量维度，写入向量库时登记，检索时校验维度一致性 */
+    private int embeddingDim;
+
+    /** 词频总和：BM25 打分所需的切片长度归一化因子（T-M17-17） */
+    private int termCount;
+
+    /** 正文词项表（词 -> 词频 JSON），BM25 打分直接读取，避免每次重新分词 */
+    @Column(columnDefinition = "TEXT")
+    private String termFreqJson;
+
+    /** 起始页码（PDF/PPTX 等分页文档有效），1 开始；0 表示不适用 */
+    private int pageFrom;
+
+    /** 结束页码：跨页切片时大于起始页，便于前端定位原文位置（T-M17-19） */
+    private int pageTo;
+
+    /** 标题路径：按标题层级切分时记录「一级 > 二级 > 三级」，检索结果可展示上下文 */
+    @Column(length = 500)
+    private String headingPath;
+
+    /** 切片在原文中的起始字符偏移，用于「跳转原文位置」 */
+    private int charStart;
+
+    /** 切片在原文中的结束字符偏移 */
+    private int charEnd;
+
+    /**
+     * 向量化模型快照（T-M17-14 增量重建依据）。
+     *
+     * <p>与知识库当前 {@code embeddingModel} 不一致时，说明模型已更换，
+     * 该切片需要重新向量化；为空表示历史数据，同样需要补齐。</p>
+     */
+    @Column(length = 80)
+    private String embeddingModel;
 }

@@ -10,14 +10,10 @@ import lombok.Setter;
 import java.time.LocalDateTime;
 
 /**
- * 知识库（P2-B）。
+ * 知识库（P2-B / M17 扩展）。
  *
- * <p>一个知识库对应一类业务知识资产，例如「会议管理制度库」「合同模板与条款库」。
- * 知识库自身只保存元数据与统计口径，文档与切片分别落在
- * {@link KnowledgeDocEntity} 与 {@link KnowledgeChunkEntity}。</p>
- *
- * <p>数据分级：可见性（公开 / 内部 / 机密）决定检索权限，
- * 机密库的检索行为会被强制记录审计。</p>
+ * <p>一个知识库对应一个检索域：文档、切片、向量集合都挂在库下。
+ * M17 只做「存量表加字段」，不新建知识库表，保证一期数据平滑升级。</p>
  */
 @Getter
 @Setter
@@ -35,50 +31,83 @@ public class KnowledgeBaseEntity {
     @Column(length = 500)
     private String description;
 
-    /** 负责人（账号姓名），新建时默认为当前操作人 */
     @Column(length = 40)
     private String owner;
 
-    /** 归属部门，用于权限与检索范围展示 */
     @Column(length = 60)
     private String department;
 
-    /** 数据分级：公开 / 内部 / 机密 */
-    @Column(nullable = false, length = 8)
+    /** 可见性：公开 / 内部 / 机密 */
+    @Column(length = 8)
     private String visibility = "内部";
 
-    /** 检索方式：混合检索 / 向量检索 / 关键词检索 */
-    @Column(nullable = false, length = 16)
+    /** 检索方式：关键词检索 / 向量检索 / 混合检索 */
+    @Column(length = 16)
     private String retrieval = "混合检索";
 
-    /** 向量化模型；为空表示仅使用关键词检索 */
     @Column(length = 80)
     private String embeddingModel = "text-embedding-v3";
 
-    /** 文档数量（上传成功即累计） */
     private int docs;
 
-    /** 切片数量（文档入库后按窗口切分） */
     private int chunks;
 
-    /** 是否已完成向量化：演示环境按 embeddingModel 与切片数量推导 */
-    @Column(nullable = false)
     private boolean vectorized;
 
-    /** 绑定智能体数量：引擎中使用该知识库的流程数，演示环境为静态值 */
     private int boundAgents;
 
-    /** 命中率（百分比）：检索测试与引擎调用后按命中次数加权，初始为 0 */
     private double hitRate;
 
-    /** 启用 / 停用：停用后不可被检索 */
-    @Column(nullable = false, length = 8)
+    @Column(length = 8)
     private String status = "启用";
 
-    @Column(length = 40)
+    @Column(length = 32)
     private String tenantId = "t-1";
 
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;
+
+    /* ============================================================
+     * M17 扩展字段（T-M17-01 / T-M17-09 / T-M17-20）：均可空，存量零迁移
+     * ============================================================ */
+
+    /** 默认切分策略（T-M17-09）：fixed / heading / semantic / table */
+    @Column(length = 20)
+    private String chunkStrategy;
+
+    /** 默认切分窗口大小（字符），为空取全局配置 */
+    private Integer chunkSize;
+
+    /** 默认切分重叠字符数，为空取全局配置 */
+    private Integer chunkOverlap;
+
+    /** 向量后端覆盖（T-M17-16）：为空跟随全局配置；milvus / memory 二选一 */
+    @Column(length = 20)
+    private String vectorBackend;
+
+    /** 向量集合名（T-M17-11）：入库时一次性生成并固定，避免改名后向量失联 */
+    @Column(length = 120)
+    private String vectorCollection;
+
+    /** 机密等级（T-M17-20）：普通 / 机密 / 绝密；与可见性配合做库级权限 */
+    @Column(length = 12)
+    private String secretLevel = "普通";
+
+    /** 授权部门列表（逗号分隔，T-M17-20）：为空表示不限部门 */
+    @Column(length = 500)
+    private String allowedDepartments;
+
+    /** 授权角色列表（逗号分隔，T-M17-20）：为空表示不限角色 */
+    @Column(length = 200)
+    private String allowedRoles;
+
+    /** 最近一次检索时间：统计看板「检索次数」与「活跃知识库」依据 */
+    private LocalDateTime lastRetrievedAt;
+
+    /** 累计检索次数（T-M17-24 统计看板） */
+    private long retrieveCount;
+
+    /** 累计命中次数（至少召回 1 条即计为命中），用于计算命中率 */
+    private long hitCount;
 }

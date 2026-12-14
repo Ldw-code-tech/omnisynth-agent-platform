@@ -5,8 +5,10 @@
  * 调用方通过 runtimeAvailable() 判断后端连通性，不可用时展示空态或操作提示，不伪造数据。
  */
 import type {
-  ExecutionReplayView, ExecutionView, FlowEdge, FlowNode, HitlView, KnowledgeBase, KnowledgeDocView,
-  KnowledgeRetrieveResult, McpHealthResult, McpInvokeResult, McpService, McpStats, McpToolView,
+  ChunkPreviewResult, ExecutionReplayView, ExecutionView, FlowEdge, FlowNode, HitlView, KnowledgeBase,
+  KnowledgeDocView, KnowledgeMigrateResult, KnowledgeParseJob, KnowledgeRetrieveResult, KnowledgeSource,
+  KnowledgeSourceItem, KnowledgeStats, VectorBackendStatus,
+  McpHealthResult, McpInvokeResult, McpService, McpStats, McpToolView,
   CustomModelPayload, ModelChatResult, ModelConnectionResult, ModelItem, ModelPingResult, ModelStats,
   RankingItem, RuntimeLoginResult, WorkflowCard, WorkflowDetail
 } from '@/types'
@@ -188,8 +190,148 @@ export const runtime = {
   },
 
   /** 检索测试：返回带引用来源的命中片段 */
-  retrieveKnowledge(payload: { query: string; kbIds?: string[]; topK?: number }) {
+  retrieveKnowledge(payload: {
+    query: string
+    kbIds?: string[]
+    topK?: number
+    /** M17 测试台参数：关键词权重、是否重排、重排前后对比、是否启用向量 */
+    keywordWeight?: number
+    rerankEnabled?: boolean
+    compareRerank?: boolean
+    includeVector?: boolean
+  }) {
     return request<KnowledgeRetrieveResult>('/v1/knowledge-bases/retrieve', { method: 'POST', body: payload })
+  },
+
+  /* ============ M17 知识库全功能补齐 ============ */
+
+  /** 更新知识库配置（检索方式、切分参数、密级与访问白名单） */
+  updateKnowledgeBase(id: string, payload: Record<string, unknown>) {
+    return request<KnowledgeBase>(`/v1/knowledge-bases/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: payload
+    })
+  },
+
+  /** 上传文件（multipart）：PDF / Office / HTML / 文本，服务端按扩展名路由解析器 */
+  uploadKnowledgeFile(
+    kbId: string,
+    file: File,
+    options?: { chunkStrategy?: string; chunkSize?: number; chunkOverlap?: number }
+  ) {
+    const form = new FormData()
+    form.append('file', file)
+    if (options?.chunkStrategy) form.append('chunkStrategy', options.chunkStrategy)
+    // 切片长度与重叠允许为 0（表格切分），因此用 undefined 判断而非真假值
+    if (options?.chunkSize !== undefined) form.append('chunkSize', String(options.chunkSize))
+    if (options?.chunkOverlap !== undefined) form.append('chunkOverlap', String(options.chunkOverlap))
+    return request<KnowledgeDocView>(`/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents/upload`, {
+      method: 'POST',
+      body: form
+    })
+  },
+
+  /** 网页抓取入库 */
+  uploadKnowledgeUrl(kbId: string, payload: { url: string; title?: string; maxChars?: number; chunkStrategy?: string }) {
+    return request<KnowledgeDocView>(`/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents/url`, {
+      method: 'POST',
+      body: payload
+    })
+  },
+
+  /** 工作空间文件接入 */
+  uploadKnowledgeWorkspace(
+    kbId: string,
+    payload: { path: string; chunkStrategy?: string; chunkSize?: number; chunkOverlap?: number }
+  ) {
+    return request<KnowledgeDocView>(`/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents/workspace`, {
+      method: 'POST',
+      body: payload
+    })
+  },
+
+  /** 第三方数据源接入：itemUri 为 listKnowledgeSourceItems 返回条目的 uri */
+  uploadKnowledgeDatasource(
+    kbId: string,
+    payload: { sourceCode: string; itemUri?: string; params: Record<string, string>; chunkStrategy?: string }
+  ) {
+    return request<KnowledgeDocView>(`/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents/datasource`, {
+      method: 'POST',
+      body: payload
+    })
+  },
+
+  /** 删除文档（同步清理向量） */
+  deleteKnowledgeDoc(kbId: string, docId: string) {
+    return request<void>(
+      `/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(docId)}`,
+      { method: 'DELETE' }
+    )
+  },
+
+  /** 重试解析失败的文档 */
+  retryKnowledgeDoc(kbId: string, docId: string) {
+    return request<KnowledgeDocView>(
+      `/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(docId)}/retry`,
+      { method: 'POST' }
+    )
+  },
+
+  /** 解析任务列表：仅返回未完成文档，用于进度轮询 */
+  listKnowledgeParseJobs(kbId: string) {
+    return request<KnowledgeParseJob[]>(`/v1/knowledge-bases/${encodeURIComponent(kbId)}/parse-jobs`)
+  },
+
+  /** 切分预览：上传前先看切片效果 */
+  previewKnowledgeChunks(payload: {
+    content: string
+    strategy?: string
+    chunkSize?: number
+    chunkOverlap?: number
+    limit?: number
+  }) {
+    return request<ChunkPreviewResult>('/v1/knowledge-bases/chunk-preview', { method: 'POST', body: payload })
+  },
+
+  /** 数据源适配器清单 */
+  listKnowledgeSources() {
+    return request<KnowledgeSource[]>('/v1/knowledge-bases/sources')
+  },
+
+  /** 数据源条目列表 */
+  listKnowledgeSourceItems(code: string, params?: Record<string, string>) {
+    const query = params ? `?${new URLSearchParams(params).toString()}` : ''
+    return request<KnowledgeSourceItem[]>(
+      `/v1/knowledge-bases/sources/${encodeURIComponent(code)}/items${query}`
+    )
+  },
+
+  /** 支持的文件类型 */
+  listKnowledgeFileTypes() {
+    return request<string[]>('/v1/knowledge-bases/file-types')
+  },
+
+  /** 重建索引：docId 为空表示整库 */
+  reindexKnowledge(kbId: string, payload?: { docId?: string; dryRun?: boolean }) {
+    return request<KnowledgeMigrateResult>(`/v1/knowledge-bases/${encodeURIComponent(kbId)}/reindex`, {
+      method: 'POST',
+      body: payload ?? {}
+    })
+  },
+
+  /** 存量向量迁移 */
+  migrateKnowledgeVectors(payload?: { kbId?: string; batchSize?: number; dryRun?: boolean }) {
+    return request<KnowledgeMigrateResult>('/v1/knowledge-bases/migrate', { method: 'POST', body: payload ?? {} })
+  },
+
+  /** 统计看板 */
+  getKnowledgeStats() {
+    return request<KnowledgeStats>('/v1/knowledge-bases/stats')
+  },
+
+  /** 向量后端状态 */
+  getKnowledgeVectorStatus() {
+    return request<VectorBackendStatus>('/v1/knowledge-bases/vector-status')
   },
 
   /* ============ P2-C MCP 网关 ============ */
