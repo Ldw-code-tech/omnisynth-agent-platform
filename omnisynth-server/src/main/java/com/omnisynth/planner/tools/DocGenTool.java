@@ -111,9 +111,19 @@ public class DocGenTool implements BuiltinTool {
         }
 
         String prev = ctx.variable("prevOutput");
+        // 模型常把 content 直接写成 {{prev}}，而工具参数替换发生在调用工具之前
+        // （执行器只替换模型步骤的提示词），这里必须自己展开一次，
+        // 否则每个章节都会原样输出 6 个 "{{prev}}" 字面量。
+        for (String[] entry : entries) {
+            if (entry[1] != null) {
+                entry[1] = expand(entry[1], prev).strip();
+            }
+        }
+        boolean allPlaceholder = !entries.isEmpty() && entries.stream()
+                .allMatch(entry -> entry[1] == null || prev.strip().equals(entry[1]));
         if (!hasBody && !entries.isEmpty() && prev != null && !prev.isBlank()) {
-            // 模型只给了章节标题没给正文：把上游内容按章节切分填充，
-            // 否则产出的「文档」通篇只有标题，用户拿到手无法使用。
+            // 模型只给了章节标题没给正文（或每章都只写了 {{prev}}）：
+            // 把上游内容按章节切分填充，否则产出的「文档」通篇只有标题，用户拿到手无法使用。
             // 上游本身往往就是一篇 Markdown（自带一级标题与章节），原样塞进来会出现
             // 「# 新标题 → # 上游标题」的重复一级标题和层级嵌套，因此切块前先整体降级标题。
             List<String> blocks = new java.util.ArrayList<>();
@@ -126,13 +136,20 @@ public class DocGenTool implements BuiltinTool {
             int cursor = 0;
             for (String[] entry : entries) {
                 md.append("## ").append(entry[0]).append("\n\n");
+                if (!allPlaceholder) {
+                    // 该章自己有正文（非占位符）：只补它缺失的部分，不重复塞上游内容
+                    if (entry[1] != null) {
+                        md.append(demoteHeadings(entry[1])).append("\n\n");
+                    }
+                    continue;
+                }
                 int to = Math.min(cursor + per, blocks.size());
                 while (cursor < to) {
                     md.append(blocks.get(cursor++)).append("\n\n");
                 }
             }
             // 上游内容比章节多时，剩余部分并入最后一章，避免丢内容
-            while (cursor < blocks.size()) {
+            while (allPlaceholder && cursor < blocks.size()) {
                 md.append(blocks.get(cursor++)).append("\n\n");
             }
             return finish(md);
@@ -152,7 +169,7 @@ public class DocGenTool implements BuiltinTool {
                 md.append("## ").append(entry[0]).append("\n\n");
             }
             if (entry[1] != null) {
-                md.append(entry[1]).append("\n\n");
+                md.append(demoteHeadings(entry[1])).append("\n\n");
             }
         }
         if (entries.isEmpty() || !hasBody) {
@@ -163,6 +180,20 @@ public class DocGenTool implements BuiltinTool {
             }
         }
         return finish(md);
+    }
+
+    /**
+     * 展开模型常用的占位符（{{prev}} 与 $prev）。
+     *
+     * @param text 章节正文原文
+     * @param prev 上游步骤输出
+     */
+    private static String expand(String text, String prev) {
+        if (text == null) {
+            return "";
+        }
+        String upstream = prev == null ? "" : prev;
+        return text.replace("{{prev}}", upstream).replace("$prev", upstream);
     }
 
     /**
@@ -217,12 +248,18 @@ public class DocGenTool implements BuiltinTool {
     private String resolveFileName(Map<String, Object> args, ToolContext ctx) {
         String given = FileTools.str(args, "fileName");
         if (given.isBlank()) {
+            // 缺省直接用文档标题命名：产物清单里「s3-25b63ecdaddbe.md」这类名字对用户毫无意义，
+            // 而 doc_gen 已经拿到了人类可读的标题。步骤 ID 只作为区分同任务多份文档的后缀。
             String base = ctx.stepId() == null || ctx.stepId().isBlank()
-                    ? "doc" : ctx.stepId().replaceAll("[^a-zA-Z0-9_-]", "");
-            if (base.isBlank()) {
-                base = "doc";
+                    ? "" : ctx.stepId().replaceAll("[^a-zA-Z0-9_-]", "");
+            String title = FileTools.str(args, "title").replaceAll("[\\\\/:*?\"<>|\\s]+", "");
+            if (title.isBlank()) {
+                given = (base.isBlank() ? "doc" : base) + "-" + Long.toHexString(System.nanoTime());
+            } else if (base.isBlank()) {
+                given = title;
+            } else {
+                given = title + "-" + base;
             }
-            given = base + "-" + Long.toHexString(System.nanoTime());
         }
         return given.toLowerCase().endsWith(".md") ? given : given + ".md";
     }
