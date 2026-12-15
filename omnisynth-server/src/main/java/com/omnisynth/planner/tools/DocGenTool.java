@@ -113,9 +113,11 @@ public class DocGenTool implements BuiltinTool {
         String prev = ctx.variable("prevOutput");
         if (!hasBody && !entries.isEmpty() && prev != null && !prev.isBlank()) {
             // 模型只给了章节标题没给正文：把上游内容按章节切分填充，
-            // 否则产出的「文档」通篇只有标题，用户拿到手无法使用
+            // 否则产出的「文档」通篇只有标题，用户拿到手无法使用。
+            // 上游本身往往就是一篇 Markdown（自带一级标题与章节），原样塞进来会出现
+            // 「# 新标题 → # 上游标题」的重复一级标题和层级嵌套，因此切块前先整体降级标题。
             List<String> blocks = new java.util.ArrayList<>();
-            for (String block : prev.strip().split("\\n\\s*\\n")) {
+            for (String block : demoteHeadings(prev.strip()).split("\\n\\s*\\n")) {
                 if (!block.isBlank()) {
                     blocks.add(block.strip());
                 }
@@ -155,12 +157,52 @@ public class DocGenTool implements BuiltinTool {
         }
         if (entries.isEmpty() || !hasBody) {
             if (prev != null && !prev.isBlank()) {
-                md.append("## 主要内容\n\n").append(prev.strip()).append("\n\n");
+                md.append("## 主要内容\n\n").append(demoteHeadings(prev.strip())).append("\n\n");
             } else if (entries.isEmpty()) {
                 md.append("_（本次任务未产出可汇总的正文内容）_\n\n");
             }
         }
         return finish(md);
+    }
+
+    /**
+     * 把上游 Markdown 的标题整体降三级（# → ###、## → ####）。
+     *
+     * <p>本工具生成的文档用 {@code #} 作文档标题、{@code ##} 作章节标题；
+     * 上游内容若原样嵌入，它自己的一级/二级标题会与本工具的两级标题平级，
+     * 渲染出来就是「同一个文档里出现多个一级标题 + 章节里套章节」。
+     * 降三级后：上游 # 落在章节（##）之下、上游 ## 落在 ####，
+     * 内容结构得以保留，同时不会与本文档的标题层级打架。代码块内的 # 不动。</p>
+     */
+    private static String demoteHeadings(String text) {
+        if (text == null || text.isBlank()) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder(text.length() + 32);
+        boolean inFence = false;
+        for (String line : text.split("\n", -1)) {
+            String trimmed = line.stripLeading();
+            if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+                inFence = !inFence;
+                out.append(line).append('\n');
+                continue;
+            }
+            if (!inFence && trimmed.startsWith("#")) {
+                int hashes = 0;
+                while (hashes < trimmed.length() && trimmed.charAt(hashes) == '#') {
+                    hashes++;
+                }
+                // 只处理 1~4 级标题：再深的结构降级后已无意义，保持原样更易读
+                boolean heading = hashes <= 4
+                        && (hashes == trimmed.length() || Character.isWhitespace(trimmed.charAt(hashes)));
+                if (heading) {
+                    out.append("#".repeat(hashes + 3)).append(trimmed.substring(hashes)).append('\n');
+                    continue;
+                }
+            }
+            out.append(line).append('\n');
+        }
+        return out.toString();
     }
 
     /** 统一收尾：裁掉尾部空白并按上限截断 */
