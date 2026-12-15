@@ -5,14 +5,14 @@
     <div v-else-if="!agent" class="panel empty-box">
       <icon-info-circle :size="24" />
       <div class="mt8">未找到该智能体，可能已被删除或当前角色无权限。</div>
-      <a-link class="mt8" @click="router.push('/create/agents')">返回智能体创建</a-link>
+      <a-link class="mt8" @click="router.push('/create')">返回创建中心</a-link>
     </div>
 
     <template v-else-if="agent">
       <!-- 头部：名称、版本、状态与发布动作 -->
       <div class="page-head">
         <div class="head-left">
-          <a-button size="small" @click="router.push('/create/agents')">
+          <a-button size="small" @click="router.push('/create')">
             <template #icon><icon-left /></template>
           </a-button>
           <div>

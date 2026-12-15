@@ -558,6 +558,9 @@ function isActive(menu: MenuItem) {
   return route.path.startsWith(menu.path)
 }
 
+/** 分组首页本身就是业务页面（而非纯容器）的菜单项：点击一级菜单应直接进入该页面 */
+const LANDING_GROUPS = new Set(['create', 'developer'])
+
 /** 点击一级菜单：有子菜单时先切换展开状态并进入分组首页，否则直接路由跳转 */
 function onMenuClick(menu: MenuItem) {
   if (menu.children?.length) {
@@ -565,8 +568,11 @@ function onMenuClick(menu: MenuItem) {
     const idx = openGroups.value.indexOf(menu.key)
     if (idx >= 0) openGroups.value.splice(idx, 1)
     else openGroups.value.push(menu.key)
-    // 仅当当前路由不在该分组下时才跳转分组首页，避免重复点击造成页面刷新
-    if (!route.path.startsWith(menu.path)) router.push(menu.path)
+    // 落地型分组的首页是真实页面，点击一级菜单直接进入；
+    // 其余分组首页只是容器，仅在当前不在该分组下时才跳转，避免打断用户
+    if (LANDING_GROUPS.has(menu.key) ? route.path !== menu.path : !route.path.startsWith(menu.path)) {
+      router.push(menu.path)
+    }
     return
   }
   router.push(menu.path)

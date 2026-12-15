@@ -53,8 +53,10 @@ const routes: RouteRecordRaw[] = [
       { path: 'dispatch/:id/task/:taskId', name: 'dispatch-task', component: () => import('@/views/dispatch/DispatchTaskView.vue'), meta: { title: '调度任务详情', module: 'dispatch' } },
       { path: 'dispatch/:id/workflow/:workflowId', name: 'dispatch-workflow-bind', component: () => import('@/views/dispatch/DispatchWorkflowBindView.vue'), meta: { title: '工作流节点绑定', module: 'dispatch' } },
 
-      { path: 'create', redirect: '/create/agents' },
-      { path: 'create/agents', name: 'create-agents', component: () => import('@/views/create/AgentListView.vue'), meta: { title: '智能体创建', module: 'create' } },
+      // 智能体创建是创建中心的落地页，直接挂在 /create 上，不再单独占一个子菜单
+      { path: 'create', name: 'create-agents', component: () => import('@/views/create/AgentListView.vue'), meta: { title: '创建中心', module: 'create' } },
+      // 历史路径兼容：旧书签与外部链接仍可访问
+      { path: 'create/agents', redirect: '/create' },
       { path: 'create/workbench/:id', name: 'workbench', component: () => import('@/views/create/WorkbenchView.vue'), meta: { title: '智能体工作台', module: 'create' } },
       { path: 'create/workflows', name: 'workflows', component: () => import('@/views/create/WorkflowListView.vue'), meta: { title: '工作流编排', module: 'create' } },
       { path: 'create/workflows/:id', name: 'workflow-editor', component: () => import('@/views/create/WorkflowEditorView.vue'), meta: { title: '流程编辑器', module: 'create' } },
