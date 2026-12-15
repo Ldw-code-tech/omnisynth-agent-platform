@@ -135,7 +135,22 @@ export async function openStream(
     throw new ApiError(response.status, message)
   }
 
-  const reader = response.body.getReader()
+  try {
+    await readFrames(response.body, onEvent)
+  } catch (error) {
+    // 用户主动停止：原样抛出 AbortError，由调用方展示「已停止生成」
+    if ((error as Error).name === 'AbortError') throw error
+    // 其余错误统一包装，避免页面只看到浏览器原始的 network error
+    throw new ApiError(0, `流式连接中断：${(error as Error).message || '网络异常'}`)
+  }
+}
+
+/** 按 SSE 帧格式逐行解析响应流，空行作为一帧结束 */
+async function readFrames(
+  stream: ReadableStream<Uint8Array>,
+  onEvent: (event: string, data: Record<string, unknown>) => void
+): Promise<void> {
+  const reader = stream.getReader()
   const decoder = new TextDecoder('utf-8')
   let buffer = ''
   let eventName = ''
@@ -153,18 +168,22 @@ export async function openStream(
     eventName = ''
     dataLines = []
   }
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    let idx: number
-    while ((idx = buffer.indexOf('\n')) >= 0) {
-      const line = buffer.slice(0, idx).replace(/\r$/, '')
-      buffer = buffer.slice(idx + 1)
-      if (line === '') { flush(); continue }
-      if (line.startsWith('event:')) eventName = line.slice(6).trim()
-      else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let idx: number
+      while ((idx = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, idx).replace(/\r$/, '')
+        buffer = buffer.slice(idx + 1)
+        if (line === '') { flush(); continue }
+        if (line.startsWith('event:')) eventName = line.slice(6).trim()
+        else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
+      }
     }
+    flush()
+  } finally {
+    reader.cancel().catch(() => { /* 流已关闭 */ })
   }
-  flush()
 }

@@ -457,25 +457,34 @@ async function send() {
   // 只发附件时，用补位指令作为本轮提问内容，保证模型有稳定的用户意图
   const question = text
     || `请阅读我上传的附件，并回答：${files.map(f => f.name).join('、')} 中有什么需要关注的信息？`
+  // 正文气泡由具体分支自行追加，这里持有引用以便异常时兜底收尾
+  let assistantMsg: ChatMessage | null = null
   try {
     if (props.sendHandler) {
-      await sendExternal(question, files)
-      return
+      assistantMsg = await sendExternal(question, files)
+    } else {
+      assistantMsg = await sendToSession(question, text, files)
     }
-    await sendToSession(question, text, files)
   } catch (e) {
     const aborted = e instanceof DOMException && e.name === 'AbortError'
     if (aborted) {
       antMessage.info('已停止生成')
     } else {
-      messages.value.push({
-        role: 'assistant',
-        content: `（系统提示）本次请求失败：${errorText(e)}`,
-        time: new Date().toISOString()
-      })
-      antMessage.error(`回复失败：${errorText(e)}`)
+      const brief = errorText(e)
+      if (assistantMsg && !assistantMsg.content) {
+        // 已输出部分内容就保留，只在完全没内容时给出明确失败提示
+        assistantMsg.content = `（系统提示）本次请求失败：${brief}`
+      } else if (!assistantMsg) {
+        messages.value.push({
+          role: 'assistant',
+          content: `（系统提示）本次请求失败：${brief}`,
+          time: new Date().toISOString()
+        })
+      }
+      antMessage.error(`回复失败：${brief}`)
     }
   } finally {
+    if (assistantMsg) assistantMsg.streaming = false
     controller = null
     sending.value = false
     localSending = false
@@ -525,6 +534,7 @@ async function sendExternal(question: string, files: File[]) {
     streamMsg.streaming = false
     scrollToBottom()
   }
+  return streamMsg
 }
 
 /** 平台会话模式：附件先入上下文，再走 SSE 流式对话 */
@@ -574,23 +584,8 @@ async function sendToSession(question: string, rawText: string, files: File[]) {
 
   controller = new AbortController()
   const current = props.agent
-  await openStream('/v1/chat/stream', {
-    sessionId: sid,
-    agentId: current?.id,
-    agentName: agentName.value,
-    modelId: current?.modelId,
-    content: question,
-    // 多模态片段：仅携带可序列化字段（本地预览 URL 不带出去）
-    parts: parts.map(p => ({
-      type: p.type,
-      text: p.text ?? null,
-      url: p.url ?? null,
-      name: p.name ?? null,
-      mimeType: p.mimeType ?? null,
-      size: p.size ?? null,
-      workspacePath: p.workspacePath ?? null
-    }))
-  }, (event, data) => {
+  /** 业务事件统一走这里处理，异常先记录再抛出，避免外层拿不到真正原因 */
+  function applyEvent(event: string, data: Record<string, any>) {
     const piece = String(data.text ?? '')
     if (event === 'thinking') {
       streamMsg.thinking = (streamMsg.thinking || '') + piece
@@ -609,12 +604,34 @@ async function sendToSession(question: string, rawText: string, files: File[]) {
       lastTokens.value = streamMsg.tokens || 0
       lastLatency.value = streamMsg.latencyMs || 0
       if (data.sessionId) activeSessionId.value = String(data.sessionId)
-    } else if (event === 'error') {
-      throw new Error(String(data.message ?? '回复失败'))
     }
-  }, controller.signal)
-  streamMsg.streaming = false
+  }
+
+  try {
+    await openStream('/v1/chat/stream', {
+      sessionId: sid,
+      agentId: current?.id,
+      agentName: agentName.value,
+      modelId: current?.modelId,
+      content: question,
+      // 多模态片段：仅携带可序列化字段（本地预览 URL 不带出去）
+      parts: parts.map(p => ({
+        type: p.type,
+        text: p.text ?? null,
+        url: p.url ?? null,
+        name: p.name ?? null,
+        mimeType: p.mimeType ?? null,
+        size: p.size ?? null,
+        workspacePath: p.workspacePath ?? null
+      }))
+    }, applyEvent, controller.signal)
+  } finally {
+    // 无论是正常结束、用户停止还是网络异常，都要结束这条气泡的流式态，
+    // 否则会一直显示「正在思考…」，看起来像没有输出
+    streamMsg.streaming = false
+  }
   await refreshSessions()
+  return streamMsg
 }
 
 /** 停止生成：中断 fetch 流，已输出的内容保留 */
