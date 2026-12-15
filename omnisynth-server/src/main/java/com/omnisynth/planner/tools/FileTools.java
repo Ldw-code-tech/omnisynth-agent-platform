@@ -29,6 +29,9 @@ public final class FileTools {
     /** 读取时单次返回的最大字符数：避免把超大文件整段塞进模型上下文烧光 Token 预算 */
     private static final int MAX_READ_CHARS = 20_000;
 
+    /** 读取结果的头部摘要格式：路径与字节数，正文在其后 */
+    private static final String READ_HEADER_PREFIX = "已读取 ";
+
     /** 读文件工具 */
     @Component
     public static class FileReadTool implements BuiltinTool {
@@ -63,7 +66,7 @@ public final class FileTools {
                 String text = new String(content.data(), StandardCharsets.UTF_8);
                 boolean truncated = text.length() > MAX_READ_CHARS;
                 String body = truncated ? text.substring(0, MAX_READ_CHARS) : text;
-                String summary = "已读取 " + content.path() + "（" + content.sizeBytes() + " 字节"
+                String summary = READ_HEADER_PREFIX + content.path() + "（" + content.sizeBytes() + " 字节"
                         + (truncated ? "，超过 " + MAX_READ_CHARS + " 字符已截断" : "") + "）\n" + body;
                 return ToolResult.of(summary, java.util.List.of(),
                         Map.of("path", content.path(), "size", content.sizeBytes(), "truncated", truncated));
@@ -121,6 +124,11 @@ public final class FileTools {
                 } catch (BizException ignored) {
                     // 源文件不存在（可能是上一步降级没真正落盘）：保留摘要文本，走正常写入
                 }
+            } else {
+                // 「文件搬运」场景：上一步是 file_read，输出形如
+                // 「已读取 /a.md（8755 字节）\n<正文>」。整段写下去会在目标文件开头多出这行摘要，
+                // 下游再归档就会一层层叠加，因此剥掉头部只保留正文。
+                content = stripReadHeader(content);
             }
             if (content.isBlank()) {
                 throw ToolException.fatal("file_write 缺少参数 content，且没有可用的上一步输出");
@@ -171,6 +179,23 @@ public final class FileTools {
             }
         }
         return found;
+    }
+
+    /**
+     * 剥掉 file_read 的头部摘要行，只留正文。
+     *
+     * <p>file_read 为了让模型知道「读的是哪个文件」，会在正文前加一行
+     * 「已读取 /x.md（123 字节）」。这行是给模型看的元信息，不是文件内容；
+     * 若被 file_write 原样写进目标文件，就成了一份「带调试信息的产物」。</p>
+     *
+     * @return 去掉首行摘要后的正文；不是读取输出时原样返回
+     */
+    private static String stripReadHeader(String text) {
+        if (text == null || !text.startsWith(READ_HEADER_PREFIX)) {
+            return text;
+        }
+        int newline = text.indexOf('\n');
+        return newline < 0 ? text : text.substring(newline + 1);
     }
 
     /** 参数取值：null 安全 */
