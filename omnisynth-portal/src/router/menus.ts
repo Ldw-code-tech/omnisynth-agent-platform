@@ -18,18 +18,27 @@ export interface MenuItem {
 export const MENUS: MenuItem[] = [
   { key: 'home', title: '首页', path: '/home', icon: 'icon-home', module: 'home' },
   { key: 'square', title: '智能体广场', path: '/square', icon: 'icon-apps', module: 'square' },
-  { key: 'work', title: '我的工作', path: '/work', icon: 'icon-file', module: 'work' },
-  // 文件中心：工作空间文件管理（M1 二期新增，挂在「我的工作」模块下）
-  { key: 'file-center', title: '文件中心', path: '/workspace/files', icon: 'icon-folder', module: 'work' },
-  // 任务智能体（M2）：一句话目标 → 自动规划 → 逐步执行 → 产物交付
-  { key: 'tasks', title: '任务智能体', path: '/tasks', icon: 'icon-command', module: 'work' },
-  // 调度中心是独立一级入口，不设 children：避免 /dispatch/:id 被子路径前缀自动展开
-  { key: 'dispatch', title: '智能体调度中心', path: '/dispatch', icon: 'icon-robot', module: 'dispatch' },
+  // 我的工作：个人工作台，文件中心作为其子菜单统一归口到个人工作空间
+  {
+    key: 'work', title: '我的工作', path: '/work', icon: 'icon-file', module: 'work',
+    children: [
+      { key: 'file-center', title: '文件中心', path: '/workspace/files', icon: 'icon-folder', module: 'work' }
+    ]
+  },
+  // 知识库管理：独立一级入口，面向全员的知识资产沉淀与检索
+  { key: 'knowledge', title: '知识库管理', path: '/knowledge', icon: 'icon-book', module: 'knowledge' },
+  // 任务调度中心：单智能体执行（一句话目标→规划→执行→产物）与多智能体协调（跨智能体项目协作）
+  {
+    key: 'task-center', title: '任务调度中心', path: '/task-center', icon: 'icon-command', module: 'dispatch',
+    children: [
+      { key: 'tasks', title: '单智能体执行', path: '/tasks', icon: 'icon-command', module: 'work' },
+      { key: 'dispatch', title: '多智能体协调', path: '/dispatch', icon: 'icon-robot', module: 'dispatch' }
+    ]
+  },
   {
     key: 'create', title: '创建中心', path: '/create', icon: 'icon-tool', module: 'create',
     children: [
       { key: 'create-workflows', title: '编排中心', path: '/create/workflows', icon: 'icon-branch', module: 'create' },
-      { key: 'create-knowledge', title: '知识库管理', path: '/create/knowledge', icon: 'icon-book', module: 'create' },
       { key: 'create-models', title: '模型管理', path: '/create/models', icon: 'icon-cloud', module: 'create' }
     ]
   },
@@ -124,11 +133,20 @@ export function applyMenuConfig(
     })
 }
 
-/** 依据可见模块过滤菜单，用于侧边栏渲染 */
+/**
+ * 依据可见模块过滤菜单，用于侧边栏渲染。
+ * 分组内的子项可能属于不同模块（如任务调度中心下两个子菜单分属 work 与 dispatch），
+ * 因此一级项在其自身模块不可见、但仍有可见子项时保留，避免整组对部分角色消失。
+ */
 export function filterMenus(menus: MenuItem[], canAccess: (m: string) => boolean): MenuItem[] {
-  return menus
-    .filter(m => canAccess(m.module))
-    .map(m => ({ ...m, children: m.children?.filter(c => canAccess(c.module)) }))
+  const visible = menus.map(m => {
+    const children = m.children?.filter(c => canAccess(c.module))
+    const selfVisible = canAccess(m.module)
+    return { ...m, children, keep: selfVisible || !!children?.length }
+  })
+  return visible
+    .filter(m => m.keep)
+    .map(({ keep: _keep, ...m }) => (m.children?.length ? m : { ...m, children: undefined }))
 }
 
 /** 便于类型推导的占位导出，避免 TS 未使用告警 */

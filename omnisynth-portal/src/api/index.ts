@@ -558,10 +558,12 @@ export interface WorkflowVersionSnapshotView {
  * 映射工具
  * ================================================================ */
 
-/** 后端历史模块标识 → 前端路由模块标识（兼容已落库的角色数据） */
+/**
+ * 后端历史模块标识 → 前端路由模块标识（兼容已落库的角色数据）。
+ * knowledge 已从创建中心拆为独立一级菜单，不再折叠到 create。
+ */
 const MODULE_ALIAS: Record<string, string> = {
   workbench: 'create',
-  knowledge: 'create',
   mcp: 'create',
   models: 'create',
   governance: 'govern',
@@ -580,7 +582,9 @@ function normalizeModules(modules: string[]): string[] {
 const MENU_PERMISSIONS_BY_MODULE: Record<string, string[]> = {
   home: ['menu:home'],
   square: ['menu:square'],
-  create: ['menu:workbench', 'menu:knowledge', 'menu:mcp', 'menu:models'],
+  // 知识库已独立为一级菜单，权限点从创建中心拆出，避免勾选创建中心时连带授予知识库管理
+  knowledge: ['menu:knowledge'],
+  create: ['menu:workbench', 'menu:mcp', 'menu:models'],
   govern: ['menu:governance'],
   operate: ['menu:operations'],
   system: ['menu:system'],

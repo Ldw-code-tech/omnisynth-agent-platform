@@ -549,12 +549,16 @@ function isGroupOpen(menu: MenuItem) {
   return openGroups.value.includes(menu.key)
 }
 
-/** 一级菜单高亮：广场/工作/创建中心使用前缀匹配，确保子页面仍高亮所属模块 */
+/**
+ * 一级菜单高亮：部分菜单的路径与子页面不在同一前缀下（文件中心在 /workspace、
+ * 任务调度中心的子项在 /tasks 与 /dispatch），需按子项路径一并判断，否则切到子页面后高亮丢失。
+ */
 function isActive(menu: MenuItem) {
   if (menu.path === '/home') return route.path === '/home'
   if (menu.key === 'square') return route.path.startsWith('/square')
-  if (menu.key === 'work') return route.path.startsWith('/work')
+  if (menu.key === 'work') return route.path.startsWith('/work') || route.path.startsWith('/workspace')
   if (menu.key === 'create') return route.path.startsWith('/create')
+  if (menu.key === 'task-center') return route.path.startsWith('/tasks') || route.path.startsWith('/dispatch')
   return route.path.startsWith(menu.path)
 }
 
@@ -643,7 +647,7 @@ function searchHitRoute(hit: ApiSearchHit) {
       return { name: 'workflow-detail', params: { id: hit.id } }
     case '知识库':
     case '知识片段':
-      return { path: '/create/knowledge' }
+      return { path: '/knowledge' }
     case 'MCP 服务':
       return { path: '/developer/mcp' }
     case '用户':

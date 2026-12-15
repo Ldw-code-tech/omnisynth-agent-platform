@@ -40,15 +40,15 @@ const routes: RouteRecordRaw[] = [
       { path: 'square/workflows/:id', name: 'workflow-detail', component: () => import('@/views/square/WorkflowSquareDetailView.vue'), meta: { title: '工作流详情', module: 'square' } },
       { path: 'work', name: 'work', component: () => import('@/views/work/MyWorkView.vue'), meta: { title: '我的工作', module: 'work' } },
 
-      // 文件中心：工作空间目录浏览、上传下载、预览（M1 二期）
+      // 文件中心：工作空间目录浏览、上传下载、预览（M1 二期），归属「我的工作」
       { path: 'workspace/files', name: 'file-center', component: () => import('@/views/workspace/FileCenterView.vue'), meta: { title: '文件中心', module: 'work' } },
 
-      // 任务智能体（M2）：目标 → 计划确认 → 步骤流执行 → 产物
-      { path: 'tasks', name: 'task-list', component: () => import('@/views/task/TaskListView.vue'), meta: { title: '任务智能体', module: 'work' } },
+      // 任务调度中心 · 单智能体执行（M2）：目标 → 计划确认 → 步骤流执行 → 产物
+      { path: 'tasks', name: 'task-list', component: () => import('@/views/task/TaskListView.vue'), meta: { title: '单智能体执行', module: 'work' } },
       { path: 'tasks/:id', name: 'task-detail', component: () => import('@/views/task/TaskDetailView.vue'), meta: { title: '任务详情', module: 'work' } },
 
-      // 智能体调度中心：广场选人 → 项目协作 → 任务流转 → 工作流节点绑定
-      { path: 'dispatch', name: 'dispatch', component: () => import('@/views/dispatch/DispatchListView.vue'), meta: { title: '智能体调度中心', module: 'dispatch' } },
+      // 任务调度中心 · 多智能体协调：广场选人 → 项目协作 → 任务流转 → 工作流节点绑定
+      { path: 'dispatch', name: 'dispatch', component: () => import('@/views/dispatch/DispatchListView.vue'), meta: { title: '多智能体协调', module: 'dispatch' } },
       { path: 'dispatch/:id', name: 'dispatch-project', component: () => import('@/views/dispatch/DispatchProjectView.vue'), meta: { title: '调度项目台', module: 'dispatch' } },
       { path: 'dispatch/:id/task/:taskId', name: 'dispatch-task', component: () => import('@/views/dispatch/DispatchTaskView.vue'), meta: { title: '调度任务详情', module: 'dispatch' } },
       { path: 'dispatch/:id/workflow/:workflowId', name: 'dispatch-workflow-bind', component: () => import('@/views/dispatch/DispatchWorkflowBindView.vue'), meta: { title: '工作流节点绑定', module: 'dispatch' } },
@@ -60,7 +60,9 @@ const routes: RouteRecordRaw[] = [
       { path: 'create/workbench/:id', name: 'workbench', component: () => import('@/views/create/WorkbenchView.vue'), meta: { title: '智能体工作台', module: 'create' } },
       { path: 'create/workflows', name: 'workflows', component: () => import('@/views/create/WorkflowListView.vue'), meta: { title: '工作流编排', module: 'create' } },
       { path: 'create/workflows/:id', name: 'workflow-editor', component: () => import('@/views/create/WorkflowEditorView.vue'), meta: { title: '流程编辑器', module: 'create' } },
-      { path: 'create/knowledge', name: 'knowledge', component: () => import('@/views/create/KnowledgeView.vue'), meta: { title: '知识库管理', module: 'create' } },
+      // 知识库管理已提为一级菜单，旧路径重定向兼容历史书签与外部链接
+      { path: 'knowledge', name: 'knowledge', component: () => import('@/views/create/KnowledgeView.vue'), meta: { title: '知识库管理', module: 'knowledge' } },
+      { path: 'create/knowledge', redirect: '/knowledge' },
       { path: 'create/models', name: 'models', component: () => import('@/views/create/ModelView.vue'), meta: { title: '模型管理', module: 'create' } },
 
       { path: 'govern', name: 'govern', component: () => import('@/views/govern/GovernView.vue'), meta: { title: '治理中心', module: 'govern' } },

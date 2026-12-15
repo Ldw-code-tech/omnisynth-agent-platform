@@ -134,10 +134,12 @@ const pagePool: { key: string; title: string; path: string; icon: string; module
   { key: 'home', title: '首页', path: '/home', icon: 'icon-home', module: 'home' },
   { key: 'square', title: '智能体广场', path: '/square', icon: 'icon-apps', module: 'square' },
   { key: 'work', title: '我的工作', path: '/work', icon: 'icon-file', module: 'work' },
-  { key: 'dispatch', title: '智能体调度中心', path: '/dispatch', icon: 'icon-robot', module: 'dispatch' },
+  { key: 'file-center', title: '文件中心', path: '/workspace/files', icon: 'icon-folder', module: 'work' },
+  { key: 'knowledge', title: '知识库管理', path: '/knowledge', icon: 'icon-book', module: 'knowledge' },
+  { key: 'dispatch', title: '多智能体协调', path: '/dispatch', icon: 'icon-robot', module: 'dispatch' },
+  { key: 'tasks', title: '单智能体执行', path: '/tasks', icon: 'icon-command', module: 'work' },
   { key: 'create-agents', title: '创建中心', path: '/create', icon: 'icon-robot', module: 'create' },
   { key: 'create-workflows', title: '工作流编排', path: '/create/workflows', icon: 'icon-branch', module: 'create' },
-  { key: 'create-knowledge', title: '知识库管理', path: '/create/knowledge', icon: 'icon-book', module: 'create' },
   { key: 'create-models', title: '模型管理', path: '/create/models', icon: 'icon-cloud', module: 'create' },
   { key: 'developer-components', title: '组件管理', path: '/developer/components', icon: 'icon-apps', module: 'developer' },
   { key: 'developer-mcp', title: 'MCP 服务', path: '/developer/mcp', icon: 'icon-link', module: 'developer' },
@@ -158,7 +160,7 @@ const pagePool: { key: string; title: string; path: string; icon: string; module
 const configs = ref<MenuConfigItem[]>([])
 /** 合并后的菜单树（含被隐藏项，便于管理页操作） */
 const menuTree = ref<MenuItem[]>([])
-const expandedRowKeys = ref<string[]>(['create', 'system'])
+const expandedRowKeys = ref<string[]>(['work', 'task-center', 'create', 'system'])
 
 interface Row extends MenuItem {
   parentKey: string

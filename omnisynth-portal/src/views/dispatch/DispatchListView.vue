@@ -153,7 +153,7 @@ onMounted(loadPage)
   <div class="dispatch-list page">
     <header class="page-head">
       <div>
-        <h1>智能体调度中心</h1>
+        <h1>多智能体协调</h1>
         <p class="muted">从广场挑选已上架智能体，按真实流程组建项目小队并分工协作</p>
       </div>
       <div class="head-actions">

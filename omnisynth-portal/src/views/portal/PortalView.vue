@@ -383,7 +383,7 @@
               <li><a @click="scrollTo('mall')">智能体超市</a></li>
               <li><a @click="goModule('/create/workflows')">工作流编排</a></li>
               <li><a @click="goModule('/developer/components')">组件中心</a></li>
-              <li><a @click="goModule('/create/knowledge')">知识库中心</a></li>
+              <li><a @click="goModule('/knowledge')">知识库中心</a></li>
             </ul>
           </div>
           <div>
