@@ -271,6 +271,16 @@ public class PlannerService {
                 // 非工具步骤不需要工具名，清空避免脏数据误导前端
                 toolName = null;
             }
+            // 「归档 / 保存 / 落盘」类步骤必须真的写文件：模型偶尔把它规划成 model 步骤，
+            // 结果全文只停在步骤输出里，工作空间里拿不到交付文件，用户等于没收到成果。
+            if (!TaskPlan.PlanStep.TYPE_TOOL.equals(stepType)
+                    && !TaskPlan.PlanStep.TYPE_DELIVER.equals(stepType)
+                    && isArchiveStep(title, node.path("detail").asText(""))
+                    && !String.valueOf(toolArgs.get("path")).isBlank()) {
+                log.info("规划步骤 {} 是归档步骤，已规范为 file_write 工具步骤", stepId);
+                stepType = TaskPlan.PlanStep.TYPE_TOOL;
+                toolName = "file_write";
+            }
             List<String> knowledgeIds = toStringList(node.path("knowledgeIds"));
             if (knowledgeIds.isEmpty()) {
                 knowledgeIds = argsStringList(toolArgs.get("knowledgeIds"));
@@ -402,6 +412,13 @@ public class PlannerService {
             }
         }
         return list;
+    }
+
+    /** 归档类步骤判定：标题或说明里出现落盘动作词 */
+    private boolean isArchiveStep(String title, String detail) {
+        String text = (title == null ? "" : title) + " " + (detail == null ? "" : detail);
+        return text.contains("归档") || text.contains("保存") || text.contains("写入文件")
+                || text.contains("落盘") || text.contains("存为");
     }
 
     /**
