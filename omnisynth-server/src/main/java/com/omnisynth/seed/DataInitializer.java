@@ -525,9 +525,9 @@ public class DataInitializer implements CommandLineRunner {
      * Embedding 与 Rerank 模型参与台账展示但不进入聊天候选池。</p>
      */
     private void seedModels() {
-        modelRouterService.seedModel("m-3", "DeepSeek", "DeepSeek-V3", "deepseek-v3",
+        modelRouterService.seedModel("m-3", "DeepSeek", "DeepSeek-V4.1-Flash", "deepseek-flash",
                 "64K", "文本生成,推理,代码", 0.001, 0.002, "启用", false, "境内",
-                21400, 980, 1, "qwen2.5-72b");
+                21400, 980, 1, "m-4");
         modelRouterService.seedModel("m-4", "本地 vLLM", "Qwen2.5-72B", "qwen2.5-72b",
                 "32K", "文本生成,Function Calling", 0, 0, "启用", true, "境内",
                 9820, 760, 2, "m-3");

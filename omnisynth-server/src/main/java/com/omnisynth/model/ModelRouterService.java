@@ -537,6 +537,9 @@ public class ModelRouterService {
                 }
             }
         }
+        // 降级只允许落到真实可调用的模型：未配置接入地址/密钥的模型会走演示模式，
+        // 一旦被当作备用，用户拿到的就是「演示文案」而不是真实回答，比直接报错更难发现
+        candidates.removeIf(item -> !isCallable(item));
         if (candidates.isEmpty()) {
             String reason = primary == null ? "未找到配置的模型"
                     : !withinQuota(primary) ? "模型「" + primary.getName() + "」Token 配额已用尽"
@@ -566,6 +569,17 @@ public class ModelRouterService {
         String capabilities = model.getCapabilities() == null ? "" : model.getCapabilities();
         return capabilities.contains("文本生成") || capabilities.contains("推理")
                 || capabilities.contains("代码");
+    }
+
+    /**
+     * 是否为可直接调用的真实模型。
+     *
+     * <p>模型自带接入地址与密钥才算真实可用；否则调用会落到演示分支。
+     * 路由与降级都要按此过滤，避免把演示结果当成回答返回给用户。</p>
+     */
+    private boolean isCallable(LlmModelEntity model) {
+        return model.getBaseUrl() != null && !model.getBaseUrl().isBlank()
+                && model.getApiKeyCipher() != null && !model.getApiKeyCipher().isBlank();
     }
 
     /** 配额判断：0 表示不限；已用尽则不再参与路由 */

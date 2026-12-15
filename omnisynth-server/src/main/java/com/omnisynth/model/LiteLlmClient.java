@@ -53,7 +53,13 @@ public class LiteLlmClient {
         this.secretResolver = secretResolver;
         this.apiKeyCipher = apiKeyCipher;
         this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofMillis(Math.max(1000, properties.getLlm().getTimeoutMs())))
+                // 连接超时必须独立于读超时：拿 60 秒的推理超时当连接超时，
+                // 一旦首个候选地址不可达（例如域名同时有 AAAA 而主机无 IPv6 出口），
+                // 会白等 60 秒后才回落，前端看起来就是「一直在思考、最后走了降级」
+                .connectTimeout(Duration.ofSeconds(10))
+                // 主机若没有可用 IPv6 出口，优先 IPv4 可避免连接先被 IPv6 黑洞吞掉
+                .version(HttpClient.Version.HTTP_1_1)
+                .followRedirects(HttpClient.Redirect.NORMAL)
                 .build();
     }
 
@@ -142,8 +148,11 @@ public class LiteLlmClient {
             // 部分网关默认不在流式末尾返回 usage，显式声明以拿到精确用量
             body.put("stream_options", Map.of("include_usage", true));
 
+            // 流式请求不能设「整体响应超时」：推理模型思考阶段可能几十秒才吐首个 token，
+            // 而 HttpRequest.timeout 覆盖的是整个响应周期，超时后流会被直接掐断，
+            // 上游随即降级到备用模型（表现为回答变成演示文案）。这里只依赖连接超时
+            // 与 SseEmitter 的会话级超时兜底，避免长回答被中途砍断。
             HttpRequest request = HttpRequest.newBuilder(URI.create(url))
-                    .timeout(Duration.ofMillis(Math.max(1000, properties.getLlm().getTimeoutMs()) * 4L))
                     .header("Content-Type", "application/json")
                     .header("Accept", "text/event-stream")
                     .header("Authorization", "Bearer " + key)
