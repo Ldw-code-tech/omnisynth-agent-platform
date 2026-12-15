@@ -457,6 +457,7 @@ async function handleCreateDialogue(
         reply = String(data.reply ?? '')
         onEvent?.({
           type: 'done',
+          reply,
           tokens: Number(data.tokens ?? 0),
           latencyMs: Number(data.latencyMs ?? 0)
         })

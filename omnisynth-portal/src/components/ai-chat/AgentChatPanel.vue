@@ -36,6 +36,8 @@ export interface ChatStreamEvent {
   tokens?: number
   latencyMs?: number
   sources?: ChatSource[]
+  /** 一次性下发的完整正文（流式接口把答复放在 done 帧时使用） */
+  reply?: string
 }
 
 const props = withDefaults(defineProps<{
@@ -521,6 +523,9 @@ async function sendExternal(question: string, files: File[]) {
       streamMsg.tokens = Number(e.tokens ?? 0)
       streamMsg.latencyMs = Number(e.latencyMs ?? 0)
       streamMsg.sources = e.sources || []
+      // 部分场景（对话创建）正文只在 done 帧一次性下发，先落地保证一定能显示
+      if (e.reply && !streamMsg.content) streamMsg.content = e.reply
+      scrollToBottom()
     } else if (e.type === 'error') {
       antMessage.error(e.message || '回复失败')
     }

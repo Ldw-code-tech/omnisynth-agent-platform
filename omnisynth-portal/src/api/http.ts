@@ -135,11 +135,17 @@ export async function openStream(
     throw new ApiError(response.status, message)
   }
 
+  // 追踪是否已收到终态帧：服务端先推 done 再关闭连接时，部分网关会直接掐断
+  // chunked 结尾，浏览器读到的是 network error；这种情况数据其实已经完整送达，不应算失败
+  const state = { finished: false }
   try {
-    await readFrames(response.body, onEvent)
+    await readFrames(response.body, (event, data) => {
+      if (event === 'done' || event === 'error') state.finished = true
+      onEvent(event, data)
+    })
   } catch (error) {
-    // 用户主动停止：原样抛出 AbortError，由调用方展示「已停止生成」
     if ((error as Error).name === 'AbortError') throw error
+    if (state.finished) return
     // 其余错误统一包装，避免页面只看到浏览器原始的 network error
     throw new ApiError(0, `流式连接中断：${(error as Error).message || '网络异常'}`)
   }
@@ -156,7 +162,7 @@ async function readFrames(
   let eventName = ''
   let dataLines: string[] = []
   const flush = () => {
-    if (!eventName && !dataLines.length) return
+    if (!eventName && !dataLines.length) return false
     const raw = dataLines.join('\n')
     let data: Record<string, unknown>
     try {
@@ -164,9 +170,13 @@ async function readFrames(
     } catch {
       data = { text: raw }
     }
-    onEvent(eventName || 'message', data)
+    const name = eventName || 'message'
+    onEvent(name, data)
     eventName = ''
     dataLines = []
+    // done / error 是终态帧：拿到即视为本次流已成功收完，不再等剩余字节，
+    // 避免服务端关闭连接时网关掐断 chunked 尾部导致误判为网络失败
+    return name === 'done' || name === 'error'
   }
   try {
     for (;;) {
@@ -177,7 +187,10 @@ async function readFrames(
       while ((idx = buffer.indexOf('\n')) >= 0) {
         const line = buffer.slice(0, idx).replace(/\r$/, '')
         buffer = buffer.slice(idx + 1)
-        if (line === '') { flush(); continue }
+        if (line === '') {
+          if (flush()) return
+          continue
+        }
         if (line.startsWith('event:')) eventName = line.slice(6).trim()
         else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
       }

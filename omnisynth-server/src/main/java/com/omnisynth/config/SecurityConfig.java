@@ -3,6 +3,7 @@ package com.omnisynth.config;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.omnisynth.auth.JwtAuthenticationFilter;
 import com.omnisynth.common.ApiResult;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
@@ -59,6 +60,9 @@ public class SecurityConfig {
                 // H2 控制台使用 iframe，开发态需要允许同源嵌套
                 .headers(headers -> headers.frameOptions(frame -> frame.sameOrigin()))
                 .authorizeHttpRequests(auth -> {
+                    // SSE 异步请求结束时会再走一次 ASYNC 派发，此时响应已提交，
+                    // 若再过一遍鉴权失败会直接关闭已建立的流（表现为前端流式连接中断）
+                    auth.dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll();
                     auth.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll();
                     auth.requestMatchers(
                             "/api/v1/auth/login",
