@@ -1371,6 +1371,28 @@ export default { name: 'AgentChatPanel' }
   gap: 4px;
 }
 
+/* ---------------- 窄视口适配 ---------------- */
+/* 抽屉、弹窗里可用宽度有限，会话栏按 216px 固定宽会把对话区挤到不可读 */
+@media (max-width: 960px) {
+  .chat-side {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .chat-head {
+    padding: 8px 10px;
+  }
+
+  .chat-scroll {
+    padding: 10px 4px 4px;
+  }
+
+  .sender-card {
+    padding: 6px 8px 4px;
+  }
+}
+
 .sender-tool {
   display: inline-flex;
   align-items: center;
