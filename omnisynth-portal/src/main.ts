@@ -2,7 +2,10 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import ArcoVue from '@arco-design/web-vue'
 import ArcoVueIcon from '@arco-design/web-vue/es/icon'
-import Antd from 'ant-design-vue'
+// 注意：ant-design-vue 不能 app.use() 全量注册——其组件前缀同为 a-，
+// 注册在 Arco 之后会把 a-dropdown / a-popover / a-input 等全部覆盖成 antd 组件，
+// 而 Arco 风格的 #content 插槽在 antd 组件上不存在，表现为「下拉菜单点了没反应」。
+// antd 相关组件（含 Ant Design X）在 ai-chat 系列里均为显式 import，无需全局注册。
 import '@arco-design/web-vue/dist/arco.css'
 import 'ant-design-vue/dist/reset.css'
 import '@vue-flow/core/dist/style.css'
@@ -31,8 +34,5 @@ app.use(createPinia())
 app.use(router)
 app.use(ArcoVue)
 app.use(ArcoVueIcon)
-// Ant Design Vue 仅服务 AI 对话区（Ant Design X 组件依赖其主题变量），
-// 其余页面继续使用 Arco，两套样式已在 styles/ai-chat.scss 中做作用域隔离。
-app.use(Antd)
 
 app.mount('#app')
