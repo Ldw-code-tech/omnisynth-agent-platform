@@ -142,17 +142,42 @@ public final class FileTools {
                 throw ToolException.fatal("file_write 的 path 缺少文件名：" + path);
             }
             try {
-                WorkspaceDtos.FileView file = workspaceService.upload(ctx.workspaceId(), dir, fileName,
-                        content.getBytes(StandardCharsets.UTF_8));
+                WorkspaceDtos.FileView existing = workspaceService.stat(ctx.workspaceId(), normalized);
+                WorkspaceDtos.FileView file = overwrite(existing, ctx, normalized, content, dir, fileName);
+                boolean wasCreated = existing == null;
                 ToolResult.Artifact artifact = new ToolResult.Artifact(
                         file.name(), file.path(), file.sizeBytes(), file.mimeType());
-                return ToolResult.of("已写入文件 " + file.path() + "（" + file.sizeBytes() + " 字节）",
-                        java.util.List.of(artifact),
-                        Map.of("path", file.path(), "size", file.sizeBytes()));
+                Map<String, Object> meta = new java.util.LinkedHashMap<>();
+                meta.put("path", file.path());
+                meta.put("size", file.sizeBytes());
+                // 同名文件已被覆盖：必须如实告知，否则上层「已写入」的结论会与磁盘内容不符
+                meta.put("overwritten", !wasCreated);
+                return ToolResult.of("已写入文件 " + file.path() + "（" + file.sizeBytes() + " 字节"
+                                + (wasCreated ? "" : "，覆盖同名文件") + "）",
+                        java.util.List.of(artifact), meta);
             } catch (BizException e) {
                 throw ToolException.fatal("写入文件失败：" + e.getMessage());
             }
         }
+    }
+
+    /**
+     * 写入目标文件：不存在则新建，已存在则「先删后写」覆盖。
+     *
+     * <p>任务重跑、同名产物再次归档都属于正常场景，不应因为同名文件存在就整体失败
+     * （失败还会连带触发降级，把一次正常覆盖变成一次「写入不可用」）。</p>
+     *
+     * @param existing 目标路径上已有的文件；null 表示新建
+     */
+    private WorkspaceDtos.FileView overwrite(WorkspaceDtos.FileView existing, ToolContext ctx, String path,
+                                             String content, String dir, String fileName) {
+        if (existing != null) {
+            workspaceService.delete(ctx.workspaceId(), path);
+            dir = existing.parentPath() == null || existing.parentPath().isBlank() ? "/" : existing.parentPath();
+            fileName = existing.name();
+        }
+        return workspaceService.upload(ctx.workspaceId(), dir, fileName,
+                content.getBytes(StandardCharsets.UTF_8));
     }
 
     /**

@@ -503,6 +503,20 @@ public class WorkspaceService {
                 .orElseThrow(() -> BizException.notFound("文件不存在：" + path));
     }
 
+    /**
+     * 按路径查文件元数据；不存在返回 null。
+     *
+     * <p>任务工具的「写入 / 覆盖」需要先知道目标是否已存在，才能如实告知用户
+     * 这次是新建还是覆盖。</p>
+     */
+    public WorkspaceDtos.FileView stat(String workspaceId, String rawPath) {
+        WorkspaceEntity workspace = requireWorkspace(workspaceId);
+        String fullPath = paths.normalize(rawPath);
+        return fileRepository.findByWorkspaceIdAndPathAndDeletedFalse(workspace.getId(), fullPath)
+                .map(WorkspaceDtos.FileView::of)
+                .orElse(null);
+    }
+
     /** 同路径冲突校验（排除自身） */
     private void assertPathFree(String workspaceId, String path, String selfId) {
         fileRepository.findByWorkspaceIdAndPathAndDeletedFalse(workspaceId, path)
