@@ -976,7 +976,13 @@ public class TaskExecutor {
             return new ToolContext(taskId, workspaceId, sandboxId, stepId, variables);
         }
 
-        /** 最近一次步骤输出（无输出时为空串） */
+        /**
+         * 最近一次「有实质内容」的步骤输出。
+         *
+         * <p>不能简单取最后一条：人工确认步骤只写「人工确认占位步骤已自动通过」这类过程话术，
+         * 若把它当上一步结果传下去，生成文档的工具会把这句话当成正文填进第一章，
+         * 真正的上游内容（大纲、素材）反而丢失。这里跳过不足 20 字的过程性输出。</p>
+         */
         private String lastValue() {
             if (outputs.isEmpty()) {
                 return "";
@@ -985,7 +991,13 @@ public class TaskExecutor {
             for (String value : outputs.values()) {
                 last = value;
             }
-            return last;
+            String meaningful = "";
+            for (String value : outputs.values()) {
+                if (value != null && value.strip().length() >= 20) {
+                    meaningful = value;
+                }
+            }
+            return meaningful.isBlank() ? last : meaningful;
         }
     }
 }
