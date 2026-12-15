@@ -77,7 +77,18 @@ public final class AgentDtos {
     }
 
     /** 对话创建请求：指定平台已接入的模型与多轮对话 */
-    public record DialogueRequest(String modelId, List<DialogueMessage> messages) {
+    public record DialogueRequest(String modelId, List<DialogueMessage> messages,
+                                  /** 附件文本片段（图片/文档/语音已在前端转文字或抽取），为空则忽略 */
+                                  List<DialogueAttachment> attachments) {
+
+        /** 兼容旧调用：仅传模型与对话 */
+        public DialogueRequest(String modelId, List<DialogueMessage> messages) {
+            this(modelId, messages, null);
+        }
+    }
+
+    /** 对话附件：名称 + 已抽取的文本内容，随本轮问题一并送入模型 */
+    public record DialogueAttachment(String name, String text) {
     }
 
     /** 模型理解后生成的智能体草稿 */

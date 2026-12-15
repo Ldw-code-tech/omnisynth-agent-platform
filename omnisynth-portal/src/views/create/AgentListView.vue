@@ -220,13 +220,15 @@
 
         <a-tab-pane key="dialog" title="对话创建">
           <div class="dialog-create">
-            <a-form-item label="需求理解模型" required>
-              <a-select v-model="dialogueModel" placeholder="选择平台已接入的模型" :loading="modelsLoading">
+            <div class="dialog-model">
+              <span class="dialog-model-label">需求理解模型</span>
+              <a-select v-model="dialogueModel" placeholder="选择平台已接入的模型" :loading="modelsLoading" style="width: 280px">
                 <a-option v-for="m in chatModels" :key="m.id" :value="m.id">
                   {{ m.name }} · {{ m.provider }}
                 </a-option>
               </a-select>
-            </a-form-item>
+              <span class="small muted">对话内容仅用于生成配置草稿，草稿需你确认后才会创建</span>
+            </div>
 
             <!-- 对话创建：复用 AI 对话组件层，需求澄清与草稿生成走同一套交互 -->
             <div class="dialog-chat">
@@ -235,7 +237,7 @@
                 :history="chatMessages"
                 :send-handler="handleCreateDialogue"
                 :show-sessions="false"
-                :show-head="false"
+                :show-head="true"
                 :user-name="user.name"
                 welcome-title="描述你要创建的智能体"
                 welcome-desc="我会先澄清关键信息，再生成可直接落地的配置；生成草稿后可一键创建。"
@@ -289,7 +291,8 @@ import {
 } from '@arco-design/web-vue/es/icon'
 import type { Agent, AgentForm, AgentType, ChatMessage, LifecycleStatus, ModelItem, Priority } from '@/types'
 import { api, type AgentDialogueDraft } from '@/api'
-import AgentChatPanel from '@/components/ai-chat/AgentChatPanel.vue'
+import { openStream } from '@/api/http'
+import AgentChatPanel, { type ChatStreamEvent } from '@/components/ai-chat/AgentChatPanel.vue'
 import { useUserStore } from '@/stores/user'
 
 const router = useRouter()
@@ -390,6 +393,8 @@ const chatModels = computed(() => models.value.filter(m =>
 ))
 const chatMessages = ref<ChatMessage[]>([])
 const chatting = ref(false)
+/** 本轮待送模型的附件材料（由对话组件抽取为文本后放入） */
+const pendingAttachments: { name: string; text: string }[] = []
 // 模型最新生成的草稿
 const draft = ref<AgentDialogueDraft | null>(null)
 // 已采用的草稿：创建时把 Prompt、能力与工具一并提交
@@ -399,7 +404,8 @@ const appliedDraft = ref<AgentDialogueDraft | null>(null)
 async function openCreate() {
   Object.assign(form, createDefault())
   mode.value = 'form'
-  chatMessages.value = []
+  chatMessages.value.splice(0, chatMessages.value.length)
+  pendingAttachments.length = 0
   draft.value = null
   appliedDraft.value = null
   createVisible.value = true
@@ -418,23 +424,55 @@ async function openCreate() {
   }
 }
 
-/** 一轮需求澄清：由选定模型理解意图，达到条件时返回草稿；返回文本将写入对话组件 */
-async function handleCreateDialogue(text: string): Promise<string> {
-  if (!dialogueModel.value) throw new Error('请选择需求理解模型')
+/**
+ * 一轮需求澄清（流式）：由选定模型理解意图，思考过程与正文增量实时回推给对话组件，
+ * 达到条件时在 done 帧返回草稿；返回值作为本轮完整答复写入气泡。
+ *
+ * <p>附件已在前端抽取为文本，作为本轮参考材料随请求发送，
+ * 模型据此理解用户上传的制度、表格或语音内容。</p>
+ */
+async function handleCreateDialogue(
+  text: string,
+  onEvent?: (e: ChatStreamEvent) => void
+): Promise<string> {
+  if (!dialogueModel.value) throw new Error('请先选择需求理解模型')
   chatting.value = true
   try {
-    const messages = chatMessages.value
+    // 历史只取已完成的消息；attachments 由调用方在事件回调里合并
+    const history = chatMessages.value
       .filter(m => m.role === 'user' || m.content)
       .map(m => ({ role: m.role, content: m.content }))
-    // 当前问题尚未进入历史，需显式带上作为本轮输入
-    messages.push({ role: 'user', content: text })
-    const result = await api.agentDialogue({ modelId: dialogueModel.value, messages })
-    chatMessages.value.push({ role: 'assistant', content: result.reply, time: new Date().toISOString() })
-    if (result.draft) {
-      draft.value = result.draft
-      Message.success('已生成智能体草稿，可直接创建或应用到表单')
-    }
-    return result.reply
+    history.push({ role: 'user', content: text })
+    const attachments = pendingAttachments.splice(0, pendingAttachments.length)
+    let reply = ''
+    let failed = ''
+    await openStream('/v1/agents/dialogue/stream', {
+      modelId: dialogueModel.value,
+      messages: history,
+      attachments
+    }, (event, data) => {
+      if (event === 'thinking' && data.text) {
+        onEvent?.({ type: 'thinking', text: String(data.text) })
+      } else if (event === 'done') {
+        reply = String(data.reply ?? '')
+        onEvent?.({
+          type: 'done',
+          tokens: Number(data.tokens ?? 0),
+          latencyMs: Number(data.latencyMs ?? 0)
+        })
+        if (data.draft) {
+          draft.value = data.draft as AgentDialogueDraft
+          Message.success('已生成智能体草稿，可直接创建或应用到表单')
+        }
+      } else if (event === 'error') {
+        failed = String(data.message ?? '回复失败')
+        onEvent?.({ type: 'error', message: failed })
+      }
+    })
+    if (failed) throw new Error(failed)
+    if (!reply) throw new Error('模型未返回内容，请补充需求后重试')
+    chatMessages.value.push({ role: 'assistant', content: reply, time: new Date().toISOString() })
+    return reply
   } finally {
     chatting.value = false
   }
@@ -556,6 +594,14 @@ onMounted(async () => {
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
 /* 对话创建 */
 .dialog-create { display: flex; flex-direction: column; gap: 10px; }
+/* 模型选择行：与下方对话区左对齐，弱化表单感 */
+.dialog-model {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 12px; background: var(--fill-1); border: 1px solid var(--line); border-radius: 10px;
+}
+.dialog-model-label { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+/* 对话区固定高度，内部滚动，避免弹窗被长对话撑开 */
+.dialog-chat { display: flex; height: 460px; min-height: 0; }
 .chat-box {
   height: 260px; overflow-y: auto; padding: 12px;
   background: var(--fill-1); border-radius: 10px;

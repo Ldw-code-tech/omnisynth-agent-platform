@@ -1,19 +1,17 @@
 <script setup lang="ts">
 /**
- * AI 对话面板（Ant Design X）
+ * AI 对话面板
  * ------------------------------------------------------------------
- * 平台所有智能体对话入口共用本组件，保证交互与视觉一致。
- * 覆盖能力：
- * 1. 会话列表（Conversations）：切换、新建、删除；
- * 2. 空态欢迎（Welcome）+ 推荐问题（Prompts）；
- * 3. 消息气泡（Bubble）+ Markdown 渲染 + 代码高亮 + Mermaid 流程图；
- * 4. 思考过程（Think）实时流式展示，正文开始时自动收起；
- * 5. 引用来源（Sources）、消息操作（Actions：复制 / 点赞 / 点踩 / 重新生成）；
- * 6. 输入区（Sender）：支持附件（Attachments）、停止生成、字数提示；
- * 7. 系统提示词只读面板（提示词按需加载，避免每次进对话都请求）。
+ * 平台所有智能体对话入口共用本组件，保证交互与视觉一致：
+ * 智能体工作台、智能体详情、门户助手、我的工作会话、创建中心「对话创建」。
  *
- * 全部数据来自真实后端接口：会话、消息、反馈、重新生成、附件上传均落库，
- * 无任何本地 Mock。
+ * 两种运行模式：
+ * 1. 平台会话模式（默认）：自行创建会话、走 POST /v1/chat/stream，消息落库；
+ * 2. 外部托管模式（传 sendHandler）：消息由外部维护，外部按需调用 onEvent
+ *    回推 thinking / delta 增量，本组件负责渲染思考过程与打字机正文。
+ *
+ * 布局参考 Trae：左侧会话列表，右侧为「顶部标题栏 + 中部滚动消息 + 底部输入区」，
+ * 输入区为悬浮卡片，工具栏在卡片内左下角、发送按钮在右下角。
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { message as antMessage, Modal } from 'ant-design-vue'
@@ -21,7 +19,7 @@ import { Bubble, Conversations, Prompts, Sender, Think, Welcome, Actions, Source
 import {
   AudioOutlined, BulbOutlined, CopyOutlined, DeleteOutlined, DislikeOutlined, LikeOutlined,
   PlusOutlined, ReloadOutlined, RobotOutlined, StopOutlined, UserOutlined,
-  ReadOutlined, FileTextOutlined
+  ReadOutlined, FileTextOutlined, ArrowUpOutlined
 } from '@ant-design/icons-vue'
 import { api } from '@/api'
 import { openStream } from '@/api/http'
@@ -29,6 +27,16 @@ import type {
   Agent, AgentPromptView, ChatContentPart, ChatMessage, ChatSession, ChatSource
 } from '@/types'
 import MarkdownRenderer from './MarkdownRenderer.vue'
+
+/** 外部托管模式下的流式回调：外部把推理增量回推给面板渲染 */
+export interface ChatStreamEvent {
+  type: 'thinking' | 'delta' | 'done' | 'warning' | 'error'
+  text?: string
+  message?: string
+  tokens?: number
+  latencyMs?: number
+  sources?: ChatSource[]
+}
 
 const props = withDefaults(defineProps<{
   agent: Agent | null
@@ -40,10 +48,13 @@ const props = withDefaults(defineProps<{
   userName?: string
   /** 是否显示组件内标题栏（外部已有页面头时可关闭） */
   showHead?: boolean
-  /** 历史消息（对话创建工作台等外部托管场景使用，传入后由外部维护） */
+  /** 历史消息（外部托管场景使用，由调用方维护） */
   history?: ChatMessage[]
-  /** 外部发送处理器：传入后不再调用平台会话接口，由外部自行完成推理 */
-  sendHandler?: (text: string) => Promise<string>
+  /**
+   * 外部发送处理器。传入后不再调用平台会话接口，由外部自行完成推理；
+   * 第二个参数可用于回推思考过程与正文增量。
+   */
+  sendHandler?: (text: string, onEvent?: (e: ChatStreamEvent) => void) => Promise<string>
   /** 空态欢迎语与推荐问题（不传则按智能体动态生成） */
   welcomeTitle?: string
   welcomeDesc?: string
@@ -70,11 +81,24 @@ const scrollRef = ref<HTMLElement | null>(null)
 const pendingFiles = ref<File[]>([])
 let elapsedTimer: number | undefined
 let controller: AbortController | null = null
+/**
+ * 本地发送中标记。
+ *
+ * <p>外部托管场景下父组件会把同一份消息数组也传给 history，
+ * 若在发送过程中同步 history 会触发 watch 把内部正在流式填充的气泡整体覆盖掉
+ * （历史上「发送后对话消失、没有思考过程」的根因），因此发送期间跳过同步。</p>
+ */
+let localSending = false
 
 const agentName = computed(() => props.agent?.name || '智能体')
 const agentInitial = computed(() => agentName.value.slice(0, 1))
 const userInitial = computed(() => (props.userName || '我').slice(0, 1))
 const isEmpty = computed(() => messages.value.length === 0)
+const canSend = computed(() => !!input.value.trim() || pendingFiles.value.length > 0)
+
+/** 头部标题：外部托管场景取自定义欢迎标题，否则用智能体名称 */
+const headTitle = computed(() => props.welcomeTitle || agentName.value)
+const headDesc = computed(() => props.welcomeDesc || props.agent?.description || '对话问答')
 
 /* ---------------- 系统提示词 ---------------- */
 const promptVisible = ref(false)
@@ -100,9 +124,15 @@ watch(() => props.agent?.id, () => {
   promptVisible.value = false
 })
 
-// 外部托管场景：历史消息由调用方传入，切换模型/重置对话时需要同步
+/**
+ * 历史消息同步（外部托管场景）。
+ *
+ * <p>只在「非本地发送中」且引用真正变化时整体替换，并且深度标记为非响应式：
+ * 否则父组件 push 一条助手消息就会把正在流式输出的气泡换掉。</p>
+ */
 watch(() => props.history, (list) => {
-  if (list) messages.value = list.slice()
+  if (!list || localSending) return
+  messages.value = list.slice()
 }, { immediate: true })
 
 function errorText(e: unknown): string {
@@ -155,8 +185,7 @@ async function refreshSessions() {
 const conversationItems = computed(() => sessions.value.map(s => ({
   key: s.id,
   label: s.title || '未命名会话',
-  group: s.status === '进行中' ? '进行中' : '已结束',
-  icon: s.status === '进行中' ? undefined : undefined
+  group: s.status === '进行中' ? '进行中' : '已结束'
 })))
 
 function selectSession(key: string) {
@@ -169,12 +198,17 @@ function selectSession(key: string) {
   scrollToBottom()
 }
 
+/** 新建对话：清空当前会话上下文，回到欢迎态 */
 function newChat() {
+  if (sending.value) stopGenerating()
   activeSessionId.value = ''
   messages.value = []
   input.value = ''
+  pendingFiles.value = []
   lastTokens.value = 0
   lastLatency.value = 0
+  // 外部托管场景需要让父组件的 history 一起清空，否则下次同步会把旧消息带回来
+  if (props.history) props.history.splice(0, props.history.length)
 }
 
 async function removeSession(id: string) {
@@ -219,7 +253,7 @@ const promptItems = computed(() => {
 
 function onPromptClick(info: { data: { label?: unknown } }) {
   const label = typeof info.data.label === 'string' ? info.data.label : ''
-  if (!label) return
+  if (!label || sending.value) return
   input.value = label
   void send()
 }
@@ -227,7 +261,7 @@ function onPromptClick(info: { data: { label?: unknown } }) {
 /* ---------------- 附件 ---------------- */
 const attachmentsVisible = ref(false)
 
-/** 加入待上传队列（T-M5-02 / T-M5-05）：文本类与图片、语音都支持，服务端再做一次白名单校验 */
+/** 加入待上传队列：文本类与图片、语音都支持，服务端再做一次白名单校验 */
 function beforeUpload(file: File): boolean {
   // 单文件大小上限与后端 InputValidator 保持一致（10MB）
   if (file.size > 10 * 1024 * 1024) {
@@ -243,7 +277,6 @@ function beforeUpload(file: File): boolean {
     return false
   }
   pendingFiles.value.push(file)
-  antMessage.success(`已添加：${file.name}`)
   return false
 }
 
@@ -256,7 +289,12 @@ function allowedByServer(file: File): boolean {
   return !blocked && (image || audio || doc)
 }
 
-/** 文件转内容片段（T-M5-02）：图片走视觉通道，音频走语音识别，其余走文件抽取 */
+/** 纯文本类文件可在前端直接读取，避免为一次上传多走一趟网络 */
+function isPlainText(file: File): boolean {
+  return /\.(txt|md|markdown|csv|tsv|json|yml|yaml|log|xml|html?|sql|properties|ini|conf)$/i.test(file.name)
+}
+
+/** 文件转内容片段：图片走视觉通道，音频走语音识别，其余走文件抽取 */
 function fileToPart(file: File): ChatContentPart {
   const type = /^image\//i.test(file.type) ? 'image'
     : (/^audio\//i.test(file.type) || /\.(wav|mp3|m4a|webm|ogg|amr)$/i.test(file.name) ? 'audio' : 'file')
@@ -274,7 +312,7 @@ function removePending(index: number) {
   pendingFiles.value.splice(index, 1)
 }
 
-/** 附件体积展示（T-M5-02）：卡片上只给量级，避免长串数字挤压文件名 */
+/** 附件体积展示：卡片上只给量级，避免长串数字挤压文件名 */
 function formatSize(bytes: number): string {
   if (!bytes || bytes < 0) return ''
   if (bytes < 1024) return `${bytes} B`
@@ -282,7 +320,7 @@ function formatSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
-/* ---------------- 语音输入（T-M5-04） ---------------- */
+/* ---------------- 语音输入 ---------------- */
 /**
  * 浏览器语音识别（Web Speech API）。
  *
@@ -335,12 +373,10 @@ function toggleSpeech() {
       for (let i = 0; i < event.results.length; i += 1) {
         transcript += event.results[i][0].transcript
       }
-      // 识别结果追加到原有文本后，中间留空格避免中文与英文粘连
       input.value = speechBase ? `${speechBase} ${transcript}` : transcript
     }
     recognizer.onerror = (event: any) => {
       const code = String(event?.error || '')
-      // no-speech / aborted 属正常结束，不打扰用户
       if (code && code !== 'no-speech' && code !== 'aborted') {
         antMessage.warning('语音识别中断，请重试或改用文字输入')
       }
@@ -362,6 +398,34 @@ function stopSpeech() {
     // 已结束的实例再次 stop 会抛错，忽略即可
   }
   listening.value = false
+}
+
+/* ---------------- 附件转文本（外部托管模式使用） ---------------- */
+/** 把待发送附件转成「名称 + 文本」，供对话创建等外部托管场景直接送模型 */
+async function collectAttachmentTexts(files: File[]): Promise<{ name: string; text: string }[]> {
+  const result: { name: string; text: string }[] = []
+  for (const file of files) {
+    try {
+      if (isPlainText(file)) {
+        const text = await file.text()
+        result.push({ name: file.name, text: text.slice(0, 20000) })
+        continue
+      }
+      if (/^audio\//i.test(file.type) || /\.(wav|mp3|m4a|webm|ogg|amr)$/i.test(file.name)) {
+        const asr = await api.chatAsr(file)
+        if (asr.text) result.push({ name: file.name, text: asr.text })
+        else if (asr.message) antMessage.info(asr.message)
+        continue
+      }
+      // 图片与 Office / PDF 走服务端抽取，抽不到文本时至少把文件名带过去
+      const uploaded = await api.uploadChatFile(file)
+      result.push({ name: uploaded.name, text: uploaded.text })
+    } catch (e) {
+      antMessage.warning(`附件「${file.name}」解析失败：${errorText(e)}`)
+      result.push({ name: file.name, text: '' })
+    }
+  }
+  return result
 }
 
 /* ---------------- 发送与流式接收 ---------------- */
@@ -386,117 +450,19 @@ async function send() {
   const files = pendingFiles.value.slice()
   pendingFiles.value = []
   input.value = ''
+  attachmentsVisible.value = false
   sending.value = true
+  localSending = true
   startElapsed()
-  // 只发附件时，用补位指令作为本轮提问内容，保证服务端有稳定的 user content
+  // 只发附件时，用补位指令作为本轮提问内容，保证模型有稳定的用户意图
   const question = text
-    || `请阅读上方的附件内容，并回答：${files.map(f => f.name).join('、')} 中有什么需要关注的信息？`
+    || `请阅读我上传的附件，并回答：${files.map(f => f.name).join('、')} 中有什么需要关注的信息？`
   try {
     if (props.sendHandler) {
-      // 外部托管：交给调用方推理，回答以一次性文本回填
-      messages.value.push({ role: 'user', content: question, time: new Date().toISOString() })
-      scrollToBottom()
-      const streamMsg: ChatMessage = {
-        role: 'assistant', content: '', time: new Date().toISOString(), streaming: true
-      }
-      messages.value.push(streamMsg)
-      scrollToBottom()
-      const reply = await props.sendHandler(question)
-      streamMsg.content = reply
-      streamMsg.streaming = false
+      await sendExternal(question, files)
       return
     }
-    const sid = await ensureSession(text || files[0]?.name || '附件对话')
-    // 文本类文件仍走「抽取全文作为独立消息」的老通道（便于模型引用原文）；
-    // 图片与语音（T-M5-01 / T-M5-03 / T-M5-04）走多模态 parts 通道
-    const parts: ChatContentPart[] = []
-    for (const file of files) {
-      const part = fileToPart(file)
-      if (part.type === 'file' && /\.(txt|md|markdown|csv|tsv|json|yml|yaml|log|xml|html?|sql|properties|ini|conf)$/i.test(file.name)) {
-        try {
-          const entity = await api.uploadChatAttachment(sid, file)
-          messages.value.push(entity)
-        } catch (e) {
-          antMessage.error(`附件「${file.name}」上传失败：${errorText(e)}`)
-        }
-      } else if (part.type === 'audio') {
-        // 语音先尝试服务端转写；未配置时提示已自动改用浏览器识别
-        try {
-          const result = await api.chatAsr(file)
-          if (result.text) {
-            parts.push({ type: 'text', text: result.text })
-            continue
-          }
-          if (result.message) antMessage.info(result.message)
-        } catch {
-          antMessage.warning('语音识别失败，请改用文字输入')
-        }
-        parts.push(part)
-      } else {
-        parts.push(part)
-      }
-    }
-    messages.value.push({
-      role: 'user',
-      content: question,
-      time: new Date().toISOString(),
-      parts: parts.length ? parts : undefined
-    } as ChatMessage)
-    scrollToBottom()
-
-    const streamMsg: ChatMessage = {
-      role: 'assistant', content: '', thinking: '', time: new Date().toISOString(), streaming: true
-    }
-    messages.value.push(streamMsg)
-    scrollToBottom()
-
-    controller = new AbortController()
-    const current = props.agent
-    await openStream('/v1/chat/stream', {
-      sessionId: sid,
-      agentId: current?.id,
-      agentName: agentName.value,
-      modelId: current?.modelId,
-      content: question,
-      // 多模态片段：仅携带可序列化字段（本地预览 URL 不带出去）
-      parts: parts.map(p => ({
-        type: p.type,
-        text: p.text ?? null,
-        url: p.url ?? null,
-        name: p.name ?? null,
-        mimeType: p.mimeType ?? null,
-        size: p.size ?? null,
-        workspacePath: p.workspacePath ?? null
-      }))
-    }, (event, data) => {
-      const piece = String(data.text ?? '')
-      if (event === 'thinking') {
-        streamMsg.thinking = (streamMsg.thinking || '') + piece
-        scrollToBottom()
-      } else if (event === 'warning') {
-        // 模型不支持看图 / 文件抽取为空等提示（T-M5-03）：以轻提示告知，不打断回复
-        antMessage.warning(String(data.message ?? '部分附件未被处理'))
-      } else if (event === 'delta') {
-        // 正文开始输出后自动收起思考块，符合「先看结论」的阅读习惯
-        if (streamMsg.thinking && streamMsg.thinkOpen !== false) streamMsg.thinkOpen = false
-        streamMsg.content += piece
-        scrollToBottom()
-      } else if (event === 'done') {
-        streamMsg.id = data.messageId ? String(data.messageId) : undefined
-        streamMsg.tokens = Number(data.tokens ?? 0)
-        streamMsg.latencyMs = Number(data.latencyMs ?? 0)
-        streamMsg.sources = Array.isArray(data.sources)
-          ? (data.sources as ChatSource[])
-          : []
-        lastTokens.value = streamMsg.tokens || 0
-        lastLatency.value = streamMsg.latencyMs || 0
-        if (data.sessionId) activeSessionId.value = String(data.sessionId)
-      } else if (event === 'error') {
-        throw new Error(String(data.message ?? '回复失败'))
-      }
-    }, controller.signal)
-    streamMsg.streaming = false
-    await refreshSessions()
+    await sendToSession(question, text, files)
   } catch (e) {
     const aborted = e instanceof DOMException && e.name === 'AbortError'
     if (aborted) {
@@ -512,9 +478,143 @@ async function send() {
   } finally {
     controller = null
     sending.value = false
+    localSending = false
     stopElapsed()
     scrollToBottom()
   }
+}
+
+/** 外部托管模式：先落用户气泡，再由外部按增量回推思考过程与正文 */
+async function sendExternal(question: string, files: File[]) {
+  const parts = files.length ? files.map(fileToPart) : undefined
+  messages.value.push({
+    role: 'user', content: question, time: new Date().toISOString(), parts
+  })
+  scrollToBottom()
+  const streamMsg: ChatMessage = {
+    role: 'assistant', content: '', thinking: '', time: new Date().toISOString(), streaming: true
+  }
+  messages.value.push(streamMsg)
+  scrollToBottom()
+
+  const onEvent = (e: ChatStreamEvent) => {
+    if (e.type === 'thinking') {
+      streamMsg.thinking = (streamMsg.thinking || '') + (e.text || '')
+      scrollToBottom()
+    } else if (e.type === 'delta') {
+      // 正文开始输出后自动收起思考块，符合「先看结论」的阅读习惯
+      if (streamMsg.thinking && streamMsg.thinkOpen !== false) streamMsg.thinkOpen = false
+      streamMsg.content += (e.text || '')
+      scrollToBottom()
+    } else if (e.type === 'warning') {
+      antMessage.warning(e.message || '部分附件未被处理')
+    } else if (e.type === 'done') {
+      streamMsg.tokens = Number(e.tokens ?? 0)
+      streamMsg.latencyMs = Number(e.latencyMs ?? 0)
+      streamMsg.sources = e.sources || []
+    } else if (e.type === 'error') {
+      antMessage.error(e.message || '回复失败')
+    }
+  }
+
+  try {
+    const reply = await props.sendHandler!(question, onEvent)
+    // 外部返回的完整答复为准，避免增量拼接与实际回答不一致
+    streamMsg.content = reply
+  } finally {
+    streamMsg.streaming = false
+    scrollToBottom()
+  }
+}
+
+/** 平台会话模式：附件先入上下文，再走 SSE 流式对话 */
+async function sendToSession(question: string, rawText: string, files: File[]) {
+  const sid = await ensureSession(rawText || files[0]?.name || '附件对话')
+  // 文本类文件仍走「抽取全文作为独立消息」的通道（便于模型引用原文）；
+  // 图片与语音走多模态 parts 通道
+  const parts: ChatContentPart[] = []
+  for (const file of files) {
+    const part = fileToPart(file)
+    if (part.type === 'file' && isPlainText(file)) {
+      try {
+        const entity = await api.uploadChatAttachment(sid, file)
+        messages.value.push(entity)
+      } catch (e) {
+        antMessage.error(`附件「${file.name}」上传失败：${errorText(e)}`)
+      }
+    } else if (part.type === 'audio') {
+      try {
+        const result = await api.chatAsr(file)
+        if (result.text) {
+          parts.push({ type: 'text', text: result.text })
+          continue
+        }
+        if (result.message) antMessage.info(result.message)
+      } catch {
+        antMessage.warning('语音识别失败，请改用文字输入')
+      }
+      parts.push(part)
+    } else {
+      parts.push(part)
+    }
+  }
+  messages.value.push({
+    role: 'user',
+    content: question,
+    time: new Date().toISOString(),
+    parts: parts.length ? parts : undefined
+  } as ChatMessage)
+  scrollToBottom()
+
+  const streamMsg: ChatMessage = {
+    role: 'assistant', content: '', thinking: '', time: new Date().toISOString(), streaming: true
+  }
+  messages.value.push(streamMsg)
+  scrollToBottom()
+
+  controller = new AbortController()
+  const current = props.agent
+  await openStream('/v1/chat/stream', {
+    sessionId: sid,
+    agentId: current?.id,
+    agentName: agentName.value,
+    modelId: current?.modelId,
+    content: question,
+    // 多模态片段：仅携带可序列化字段（本地预览 URL 不带出去）
+    parts: parts.map(p => ({
+      type: p.type,
+      text: p.text ?? null,
+      url: p.url ?? null,
+      name: p.name ?? null,
+      mimeType: p.mimeType ?? null,
+      size: p.size ?? null,
+      workspacePath: p.workspacePath ?? null
+    }))
+  }, (event, data) => {
+    const piece = String(data.text ?? '')
+    if (event === 'thinking') {
+      streamMsg.thinking = (streamMsg.thinking || '') + piece
+      scrollToBottom()
+    } else if (event === 'warning') {
+      antMessage.warning(String(data.message ?? '部分附件未被处理'))
+    } else if (event === 'delta') {
+      if (streamMsg.thinking && streamMsg.thinkOpen !== false) streamMsg.thinkOpen = false
+      streamMsg.content += piece
+      scrollToBottom()
+    } else if (event === 'done') {
+      streamMsg.id = data.messageId ? String(data.messageId) : undefined
+      streamMsg.tokens = Number(data.tokens ?? 0)
+      streamMsg.latencyMs = Number(data.latencyMs ?? 0)
+      streamMsg.sources = Array.isArray(data.sources) ? (data.sources as ChatSource[]) : []
+      lastTokens.value = streamMsg.tokens || 0
+      lastLatency.value = streamMsg.latencyMs || 0
+      if (data.sessionId) activeSessionId.value = String(data.sessionId)
+    } else if (event === 'error') {
+      throw new Error(String(data.message ?? '回复失败'))
+    }
+  }, controller.signal)
+  streamMsg.streaming = false
+  await refreshSessions()
 }
 
 /** 停止生成：中断 fetch 流，已输出的内容保留 */
@@ -540,10 +640,10 @@ async function rate(m: ChatMessage, rating: 'up' | 'down') {
   if (m.feedback === rating) return
   let reason: string | undefined
   if (rating === 'down') {
-    const input = await askReason()
+    const value = await askReason()
     // undefined 表示用户取消点踩
-    if (input === undefined) return
-    reason = input || undefined
+    if (value === undefined) return
+    reason = value || undefined
   }
   try {
     const updated = await api.feedbackMessage(m.id, rating, reason)
@@ -583,7 +683,6 @@ async function regenerate(m: ChatMessage) {
     return
   }
   const index = messages.value.indexOf(m)
-  // 本地先清空，等接口返回完整内容后一次性替换，避免新旧内容混排
   const previous = { content: m.content, thinking: m.thinking, sources: m.sources }
   m.streaming = true
   m.content = ''
@@ -678,8 +777,14 @@ export default { name: 'AgentChatPanel' }
 
 <template>
   <div class="omni-ai agent-chat" :class="{ 'with-side': showSessions }">
-    <!-- 会话列表 -->
+    <!-- 左侧会话列表 -->
     <aside v-if="showSessions" class="chat-side">
+      <div class="side-head">
+        <span class="side-title">对话</span>
+        <button class="side-new" title="新建对话" @click="newChat">
+          <PlusOutlined />
+        </button>
+      </div>
       <Conversations
         class="omni-ai-conversations"
         :items="conversationItems"
@@ -692,14 +797,14 @@ export default { name: 'AgentChatPanel' }
       />
     </aside>
 
-    <!-- 对话主体 -->
+    <!-- 右侧对话主体 -->
     <section class="chat-main">
       <header v-if="showHead" class="chat-head">
         <div class="chat-head-title">
           <span class="chat-avatar">{{ agentInitial }}</span>
           <div>
-            <b>{{ agentName }}</b>
-            <p class="chat-sub">{{ agent?.description || '对话问答' }}</p>
+            <b>{{ headTitle }}</b>
+            <p class="chat-sub">{{ headDesc }}</p>
           </div>
         </div>
         <div class="chat-head-tools">
@@ -747,146 +852,167 @@ export default { name: 'AgentChatPanel' }
         </div>
 
         <!-- 消息列表 -->
-        <Bubble.List v-else :items="[]" class="chat-list">
-          <template #default>
-            <div v-for="(m, i) in messages" :key="m.id || i" class="chat-msg">
-              <Bubble
-                :placement="m.role === 'user' ? 'end' : 'start'"
-                :avatar="{ icon: m.role === 'user' ? h(UserOutlined) : h(RobotOutlined), size: 34 }"
-                :variant="m.role === 'user' ? 'filled' : 'outlined'"
-                shape="corner"
-                footer-placement="outer-start"
-              >
-                <template #header>
-                  <span class="msg-role">{{ roleName(m.role) }}</span>
-                </template>
-
-                <template #content>
-                  <!-- 多模态附件（T-M5-01）：图片缩略图 + 文件/语音卡片，用户与助手消息通用 -->
-                  <div v-if="m.parts?.length" class="msg-parts">
-                    <template v-for="(p, pi) in m.parts" :key="pi">
-                      <a
-                        v-if="p.type === 'image' && p.url"
-                        :href="p.url"
-                        target="_blank"
-                        class="part-image"
-                        :title="p.name || '图片'"
-                      >
-                        <img :src="p.url" :alt="p.name || '图片'" />
-                      </a>
-                      <a
-                        v-else-if="p.type !== 'text'"
-                        class="part-file"
-                        :href="p.url || undefined"
-                        target="_blank"
-                      >
-                        <FileTextOutlined />
-                        <span class="part-name">{{ p.name || '附件' }}</span>
-                        <span class="part-size">{{ p.size ? formatSize(p.size) : '' }}</span>
-                      </a>
-                    </template>
-                  </div>
-
-                  <!-- 思考过程 -->
-                  <Think
-                    v-if="m.role === 'assistant' && (m.thinking || m.streaming)"
-                    :title="m.streaming && !m.content ? `正在思考（${elapsed}s）` : '思考过程'"
-                    :loading="m.streaming && !m.content"
-                    :blink="m.streaming"
-                    :default-expanded="m.streaming && !m.content"
-                    :expanded="m.thinkOpen === false ? false : undefined"
-                    :icon="h(BulbOutlined)"
-                    @expand="(v: boolean) => { m.thinkOpen = v }"
-                  >
-                    <div class="think-text">{{ m.thinking || '正在整理思路…' }}</div>
-                  </Think>
-
-                  <!-- 正文：Markdown 渲染 -->
-                  <MarkdownRenderer
-                    v-if="m.content"
-                    :content="m.content"
-                    :streaming="!!m.streaming"
-                  />
-
-                  <!-- 引用来源 -->
-                  <Sources
-                    v-if="m.role === 'assistant' && m.sources?.length"
-                    class="msg-sources"
-                    title="引用来源"
-                    :items="sourceItems(m)"
-                  />
-
-                  <!-- 用量信息 -->
-                  <div
-                    v-if="m.role === 'assistant' && !m.streaming && (m.tokens || m.latencyMs)"
-                    class="omni-ai-usage"
-                  >
-                    本次 {{ m.tokens || 0 }} tokens · 耗时 {{ fmtDur(m.latencyMs || 0) }}
-                  </div>
-                </template>
-
-                <template #footer>
-                  <div v-if="!m.streaming && m.content" class="omni-ai-actions">
-                    <Actions :items="actionItems(m)" @click="(info: { key: string }) => onAction(info.key, m)" />
-                  </div>
-                </template>
-              </Bubble>
-            </div>
-          </template>
-        </Bubble.List>
-      </div>
-
-      <!-- 待上传附件 -->
-      <div v-if="pendingFiles.length" class="pending-files">
-        <span v-for="(f, i) in pendingFiles" :key="f.name + i" class="pending-file">
-          <FileTextOutlined />
-          {{ f.name }}
-          <button @click="removePending(i)">×</button>
-        </span>
-      </div>
-
-      <!-- 输入区 -->
-      <div class="omni-ai-sender">
-        <Sender
-          v-model:value="input"
-          :loading="sending"
-          :disabled="!agent && !sendHandler"
-          placeholder="输入问题，Enter 发送，Shift + Enter 换行；可拖入图片、文档、语音（单文件 ≤ 10MB，最多 6 个）"
-          :auto-size="{ minRows: 2, maxRows: 6 }"
-          submit-type="enter"
-          @submit="send"
-          @cancel="stopGenerating"
-          @paste-file="(files: FileList) => { Array.from(files).forEach(f => beforeUpload(f)) }"
-        >
-          <template #prefix>
-            <button class="sender-tool" title="添加附件（图片 / 文档 / 语音）" @click="attachmentsVisible = !attachmentsVisible">
-              <PlusOutlined />
-            </button>
-            <!-- 语音输入（T-M5-04）：浏览器支持时优先用 Web Speech，边说话边转文字 -->
-            <button
-              v-if="speechSupported"
-              class="sender-tool"
-              :class="{ active: listening }"
-              :title="listening ? '正在聆听，点击结束' : '语音输入'"
-              @click="toggleSpeech"
+        <div v-else class="chat-list">
+          <div v-for="(m, i) in messages" :key="m.id || i" class="chat-msg">
+            <Bubble
+              :placement="m.role === 'user' ? 'end' : 'start'"
+              :avatar="{ icon: m.role === 'user' ? h(UserOutlined) : h(RobotOutlined), size: 32 }"
+              :variant="m.role === 'user' ? 'filled' : 'outlined'"
+              shape="corner"
+              footer-placement="outer-start"
             >
-              <AudioOutlined />
-            </button>
-          </template>
-          <template #suffix>
-            <span v-if="sending" class="sender-hint">{{ elapsed }}s</span>
-            <button v-else class="sender-send" :disabled="!input.trim() && !pendingFiles.length" @click="send">
-              发送
-            </button>
-          </template>
-        </Sender>
-        <div v-if="attachmentsVisible" class="sender-attach">
-          <Attachments
-            accept=".txt,.md,.markdown,.csv,.tsv,.json,.yml,.yaml,.log,.xml,.html,.htm,.sql,.properties,.ini,.conf,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,image/*,audio/*"
-            :multiple="true"
-            :before-upload="beforeUpload"
-            placeholder="点击或拖拽图片、文档、语音到此处（单文件 ≤ 10MB，最多 6 个）"
-          />
+              <template #header>
+                <span class="msg-role">{{ roleName(m.role) }}</span>
+              </template>
+
+              <template #content>
+                <!-- 多模态附件：图片缩略图 + 文件/语音卡片 -->
+                <div v-if="m.parts?.length" class="msg-parts">
+                  <template v-for="(p, pi) in m.parts" :key="pi">
+                    <a
+                      v-if="p.type === 'image' && p.url"
+                      :href="p.url"
+                      target="_blank"
+                      class="part-image"
+                      :title="p.name || '图片'"
+                    >
+                      <img :src="p.url" :alt="p.name || '图片'" />
+                    </a>
+                    <a
+                      v-else-if="p.type !== 'text'"
+                      class="part-file"
+                      :href="p.url || undefined"
+                      target="_blank"
+                    >
+                      <FileTextOutlined />
+                      <span class="part-name">{{ p.name || '附件' }}</span>
+                      <span class="part-size">{{ p.size ? formatSize(p.size) : '' }}</span>
+                    </a>
+                  </template>
+                </div>
+
+                <!-- 思考过程 -->
+                <Think
+                  v-if="m.role === 'assistant' && (m.thinking || m.streaming)"
+                  :title="m.streaming && !m.content ? `正在思考（${elapsed}s）` : '思考过程'"
+                  :loading="m.streaming && !m.content"
+                  :blink="m.streaming"
+                  :default-expanded="m.streaming && !m.content"
+                  :expanded="m.thinkOpen === false ? false : undefined"
+                  :icon="h(BulbOutlined)"
+                  @expand="(v: boolean) => { m.thinkOpen = v }"
+                >
+                  <div class="think-text">{{ m.thinking || '正在整理思路…' }}</div>
+                </Think>
+
+                <!-- 正文：Markdown 渲染 -->
+                <MarkdownRenderer v-if="m.content" :content="m.content" :streaming="!!m.streaming" />
+                <span v-else-if="m.streaming" class="typing-dots"><i /><i /><i /></span>
+
+                <!-- 引用来源 -->
+                <Sources
+                  v-if="m.role === 'assistant' && m.sources?.length"
+                  class="msg-sources"
+                  title="引用来源"
+                  :items="sourceItems(m)"
+                />
+
+                <!-- 用量信息 -->
+                <div
+                  v-if="m.role === 'assistant' && !m.streaming && (m.tokens || m.latencyMs)"
+                  class="omni-ai-usage"
+                >
+                  本次 {{ m.tokens || 0 }} tokens · 耗时 {{ fmtDur(m.latencyMs || 0) }}
+                </div>
+              </template>
+
+              <template #footer>
+                <div v-if="!m.streaming && m.content" class="omni-ai-actions">
+                  <Actions :items="actionItems(m)" @click="(info: { key: string }) => onAction(info.key, m)" />
+                </div>
+              </template>
+            </Bubble>
+          </div>
+        </div>
+      </div>
+
+      <!-- 输入区：悬浮卡片，工具栏在左下、发送按钮在右下 -->
+      <div class="omni-ai-sender">
+        <div class="sender-card">
+          <!-- 待上传附件 -->
+          <div v-if="pendingFiles.length" class="pending-files">
+            <span v-for="(f, i) in pendingFiles" :key="f.name + i" class="pending-file">
+              <FileTextOutlined />
+              <span class="pending-name">{{ f.name }}</span>
+              <span class="pending-size">{{ formatSize(f.size) }}</span>
+              <button @click="removePending(i)">×</button>
+            </span>
+          </div>
+
+          <Sender
+            v-model:value="input"
+            :loading="sending"
+            :disabled="!agent && !sendHandler"
+            placeholder="输入问题，Enter 发送，Shift + Enter 换行"
+            :auto-size="{ minRows: 2, maxRows: 8 }"
+            submit-type="enter"
+            :class="{ 'sender-plain': true }"
+            @submit="send"
+            @cancel="stopGenerating"
+            @paste-file="(files: FileList) => { Array.from(files).forEach(f => beforeUpload(f)) }"
+          >
+            <template #prefix>
+              <div class="sender-tools">
+                <button
+                  class="sender-tool"
+                  :class="{ active: attachmentsVisible }"
+                  title="添加附件（图片 / 文档 / 语音）"
+                  @click="attachmentsVisible = !attachmentsVisible"
+                >
+                  <PlusOutlined />
+                </button>
+                <button
+                  v-if="speechSupported"
+                  class="sender-tool"
+                  :class="{ active: listening }"
+                  :title="listening ? '正在聆听，点击结束' : '语音输入'"
+                  @click="toggleSpeech"
+                >
+                  <AudioOutlined />
+                </button>
+                <span v-if="sending" class="sender-elapsed">{{ elapsed }}s</span>
+              </div>
+            </template>
+            <template #suffix>
+              <button
+                v-if="sending"
+                class="sender-stop"
+                title="停止生成"
+                @click="stopGenerating"
+              >
+                <StopOutlined />
+              </button>
+              <button
+                v-else
+                class="sender-send"
+                :disabled="!canSend"
+                title="发送"
+                @click="send"
+              >
+                <ArrowUpOutlined />
+              </button>
+            </template>
+          </Sender>
+
+          <!-- 附件选择：点击「+」后就地展开，不遮挡输入内容 -->
+          <div v-if="attachmentsVisible" class="sender-attach">
+            <Attachments
+              accept=".txt,.md,.markdown,.csv,.tsv,.json,.yml,.yaml,.log,.xml,.html,.htm,.sql,.properties,.ini,.conf,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,image/*,audio/*"
+              :multiple="true"
+              :before-upload="beforeUpload"
+              placeholder="点击或拖拽图片、文档、语音到此处（单文件 ≤ 10MB，最多 6 个）"
+            />
+          </div>
         </div>
         <div class="chat-foot">
           <span>内容由 AI 生成，无法确保真实准确，仅供参考。</span>
@@ -902,17 +1028,64 @@ export default { name: 'AgentChatPanel' }
   display: flex;
   flex: 1;
   min-height: 0;
-  gap: 14px;
-  /* 事件绑定到模板时用到的辅助类 */
+  gap: 12px;
 }
 
+/* ---------------- 左侧会话栏 ---------------- */
 .chat-side {
-  width: 210px;
-  flex: 0 0 210px;
-  overflow-y: auto;
-  padding-right: 4px;
+  display: flex;
+  width: 216px;
+  flex: 0 0 216px;
+  min-height: 0;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 10px;
+  background: var(--fill-1);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
 }
 
+.side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px 6px;
+}
+
+.side-title {
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.side-new {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  background: var(--panel-bg);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.side-new:hover {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+.chat-side :deep(.omni-ai-conversations) {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* ---------------- 右侧主体 ---------------- */
 .chat-main {
   display: flex;
   flex: 1;
@@ -926,7 +1099,7 @@ export default { name: 'AgentChatPanel' }
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding-bottom: 10px;
+  padding: 0 2px 12px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -950,6 +1123,12 @@ export default { name: 'AgentChatPanel' }
   font-weight: 600;
 }
 
+.chat-head-title b {
+  display: block;
+  font-size: 15px;
+  line-height: 1.3;
+}
+
 .chat-sub {
   margin: 0;
   color: var(--ink-3);
@@ -957,7 +1136,7 @@ export default { name: 'AgentChatPanel' }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 480px;
+  max-width: 520px;
 }
 
 .tool-btn {
@@ -1034,19 +1213,22 @@ export default { name: 'AgentChatPanel' }
   font-size: 12px;
 }
 
+/* ---------------- 消息区 ---------------- */
 .chat-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px 4px 8px;
+  padding: 18px 6px 12px;
+  scroll-behavior: smooth;
 }
 
 .chat-list {
-  display: block;
-}
-
-.chat-msg + .chat-msg {
-  margin-top: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 900px;
+  margin: 0 auto;
+  width: 100%;
 }
 
 .msg-role {
@@ -1064,7 +1246,31 @@ export default { name: 'AgentChatPanel' }
   margin-top: 10px;
 }
 
-/* 多模态附件气泡（T-M5-01）：图片缩略图横排，文件以卡片样式呈现 */
+/* 正文流式但还无内容时的等待动画 */
+.typing-dots {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px 0;
+}
+
+.typing-dots i {
+  width: 6px;
+  height: 6px;
+  background: var(--brand);
+  border-radius: 50%;
+  opacity: 0.35;
+  animation: omni-blink 1.2s infinite;
+}
+
+.typing-dots i:nth-child(2) { animation-delay: 0.2s; }
+.typing-dots i:nth-child(3) { animation-delay: 0.4s; }
+
+@keyframes omni-blink {
+  0%, 80%, 100% { opacity: 0.2; }
+  40% { opacity: 1; }
+}
+
+/* 多模态附件气泡：图片缩略图横排，文件以卡片样式呈现 */
 .msg-parts {
   display: flex;
   flex-wrap: wrap;
@@ -1118,23 +1324,119 @@ export default { name: 'AgentChatPanel' }
   font-size: 11.5px;
 }
 
+/* ---------------- 输入区 ---------------- */
+.omni-ai-sender {
+  padding-top: 4px;
+}
+
+.sender-card {
+  padding: 8px 10px 6px;
+  background: var(--panel-bg);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 2px 10px rgb(15 23 42 / 4%);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.sender-card:focus-within {
+  border-color: var(--brand);
+  box-shadow: 0 2px 14px rgb(77 107 254 / 12%);
+}
+
+.sender-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sender-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  background: none;
+  border: none;
+  border-radius: 8px;
+  color: var(--ink-3);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.sender-tool:hover {
+  background: var(--fill-1);
+  color: var(--brand);
+}
+
+.sender-tool.active {
+  background: var(--brand-bg);
+  color: var(--brand);
+}
+
+.sender-elapsed {
+  color: var(--ink-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sender-send,
+.sender-stop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 50%;
+  color: #fff;
+  cursor: pointer;
+  transition: opacity 0.2s, background 0.2s;
+}
+
+.sender-send {
+  background: var(--brand);
+}
+
+.sender-send:disabled {
+  background: var(--fill-2);
+  color: var(--ink-3);
+  cursor: not-allowed;
+}
+
+.sender-stop {
+  background: var(--ink-2);
+}
+
 .pending-files {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 8px 0 0;
+  padding: 2px 2px 8px;
 }
 
 .pending-file {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 8px;
+  max-width: 260px;
+  padding: 4px 9px;
   background: var(--fill-1);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 8px;
   color: var(--ink-2);
   font-size: 12px;
+}
+
+.pending-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pending-size {
+  flex: 0 0 auto;
+  color: var(--ink-3);
+  font-size: 11.5px;
 }
 
 .pending-file button {
@@ -1149,55 +1451,10 @@ export default { name: 'AgentChatPanel' }
 
 .pending-file button:hover { color: var(--danger, #f53f3f); }
 
-.sender-tool {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  background: none;
-  border: none;
-  border-radius: 8px;
-  color: var(--ink-3);
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.sender-tool:hover {
-  background: var(--fill-1);
-  color: var(--brand);
-}
-
-/* 语音输入进行中（T-M5-04）：常亮提示，避免用户以为没点上 */
-.sender-tool.active {
-  background: var(--brand-bg);
-  color: var(--brand);
-}
-
-.sender-send {
-  padding: 5px 16px;
-  background: var(--brand);
-  border: none;
-  border-radius: 8px;
-  color: #fff;
-  cursor: pointer;
-  font-size: 13px;
-  transition: opacity 0.2s;
-}
-
-.sender-send:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.sender-hint {
-  color: var(--ink-3);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
 .sender-attach {
   margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
 }
 
 .chat-foot {
@@ -1215,5 +1472,18 @@ export default { name: 'AgentChatPanel' }
   gap: 4px;
   color: var(--brand);
   cursor: pointer;
+}
+
+/* 让 Sender 内部容器铺满卡片，工具栏与发送按钮靠下对齐 */
+:deep(.omni-ai-sender .ant-sender),
+:deep(.sender-card .ant-sender) {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+}
+
+:deep(.sender-card .ant-sender-content) {
+  align-items: flex-end;
 }
 </style>

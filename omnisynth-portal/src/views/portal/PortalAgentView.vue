@@ -445,7 +445,7 @@ onBeforeUnmount(() => {
           class="env-chat"
           :agent="agent"
           :user-name="user.name"
-          :show-head="false"
+          :show-head="true"
         />
 
         <!-- 流程执行 -->

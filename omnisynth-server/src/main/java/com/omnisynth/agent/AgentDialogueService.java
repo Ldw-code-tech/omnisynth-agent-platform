@@ -3,16 +3,24 @@ package com.omnisynth.agent;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.omnisynth.common.BizException;
+import com.omnisynth.model.LiteLlmClient;
 import com.omnisynth.model.ModelDtos;
 import com.omnisynth.model.ModelRouterService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executor;
 import java.util.stream.Collectors;
 
 /**
@@ -36,17 +44,98 @@ public class AgentDialogueService {
     private final ModelRouterService modelRouterService;
     private final AgentRepository agentRepository;
     private final ObjectMapper objectMapper;
+    /** 与对话流式接口共用线程池，避免占用 Tomcat 请求线程 */
+    private final Executor chatExecutor;
 
     public AgentDialogueService(ModelRouterService modelRouterService,
                                 AgentRepository agentRepository,
-                                ObjectMapper objectMapper) {
+                                ObjectMapper objectMapper,
+                                @Qualifier("chatExecutor") Executor chatExecutor) {
         this.modelRouterService = modelRouterService;
         this.agentRepository = agentRepository;
         this.objectMapper = objectMapper;
+        this.chatExecutor = chatExecutor;
     }
 
     /** 对话理解：调用选定模型，返回回复文本与结构化草稿 */
     public AgentDtos.DialogueResult chat(AgentDtos.DialogueRequest request) {
+        List<AgentDtos.DialogueMessage> history = normalize(request);
+        String system = buildSystemPrompt();
+        String prompt = toPrompt(history, request.attachments());
+
+        ModelDtos.ChatResult result = modelRouterService.chat(
+                request.modelId(), system, prompt, List.of(), 0, 0.2, 1500);
+        return parse(result, request.modelId());
+    }
+
+    /**
+     * 对话理解（流式）：思维链按增量推送，结束时补一帧 done 给出解析后的答复与草稿。
+     *
+     * <p>模型被要求「只输出 JSON」，逐 token 推给前端会出现未闭合的 JSON 片段，
+     * 因此正文不逐字推送，而由 done 帧一次性给出解析后的可读答复；</p>
+     */
+    public SseEmitter stream(AgentDtos.DialogueRequest request) {
+        List<AgentDtos.DialogueMessage> history = normalize(request);
+        String system = buildSystemPrompt();
+        String prompt = toPrompt(history, request.attachments());
+        SseEmitter emitter = new SseEmitter(180_000L);
+        chatExecutor.execute(() -> doStream(request.modelId(), system, prompt, emitter));
+        return emitter;
+    }
+
+    private void doStream(String modelId, String system, String prompt, SseEmitter emitter) {
+        StringBuilder thinking = new StringBuilder();
+        boolean[] closed = new boolean[1];
+        try {
+            emitter.send(SseEmitter.event().name("start")
+                    .data(Map.of("modelId", modelId == null ? "" : modelId), MediaType.APPLICATION_JSON));
+            ModelDtos.ChatResult result = modelRouterService.streamChat(
+                    modelId, system, prompt, List.of(), 0, 0.2, 1500,
+                    new LiteLlmClient.StreamHandler() {
+                        @Override
+                        public void onThinking(String piece) {
+                            thinking.append(piece);
+                            emit(emitter, closed, "thinking", Map.of("text", piece));
+                        }
+
+                        @Override
+                        public void onContent(String piece) {
+                            // JSON 片段不适合直接展示，正文由 done 帧统一给出解析结果
+                        }
+                    });
+            AgentDtos.DialogueResult parsed = parse(result, modelId);
+            Map<String, Object> done = new LinkedHashMap<>();
+            done.put("reply", parsed.reply());
+            done.put("ready", parsed.ready());
+            done.put("draft", parsed.draft());
+            done.put("modelId", parsed.modelId());
+            done.put("thinking", result.thinking() == null ? thinking.toString() : result.thinking());
+            done.put("tokens", result.usage() == null ? 0 : result.usage().totalTokens());
+            done.put("latencyMs", result.latencyMs());
+            emitter.send(SseEmitter.event().name("done").data(done, MediaType.APPLICATION_JSON));
+            emitter.complete();
+        } catch (Exception e) {
+            log.warn("对话创建流式失败：{}", e.getMessage());
+            emit(emitter, closed, "error",
+                    Map.of("message", e.getMessage() == null ? "回复失败" : e.getMessage()));
+            emitter.completeWithError(e);
+        }
+    }
+
+    /** 单帧推送：客户端断开后静默丢弃后续分片，避免刷大量 IOException 日志 */
+    private void emit(SseEmitter emitter, boolean[] closed, String event, Map<String, Object> data) {
+        if (closed[0]) {
+            return;
+        }
+        try {
+            emitter.send(SseEmitter.event().name(event).data(data, MediaType.APPLICATION_JSON));
+        } catch (IOException | IllegalStateException e) {
+            closed[0] = true;
+        }
+    }
+
+    /** 入参校验与裁剪：空消息直接拒绝，超长对话只保留最近若干轮 */
+    private List<AgentDtos.DialogueMessage> normalize(AgentDtos.DialogueRequest request) {
         if (request == null || request.messages() == null || request.messages().isEmpty()) {
             throw BizException.badRequest("对话内容不能为空");
         }
@@ -56,19 +145,30 @@ public class AgentDialogueService {
         if (history.isEmpty()) {
             throw BizException.badRequest("对话内容不能为空");
         }
-        if (history.size() > MAX_MESSAGES) {
-            history = history.subList(history.size() - MAX_MESSAGES, history.size());
-        }
+        return history.size() > MAX_MESSAGES
+                ? history.subList(history.size() - MAX_MESSAGES, history.size())
+                : history;
+    }
 
-        String system = buildSystemPrompt();
+    /** 多轮对话拼成单条提示词，保持与原有非流式入口完全一致的上下文口径 */
+    private String toPrompt(List<AgentDtos.DialogueMessage> history,
+                            List<AgentDtos.DialogueAttachment> attachments) {
         String transcript = history.stream()
                 .map(m -> ("assistant".equalsIgnoreCase(m.role()) ? "助手：" : "用户：") + cut(m.content()))
                 .collect(Collectors.joining("\n"));
-        String prompt = "以下是当前对话：\n" + transcript + "\n\n请基于以上对话继续，并严格按约定只输出 JSON。";
-
-        ModelDtos.ChatResult result = modelRouterService.chat(
-                request.modelId(), system, prompt, List.of(), 0, 0.2, 1500);
-        return parse(result, request.modelId());
+        StringBuilder prompt = new StringBuilder("以下是当前对话：\n").append(transcript).append('\n');
+        // 附件正文（前端抽取的文本）直接作为参考材料，避免模型对用户提到的附件无从下手
+        if (attachments != null && !attachments.isEmpty()) {
+            prompt.append("\n用户本轮附带的材料：\n");
+            for (AgentDtos.DialogueAttachment item : attachments) {
+                if (item == null || item.text() == null || item.text().isBlank()) {
+                    continue;
+                }
+                prompt.append("【").append(cut(item.name(), 80)).append("】\n")
+                        .append(cut(item.text(), MAX_CONTENT)).append('\n');
+            }
+        }
+        return prompt.append("\n请基于以上对话继续，并严格按约定只输出 JSON。").toString();
     }
 
     /** 系统提示：约束模型先追问、信息足够时输出可落库的草稿 */

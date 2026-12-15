@@ -2,6 +2,7 @@ package com.omnisynth.agent;
 
 import com.omnisynth.common.ApiResult;
 import jakarta.validation.Valid;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -11,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
 import java.util.Map;
@@ -37,6 +39,12 @@ public class AgentController {
     @PostMapping("/dialogue")
     public ApiResult<AgentDtos.DialogueResult> dialogue(@RequestBody AgentDtos.DialogueRequest request) {
         return ApiResult.ok(dialogueService.chat(request));
+    }
+
+    /** 对话创建（流式）：thinking / done / error 事件，供创建中心边想边出字 */
+    @PostMapping(value = "/dialogue/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter dialogueStream(@RequestBody AgentDtos.DialogueRequest request) {
+        return dialogueService.stream(request);
     }
 
     @GetMapping

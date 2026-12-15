@@ -10,7 +10,7 @@
  */
 import type {
   Agent, Announcement, ApprovalTask, AtomComponent, AuditLog, ChatMessage, ChatSession,
-  AgentPromptView, ChatSource, ComponentItem,
+  AgentPromptView, ChatSource, ChatContentPart, ComponentItem,
   HitlTask, KnowledgeBase, McpService, ModelItem, PermissionItem, Role, RoleKey,
   Tenant, User, WorkTask, Workflow, FlowNode, FlowEdge, FlowNodeKind, LifecycleStatus, Priority,
   MenuConfigItem,
@@ -801,6 +801,7 @@ function toMessage(m: {
   feedback?: string
   feedbackText?: string
   sources?: ChatSource[]
+  parts?: ChatContentPart[]
 }): ChatMessage {
   return {
     id: m.id,
@@ -812,7 +813,8 @@ function toMessage(m: {
     latencyMs: m.latencyMs || 0,
     feedback: (m.feedback === 'up' || m.feedback === 'down' ? m.feedback : '') as ChatMessage['feedback'],
     feedbackText: m.feedbackText || undefined,
-    sources: m.sources || []
+    sources: m.sources || [],
+    parts: m.parts?.length ? m.parts : undefined
   }
 }
 
@@ -1537,6 +1539,20 @@ export const api = {
       `/v1/chat/sessions/${encodeURIComponent(sessionId)}/attachments`,
       { method: 'POST', body: form }, 60000)
     return toMessage(row)
+  },
+
+  /** 对话附件上传（不绑定会话）：返回抽取后的文本，供外部托管对话与模型直接对话使用 */
+  async uploadChatFile(file: File): Promise<{ text: string; name: string; url: string | null }> {
+    const form = new FormData()
+    form.append('file', file)
+    const row = await request<{ part?: ChatContentPart; reference?: string }>(
+      '/v1/chat/upload', { method: 'POST', body: form }, 60000)
+    const part = row.part
+    return {
+      text: part?.text || '',
+      name: part?.name || file.name,
+      url: part?.url || null
+    }
   },
 
   /**
