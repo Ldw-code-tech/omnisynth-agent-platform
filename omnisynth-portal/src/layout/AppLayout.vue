@@ -559,7 +559,7 @@ function isActive(menu: MenuItem) {
 }
 
 /** 分组首页本身就是业务页面（而非纯容器）的菜单项：点击一级菜单应直接进入该页面 */
-const LANDING_GROUPS = new Set(['create', 'developer'])
+const LANDING_GROUPS = new Set(['create', 'developer', 'system'])
 
 /** 点击一级菜单：有子菜单时先切换展开状态并进入分组首页，否则直接路由跳转 */
 function onMenuClick(menu: MenuItem) {

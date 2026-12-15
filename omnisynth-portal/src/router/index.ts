@@ -79,7 +79,8 @@ const routes: RouteRecordRaw[] = [
       { path: 'developer/mcp-builder', name: 'mcp-builder', component: () => import('@/views/developer/McpServerBuilderView.vue'), meta: { title: 'MCP Server 构建器', module: 'developer' } },
 
       // 系统管理：仅超级管理员（admin）可见，路由守卫按 meta.module 拦截
-      { path: 'system', redirect: '/system/tenants' },
+      // 系统管理分组首页：总览页，承载运行状态监控与管理入口，不再直接跳到租户管理
+      { path: 'system', name: 'system-overview', component: () => import('@/views/system/SystemOverviewView.vue'), meta: { title: '系统管理', module: 'system' } },
       { path: 'system/tenants', name: 'system-tenants', component: () => import('@/views/system/SystemTenantView.vue'), meta: { title: '租户管理', module: 'system' } },
       { path: 'system/users', name: 'system-users', component: () => import('@/views/system/SystemUserView.vue'), meta: { title: '用户管理', module: 'system' } },
       { path: 'system/roles', name: 'system-roles', component: () => import('@/views/system/SystemRoleView.vue'), meta: { title: '角色管理', module: 'system' } },

@@ -201,6 +201,16 @@ export interface SlaMetrics {
 }
 
 /** 首页 / 运营中心使用的真实平台指标 */
+/** 前端异常监控事件（后端内存环形缓冲保留最近 500 条） */
+export interface MonitorEvent {
+  type: string
+  message: string
+  url: string
+  stack: string
+  userAgent: string
+  time: string
+}
+
 export interface PlatformMetrics {
   totalRuns: number
   successRate: number
@@ -2045,6 +2055,11 @@ export const api = {
 
   async sla(): Promise<SlaMetrics> {
     return request<SlaMetrics>('/v1/operations/sla')
+  },
+
+  /** 前端异常监控事件（内存环形缓冲，最近 500 条）：系统管理总览页展示线上异常 */
+  async monitorEvents(): Promise<MonitorEvent[]> {
+    return request<MonitorEvent[]>('/v1/system/monitor/events')
   },
 
   /* ============ 统计 ============ */
