@@ -143,7 +143,13 @@ public final class FileTools {
             }
             try {
                 WorkspaceDtos.FileView existing = workspaceService.stat(ctx.workspaceId(), normalized);
-                WorkspaceDtos.FileView file = overwrite(existing, ctx, normalized, content, dir, fileName);
+                if (existing != null) {
+                    // 任务重跑、同名产物再次归档都属于正常场景，不应因为同名文件存在就整体失败
+                    // （失败还会连带触发降级，把一次正常覆盖变成一次「写入不可用」）。
+                    workspaceService.delete(ctx.workspaceId(), existing.path());
+                }
+                WorkspaceDtos.FileView file = workspaceService.upload(ctx.workspaceId(), dir, fileName,
+                        content.getBytes(StandardCharsets.UTF_8));
                 boolean wasCreated = existing == null;
                 ToolResult.Artifact artifact = new ToolResult.Artifact(
                         file.name(), file.path(), file.sizeBytes(), file.mimeType());
@@ -159,25 +165,6 @@ public final class FileTools {
                 throw ToolException.fatal("写入文件失败：" + e.getMessage());
             }
         }
-    }
-
-    /**
-     * 写入目标文件：不存在则新建，已存在则「先删后写」覆盖。
-     *
-     * <p>任务重跑、同名产物再次归档都属于正常场景，不应因为同名文件存在就整体失败
-     * （失败还会连带触发降级，把一次正常覆盖变成一次「写入不可用」）。</p>
-     *
-     * @param existing 目标路径上已有的文件；null 表示新建
-     */
-    private WorkspaceDtos.FileView overwrite(WorkspaceDtos.FileView existing, ToolContext ctx, String path,
-                                             String content, String dir, String fileName) {
-        if (existing != null) {
-            workspaceService.delete(ctx.workspaceId(), path);
-            dir = existing.parentPath() == null || existing.parentPath().isBlank() ? "/" : existing.parentPath();
-            fileName = existing.name();
-        }
-        return workspaceService.upload(ctx.workspaceId(), dir, fileName,
-                content.getBytes(StandardCharsets.UTF_8));
     }
 
     /**
