@@ -43,9 +43,11 @@ const routes: RouteRecordRaw[] = [
       // 文件中心：工作空间目录浏览、上传下载、预览（M1 二期），归属「我的工作」
       { path: 'workspace/files', name: 'file-center', component: () => import('@/views/workspace/FileCenterView.vue'), meta: { title: '文件中心', module: 'work' } },
 
+      // 任务调度中心 · 分组落地页：汇总单智能体执行与多智能体协调的真实指标
+      { path: 'task-center', name: 'task-center', component: () => import('@/views/task/TaskCenterView.vue'), meta: { title: '任务调度中心', module: 'dispatch' } },
       // 任务调度中心 · 单智能体执行（M2）：目标 → 计划确认 → 步骤流执行 → 产物
-      { path: 'tasks', name: 'task-list', component: () => import('@/views/task/TaskListView.vue'), meta: { title: '单智能体执行', module: 'work' } },
-      { path: 'tasks/:id', name: 'task-detail', component: () => import('@/views/task/TaskDetailView.vue'), meta: { title: '任务详情', module: 'work' } },
+      { path: 'tasks', name: 'task-list', component: () => import('@/views/task/TaskListView.vue'), meta: { title: '单智能体执行', module: 'dispatch' } },
+      { path: 'tasks/:id', name: 'task-detail', component: () => import('@/views/task/TaskDetailView.vue'), meta: { title: '任务详情', module: 'dispatch' } },
 
       // 任务调度中心 · 多智能体协调：广场选人 → 项目协作 → 任务流转 → 工作流节点绑定
       { path: 'dispatch', name: 'dispatch', component: () => import('@/views/dispatch/DispatchListView.vue'), meta: { title: '多智能体协调', module: 'dispatch' } },

@@ -160,7 +160,7 @@ const MODULE_OPTIONS = [
   { key: 'square', label: '智能体广场' },
   { key: 'work', label: '我的工作' },
   { key: 'knowledge', label: '知识库管理' },
-  { key: 'dispatch', label: '多智能体协调' },
+  { key: 'dispatch', label: '任务调度中心' },
   { key: 'create', label: '创建中心' },
   { key: 'govern', label: '治理中心' },
   { key: 'operate', label: '运营中心' },

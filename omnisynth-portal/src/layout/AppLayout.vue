@@ -306,7 +306,11 @@ const openGroups = ref<string[]>(['create'])
 // 路由变化时自动展开所属分组，保证直接访问子页面时父菜单可见；
 // 注意不与 isGroupOpen 的路由前缀判断叠加，否则用户手动收起后会被立即重新展开
 watch(() => route.path, (path) => {
-  const hit = MENUS.find(m => m.children?.length && (path === m.path || path.startsWith(`${m.path}/`)))
+  const hit = MENUS.find(m => m.children?.length && (
+    path === m.path || path.startsWith(`${m.path}/`) ||
+    // 任务调度中心等无独立落地页的分组，子项路径不在分组前缀下，按子菜单路径归属匹配
+    m.children.some(c => path.startsWith(c.path))
+  ))
   if (hit && !openGroups.value.includes(hit.key)) openGroups.value.push(hit.key)
 }, { immediate: true })
 
@@ -563,7 +567,15 @@ function isActive(menu: MenuItem) {
 }
 
 /** 分组首页本身就是业务页面（而非纯容器）的菜单项：点击一级菜单应直接进入该页面 */
-const LANDING_GROUPS = new Set(['create', 'developer', 'system'])
+const LANDING_GROUPS = new Set(['create', 'developer', 'system', 'task-center'])
+
+/**
+ * 子菜单一级路径映射：分组没有独立落地页（如任务调度中心的 /task-center）时，
+ * 面包屑无法用 startsWith 匹配一级路径，需按子项路径反查其所属分组。
+ */
+function groupOfChildPath(path: string): MenuItem | undefined {
+  return visibleMenus.value.find(m => (m.children || []).some(c => path.startsWith(c.path)))
+}
 
 /** 点击一级菜单：有子菜单时先切换展开状态并进入分组首页，否则直接路由跳转 */
 function onMenuClick(menu: MenuItem) {
@@ -572,21 +584,31 @@ function onMenuClick(menu: MenuItem) {
     const idx = openGroups.value.indexOf(menu.key)
     if (idx >= 0) openGroups.value.splice(idx, 1)
     else openGroups.value.push(menu.key)
-    // 落地型分组的首页是真实页面，点击一级菜单直接进入；
+    // 落地型分组的首页是真实页面，点击一级菜单直接进入该页面；
+    // 无独立落地页的分组（任务调度中心）跳转到第一个子菜单；
     // 其余分组首页只是容器，仅在当前不在该分组下时才跳转，避免打断用户
-    if (LANDING_GROUPS.has(menu.key) ? route.path !== menu.path : !route.path.startsWith(menu.path)) {
-      router.push(menu.path)
+    if (LANDING_GROUPS.has(menu.key)) {
+      if (route.path !== menu.path) router.push(menu.path)
+    } else if (!isUnderGroup(menu) && menu.children?.[0]) {
+      router.push(menu.children[0].path)
     }
     return
   }
   router.push(menu.path)
 }
 
+/** 当前路由是否已在某个分组下（含无独立落地页分组的子菜单路径） */
+function isUnderGroup(menu: MenuItem) {
+  return route.path.startsWith(menu.path) || (menu.children || []).some(c => route.path.startsWith(c.path))
+}
+
 /** 面包屑：首页 / 当前模块 / 当前页面 */
 const crumbs = computed(() => {
   const list: string[] = []
   // 先找当前路由所属的一级模块，再补充路由 meta.title；两者相同时不重复展示
+  // 一级分组无独立落地页时（任务调度中心），按子菜单路径归属反查分组，保证面包屑带上一级名称
   const parent = visibleMenus.value.find(m => route.path.startsWith(m.path) && m.path !== '/home')
+    || groupOfChildPath(route.path)
   if (parent && parent.key !== 'home') list.push(parent.title)
   const title = String(route.meta.title || '')
   if (title && title !== parent?.title) list.push(title)

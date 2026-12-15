@@ -28,10 +28,11 @@ export const MENUS: MenuItem[] = [
   // 知识库管理：独立一级入口，面向全员的知识资产沉淀与检索
   { key: 'knowledge', title: '知识库管理', path: '/knowledge', icon: 'icon-book', module: 'knowledge' },
   // 任务调度中心：单智能体执行（一句话目标→规划→执行→产物）与多智能体协调（跨智能体项目协作）
+  // 一级菜单为分组容器，落地页 /task-center 汇总两类执行的实时指标
   {
     key: 'task-center', title: '任务调度中心', path: '/task-center', icon: 'icon-command', module: 'dispatch',
     children: [
-      { key: 'tasks', title: '单智能体执行', path: '/tasks', icon: 'icon-command', module: 'work' },
+      { key: 'tasks', title: '单智能体执行', path: '/tasks', icon: 'icon-command', module: 'dispatch' },
       { key: 'dispatch', title: '多智能体协调', path: '/dispatch', icon: 'icon-robot', module: 'dispatch' }
     ]
   },
