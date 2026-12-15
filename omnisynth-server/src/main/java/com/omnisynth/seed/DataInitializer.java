@@ -530,7 +530,7 @@ public class DataInitializer implements CommandLineRunner {
                 21400, 980, 1, "qwen2.5-72b");
         modelRouterService.seedModel("m-4", "本地 vLLM", "Qwen2.5-72B", "qwen2.5-72b",
                 "32K", "文本生成,Function Calling", 0, 0, "启用", true, "境内",
-                9820, 760, 2, "deepseek-v3");
+                9820, 760, 2, "m-3");
         modelRouterService.seedModel("m-1", "阿里云", "Qwen-Max", "qwen-max",
                 "128K", "文本生成,Function Calling,推理", 0.02, 0.06, "启用", false, "境内",
                 12840, 1450, 3, "qwen2.5-72b");
@@ -706,10 +706,12 @@ public class DataInitializer implements CommandLineRunner {
      *
      * <p>与 {@link #seedAgents()} 的关键差异：这里显式写入 prompt、modelId、knowledgeIdsJson，
      * 使智能体在对话与任务链路中真正可用；工作流派生的智能体这三项为空，只能作为台账演示，
-     * 会话时会回退平台默认系统提示词。modelId 统一取种子台账中的 deepseek-v3（优先级最高）。</p>
+     * 会话时会回退平台默认系统提示词。modelId 统一取模型台账主键 m-3，
+     * 避免用别名匹配到备用模型（别名随接入配置变化，主键稳定）。</p>
      */
     private void seedAgentPresets() {
-        String model = "deepseek-v3";
+        String model = "m-3";
+        repairPresetAgentModel();
         String tenant = "t-1";
         String inputs = "[{\"name\":\"task_input\",\"type\":\"string\",\"required\":true,"
                 + "\"desc\":\"业务任务描述或待处理内容\"}]";
@@ -797,6 +799,25 @@ public class DataInitializer implements CommandLineRunner {
         agent.setCreatedAt(LocalDateTime.now());
         agent.setUpdatedAt(LocalDateTime.now());
         return agent;
+    }
+
+    /**
+     * 自愈存量数据：早期种子把预设智能体绑定到别名 deepseek-v3，
+     * 该别名在模型台账被改为真实模型名后会查不到，路由降级到备用模型（进而落到演示模式）。
+     * 这里把非法绑定统一纠正为 m-3，保证历史数据也能真实调用模型。
+     */
+    private void repairPresetAgentModel() {
+        for (AgentEntity entity : agentRepository.findAll()) {
+            String bound = entity.getModelId();
+            if (bound == null || bound.isBlank() || "m-3".equals(bound)) {
+                continue;
+            }
+            if (entity.getId() != null && entity.getId().startsWith("agent-preset-")
+                    && !bound.startsWith("m-")) {
+                entity.setModelId("m-3");
+                agentRepository.save(entity);
+            }
+        }
     }
 
     /** 构造节点：坐标按 index 横向排布 */

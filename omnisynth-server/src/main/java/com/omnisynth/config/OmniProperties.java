@@ -449,8 +449,8 @@ public class OmniProperties {
         private String baseUrl = "http://127.0.0.1:4000";
         /** LiteLLM 主密钥引用：env:变量名 / prop:属性名，禁止落明文 */
         private String apiKeyRef = "env:LITELLM_API_KEY";
-        /** 默认聊天模型别名，需与 LiteLLM 中配置的 model_name 一致 */
-        private String defaultModel = "deepseek-v3";
+        /** 兜底聊天模型：优先填模型台账主键（如 m-3），也可填别名/展示名 */
+        private String defaultModel = "m-3";
         /** 单次调用超时（毫秒） */
         private int timeoutMs = 20000;
         /** 默认最大输出 tokens */
