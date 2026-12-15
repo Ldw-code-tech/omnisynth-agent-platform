@@ -273,10 +273,13 @@ public class PlannerService {
             }
             // 「归档 / 保存 / 落盘」类步骤必须真的写文件：模型偶尔把它规划成 model 步骤，
             // 结果全文只停在步骤输出里，工作空间里拿不到交付文件，用户等于没收到成果。
+            // 判定只看标题：detail 里常写着「确认后可归档」之类的流程描述，
+            // 若把 detail 也纳入判定，人工复核步骤会被误改成写文件步骤并以「缺少 path」失败。
             if (!TaskPlan.PlanStep.TYPE_TOOL.equals(stepType)
                     && !TaskPlan.PlanStep.TYPE_DELIVER.equals(stepType)
-                    && isArchiveStep(title, node.path("detail").asText(""))
-                    && !String.valueOf(toolArgs.get("path")).isBlank()) {
+                    && !TaskPlan.PlanStep.TYPE_HITL.equals(stepType)
+                    && !String.valueOf(toolArgs.get("path")).isBlank()
+                    && isArchiveStep(title)) {
                 log.info("规划步骤 {} 是归档步骤，已规范为 file_write 工具步骤", stepId);
                 stepType = TaskPlan.PlanStep.TYPE_TOOL;
                 toolName = "file_write";
@@ -295,6 +298,14 @@ public class PlannerService {
                 }
             } else {
                 knowledgeIds = List.of();
+            }
+            // file_write 必须有 path，否则执行期必然报「缺少参数 path」把任务打成 FAILED；
+            // 规划期就降级为模型生成，至少还能产出可用正文
+            if (TaskPlan.PlanStep.TYPE_TOOL.equals(stepType) && "file_write".equals(toolName)
+                    && String.valueOf(toolArgs.get("path")).isBlank()) {
+                log.info("规划步骤 {} 是 file_write 但缺少 path 参数，已降级为模型生成步骤", stepId);
+                stepType = TaskPlan.PlanStep.TYPE_MODEL;
+                toolName = null;
             }
             steps.add(new TaskPlan.PlanStep(
                     stepId,
@@ -414,11 +425,13 @@ public class PlannerService {
         return list;
     }
 
-    /** 归档类步骤判定：标题或说明里出现落盘动作词 */
-    private boolean isArchiveStep(String title, String detail) {
-        String text = (title == null ? "" : title) + " " + (detail == null ? "" : detail);
-        return text.contains("归档") || text.contains("保存") || text.contains("写入文件")
-                || text.contains("落盘") || text.contains("存为");
+    /** 归档类步骤判定：只看步骤标题里的落盘动作词 */
+    private boolean isArchiveStep(String title) {
+        if (title == null || title.isBlank()) {
+            return false;
+        }
+        return title.contains("归档") || title.contains("保存") || title.contains("写入文件")
+                || title.contains("落盘") || title.contains("存为");
     }
 
     /**
