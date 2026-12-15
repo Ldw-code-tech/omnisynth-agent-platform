@@ -78,7 +78,7 @@ public class AgentDialogueService {
         List<AgentDtos.DialogueMessage> history = normalize(request);
         String system = buildSystemPrompt();
         String prompt = toPrompt(history, request.attachments());
-        SseEmitter emitter = new SseEmitter(180_000L);
+        SseEmitter emitter = new SseEmitter(540_000L);
         chatExecutor.execute(() -> doStream(request.modelId(), system, prompt, emitter));
         return emitter;
     }
@@ -118,7 +118,9 @@ public class AgentDialogueService {
             log.warn("对话创建流式失败：{}", e.getMessage());
             emit(emitter, closed, "error",
                     Map.of("message", e.getMessage() == null ? "回复失败" : e.getMessage()));
-            emitter.completeWithError(e);
+            // 已通过 error 帧告知前端，直接正常结束：completeWithError 会在响应已提交后
+            // 再触发一次全局异常处理，日志里刷 AccessDenied / 无法写 JSON 的噪音
+            emitter.complete();
         }
     }
 

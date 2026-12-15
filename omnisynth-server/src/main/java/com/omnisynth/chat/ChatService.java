@@ -324,7 +324,7 @@ public class ChatService {
         enforceInputGuards("对话消息", composed.prompt(), request.sessionId());
         // 异步线程取不到 ThreadLocal 操作人，这里先捕获
         String actor = ActorContext.get();
-        SseEmitter emitter = new SseEmitter(120_000L);
+        SseEmitter emitter = new SseEmitter(540_000L);
         chatExecutor.execute(() -> doStream(actor, request, composed, emitter));
         return emitter;
     }

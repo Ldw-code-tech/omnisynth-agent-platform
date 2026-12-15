@@ -24,8 +24,9 @@ spring:
     default-property-inclusion: non_null
   mvc:
     async:
-      # SSE 长连接需要更长的异步超时，避免浏览器端频繁重连
-      request-timeout: 120000
+      # SSE 长连接：模型推理首字延迟可能超过 2 分钟，超时后 Spring 会强行断开响应
+      # （表现为 nginx 报 upstream prematurely closed connection、前端 network error）
+      request-timeout: 600000
   lifecycle:
     timeout-per-shutdown-phase: 20s
   flyway:
