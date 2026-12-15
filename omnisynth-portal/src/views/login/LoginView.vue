@@ -120,7 +120,7 @@
  * 真实环境由 Keycloak / 企业统一身份完成凭证校验，前端只负责接收登录结果。
  * 一期实现：user.login 调用 api.login，由后端校验账号、密码与启用状态并写入 JWT。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import { IconLock, IconSafe, IconUser } from '@arco-design/web-vue/es/icon'
@@ -205,9 +205,38 @@ function startSso() {
   location.href = `${sso.value.authorizeUrl}?${params.toString()}`
 }
 
+/**
+ * 同步浏览器自动填充的值。
+ *
+ * 背景：Chrome 的密码自动填充会直接把值写进 DOM 的 <input>，
+ * 但不触发 Vue 能收到的 input 事件，受控 v-model 状态仍是空串，
+ * 导致「输入框明明有字、登录按钮却是灰色」——用户以为按钮坏了。
+ * 处理：定时读取表单里原生 input 的实际值，与状态不一致时手动同步。
+ */
+function syncAutofill() {
+  document.querySelectorAll<HTMLInputElement>('.login-card input').forEach((el) => {
+    if (!el.value) return
+    if (el.type === 'password') {
+      if (password.value !== el.value) password.value = el.value
+    } else if (el.placeholder === '请输入账号' && account.value !== el.value) {
+      account.value = el.value
+    }
+  })
+}
+
 onMounted(async () => {
   // 登录前即可拉取平台品牌设置（名称 / LOGO / 欢迎语），失败时回退默认值
   settings.load()
+  // 自动填充检测：:-webkit-autofill 触发时浏览器会启动下面 CSS 中定义的
+  // 0.001s 动画，animationstart 事件一到立即同步一次（比定时器更快点亮按钮）
+  document.querySelectorAll<HTMLInputElement>('.login-card input').forEach((el) => {
+    el.addEventListener('animationstart', ev => {
+      if (ev.animationName === 'omni-autofill-sync') window.setTimeout(syncAutofill, 60)
+    })
+  })
+  // 兜底轮询：部分浏览器不走动画钩子，500ms 轮询保证最终一致；页面卸载即清除
+  const autofillTimer = window.setInterval(syncAutofill, 500)
+  onUnmounted(() => window.clearInterval(autofillTimer))
   // SSO 回调：授权码换令牌并进入工作台
   const code = route.query.code as string | undefined
   if (code) {
@@ -333,6 +362,12 @@ async function doLogin() {
   margin: -2px 0 16px; gap: 12px;
 }
 .login-card :deep(.arco-input-prefix) { color: var(--ink-3); }
+/* 浏览器自动填充检测钩子：:-webkit-autofill 生效时启动 0.001s 动画，
+   JS 侧监听 animationstart（omni-autofill-sync）即时同步填充值到 v-model */
+.login-card :deep(input:-webkit-autofill) {
+  animation-name: omni-autofill-sync;
+  animation-duration: 0.001s;
+}
 .tip {
   margin-top: 18px; background: var(--fill-1); border-radius: 8px; padding: 10px 12px;
   font-size: 11px; color: var(--ink-3); display: flex; align-items: center; gap: 6px; line-height: 1.6;
