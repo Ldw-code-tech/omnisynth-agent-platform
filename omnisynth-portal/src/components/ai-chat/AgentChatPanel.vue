@@ -969,8 +969,8 @@ export default { name: 'AgentChatPanel' }
                 </Think>
 
                 <!-- 正文：Markdown 渲染
-                     流式期间保持挂载：若等首个 delta 到达才 v-if 挂载，
-                     打字机会以「已到达的整段文本」为起点初始化、一上来就全显 -->
+                     逐字节奏由渲染器内部按「已到达文本」自行推进，
+                     因此首个 delta 到达后才挂载即可，无需提前占位 -->
                 <span v-if="!m.content && m.streaming" class="typing-dots"><i /><i /><i /></span>
                 <MarkdownRenderer
                   v-else-if="m.content || m.streaming"

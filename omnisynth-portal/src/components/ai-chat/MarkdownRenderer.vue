@@ -8,7 +8,7 @@
  * 3. 数学公式走 Latex 插件（行内 $...$ 与块级 $$...$$）；
  * 4. streaming 为真时启用增量渲染，未闭合语法在生成过程中不会闪烁。
  */
-import { computed, defineAsyncComponent, defineComponent, h, onBeforeUnmount, ref, watch, type Component, type PropType } from 'vue'
+import { computed, defineAsyncComponent, defineComponent, h, onBeforeUnmount, onMounted, ref, type Component, type PropType } from 'vue'
 import { Button, message } from 'ant-design-vue'
 import { XMarkdown, HighlightCode, Latex } from '@ant-design-x-vue/x-markdown'
 
@@ -104,77 +104,85 @@ const config = computed(() => ({
 }))
 
 /**
- * 打字机渲染的两个关键控制点，缺任一个都会让输出「整段跳出」：
- * 1. XMarkdown 的打字机在「本回答首次收到内容」时会把游标直接推到末尾（一次性全显），
- *    而本组件由 v-if 控制挂载，挂载瞬间已带着全部已到达文本，
- *    因此首次渲染必须传空串，让打字机从 0 开始逐字推进；
- * 2. 流式结束时若立即把 streaming 置 false，打字机会立刻跳到末尾、剩余内容一次性落下，
- *    所以关闭 streaming 要延后，等已到达的文本打完再收尾。
+ * 逐字输出的实现说明
+ * ------------------------------------------------------------------
+ * 不再依赖 XMarkdown 内置打字机：它的 hasNextChunk 由 true 切到 false 时会
+ * 「flush 全部缓存并完成渲染」，把没吐完的内容一次性冲出来（整段跳出）；
+ * 而默认速率上限 3000 字/秒、且随供给速度自适应，遇到后端一次返回十几到二十字的
+ * delta 时观感几乎就是整段出现。
+ * 这里改为由前端自己按 rAF 匀速推进「已显示长度」，把截断后的文本交给 XMarkdown，
+ * 同时关闭它内置的逐字单元，只保留增量解析避免未闭合语法闪现。
+ *
+ * 两个必须遵守的时序细节（踩过的坑）：
+ * 1. 上游流结束（props.streaming 由 true 变 false）后，本组件仍要把剩余文字逐字吐完，
+ *    因此 shownLength 未追上正文长度前，传给 XMarkdown 的 hasNextChunk 必须保持 true；
+ *    否则它会把尚未显示的缓存一次性 flush 出来，又变回「整段跳出」。
+ * 2. 追平之后必须立刻切到 hasNextChunk: false，让 XMarkdown 结束流式状态，
+ *    否则最后一段始终停留在流式解析态（代码块/表格无法定稿）。
  */
-/** 实际交给 XMarkdown 的内容：首次为空串，之后跟随上游文本 */
-const renderContent = ref('')
-/** 是否仍处于流式渲染：上游结束后短暂保持，让打字机把积压内容打完 */
-const streamingNow = ref(true)
+/** 每秒显示的字数：稳定可见的逐字节奏 */
+const CPS = 45
+/** 已显示到的字符位置，始终单调递增 */
+const shownLength = ref(0)
+/** 是否已经追上上游正文长度 */
+const caughtUp = ref(false)
+/** 交给 XMarkdown 的文本：上游已到达文本的前 shownLength 个字符 */
+const renderContent = computed(() => props.content.slice(0, shownLength.value))
 /**
- * 打字机配置：XMarkdown 默认速率 24~3000 字/秒自适应，供给快时会瞬间铺满整段，
- * 观感就是「整段整段输出」。这里把上限压到 60 字/秒并强制按字符推进，
- * 让输出稳定呈逐字逐行效果，同时保留增量解析避免未闭合语法闪烁。
+ * XMarkdown 的流式配置：
+ * - hasNextChunk 由「是否追平」决定，避免提前 flush、也避免尾部无法定稿；
+ * - incremental 只重解析最后一个区块，长回答也不会因全文重解析而卡顿；
+ * - typewriter 关闭，逐字节奏完全由 shownLength 控制，避免叠加成倍速。
  */
-const typewriter = computed(() => ({
-  hasNextChunk: streamingNow.value,
+const streamingConfig = computed(() => ({
+  hasNextChunk: !caughtUp.value,
   incremental: true,
-  typewriter: {
-    unit: 'char' as const,
-    minCps: 30,
-    maxCps: 60
-  }
+  typewriter: false,
+  incompleteMarkdown: 'complete' as const
 }))
-/** 收尾定时器：卸载时清理，避免组件销毁后仍在改状态 */
-let settleTimer: number | undefined
 
-function clearSettle() {
-  if (settleTimer !== undefined) window.clearTimeout(settleTimer)
-  settleTimer = undefined
-}
+let rafId: number | undefined
+let lastTs = 0
+/** 小数位累积，保证低速率下也不丢字 */
+let carry = 0
 
-/** 从空串起步，确保打字机游标从 0 开始，而不是一上来就整段铺满 */
-function restartTypewriter() {
-  clearSettle()
-  renderContent.value = ''
-  streamingNow.value = true
-  // 等空串渲染完成后再送入真实内容，打字机才会逐字推进
-  requestAnimationFrame(() => {
-    renderContent.value = props.content
-  })
-}
-
-watch(
-  () => props.content,
-  val => {
-    // 收尾后不再回写，避免与上游结束态互相触发
-    if (streamingNow.value) renderContent.value = val
-  }
-)
-
-watch(
-  () => props.streaming,
-  streaming => {
-    if (streaming) {
-      restartTypewriter()
-      return
+/** 匀速把 shownLength 推向正文总长度；上游仍在推送时目标会不断变长 */
+function tick(ts: number) {
+  const total = props.content.length
+  if (lastTs === 0) lastTs = ts
+  const dt = Math.min(ts - lastTs, 100)
+  lastTs = ts
+  if (shownLength.value < total) {
+    carry += (dt / 1000) * CPS
+    const step = Math.floor(carry)
+    if (step > 0) {
+      carry -= step
+      shownLength.value = Math.min(shownLength.value + step, total)
     }
-    // 上游结束：按打字机 60 字/秒的速率给积压内容留足追赶时间（上限 2s），再收尾
-    const remain = Math.max(props.content.length - renderContent.value.length, 0)
-    clearSettle()
-    settleTimer = window.setTimeout(() => {
-      streamingNow.value = false
-      settleTimer = undefined
-    }, Math.min(Math.ceil(remain / 60) * 1000, 2000))
-  },
-  { immediate: true }
-)
+    caughtUp.value = false
+  } else {
+    caughtUp.value = true
+    carry = 0
+  }
+  rafId = requestAnimationFrame(tick)
+}
 
-onBeforeUnmount(clearSettle)
+function stopTick() {
+  if (rafId !== undefined) cancelAnimationFrame(rafId)
+  rafId = undefined
+}
+
+onMounted(() => {
+  shownLength.value = 0
+  caughtUp.value = false
+  lastTs = 0
+  carry = 0
+  rafId = requestAnimationFrame(tick)
+})
+
+onBeforeUnmount(stopTick)
+
+// 上游追加内容时无需额外处理：目标长度自然变长，下一帧会把 caughtUp 置回 false 继续逐字推进
 
 </script>
 
@@ -182,7 +190,7 @@ onBeforeUnmount(clearSettle)
   <div class="omni-ai-md">
     <XMarkdown
       :content="renderContent"
-      :streaming="typewriter"
+      :streaming="streamingConfig"
       :components="components"
       :config="config"
       open-links-in-new-tab
