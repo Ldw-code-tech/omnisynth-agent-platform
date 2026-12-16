@@ -203,6 +203,39 @@
     color: var(--brand);
   }
 
+  /* 用户消息操作行：时间在左，图标按钮依次排列，默认淡显、悬停加深 */
+  .omni-ai-actions.user-actions {
+    gap: 10px;
+    opacity: 0.7;
+  }
+
+  .user-actions .msg-time {
+    color: var(--ink-3);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .user-actions .msg-act {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ink-3);
+    font-size: 14px;
+    cursor: pointer;
+    transition: color 0.15s, background 0.15s;
+  }
+
+  .user-actions .msg-act:hover {
+    color: var(--brand);
+    background: var(--fill-1);
+  }
+
   /* 用量标签 */
   .omni-ai-usage {
     color: var(--ink-3);

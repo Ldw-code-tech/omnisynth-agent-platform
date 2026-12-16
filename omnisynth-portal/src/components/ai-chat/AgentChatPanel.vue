@@ -20,7 +20,8 @@ import {
   AudioOutlined, BulbOutlined, CopyOutlined, DeleteOutlined, DislikeOutlined, LikeOutlined,
   MenuFoldOutlined, MenuUnfoldOutlined, PaperClipOutlined, PictureOutlined,
   PlusOutlined, ReloadOutlined, RobotOutlined, StopOutlined, UserOutlined,
-  ReadOutlined, FileTextOutlined, ArrowUpOutlined
+  ReadOutlined, FileTextOutlined, ArrowUpOutlined, EditOutlined, ShareAltOutlined,
+  UndoOutlined
 } from '@ant-design/icons-vue'
 import { api } from '@/api'
 import { openStream } from '@/api/http'
@@ -92,6 +93,8 @@ const elapsed = ref(0)
 const lastTokens = ref(0)
 const lastLatency = ref(0)
 const scrollRef = ref<HTMLElement | null>(null)
+/** 输入框实例：编辑 / 撤销后把焦点交回输入框，方便直接继续输入 */
+const senderRef = ref<{ focus?: () => void } | null>(null)
 const pendingFiles = ref<File[]>([])
 let elapsedTimer: number | undefined
 let controller: AbortController | null = null
@@ -728,6 +731,105 @@ function stopGenerating() {
 }
 
 /* ---------------- 消息级操作 ---------------- */
+/**
+ * 消息时间的展示格式：今天只显示时分，跨天补月日。
+ * 后端返回 ISO 字符串，历史会话里也可能是已格式化的文本，解析失败则原样返回。
+ */
+function fmtTime(time?: string): string {
+  if (!time) return ''
+  const d = new Date(time)
+  if (Number.isNaN(d.getTime())) return time
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  const today = new Date()
+  const sameDay = d.getFullYear() === today.getFullYear()
+    && d.getMonth() === today.getMonth() && d.getDate() === today.getDate()
+  return sameDay ? `${hh}:${mm}` : `${d.getMonth() + 1}月${d.getDate()}日 ${hh}:${mm}`
+}
+
+/* 用户消息的行内操作：编辑和重新发送都是先把内容写回输入框，再复用整条发送链路 */
+const editingId = ref<string>('')
+const editingText = ref('')
+
+/** 进入编辑态：把该条提问填进输入框，Enter 提交时截断其后消息重新提问 */
+function startEdit(m: ChatMessage, index: number) {
+  if (sending.value) return
+  editingId.value = m.id || `idx-${index}`
+  editingText.value = m.content
+  input.value = m.content
+  nextTick(() => senderRef.value?.focus?.())
+}
+
+function cancelEdit() {
+  editingId.value = ''
+  editingText.value = ''
+}
+
+/** 输入框提交入口：编辑态走「截断后重发」，否则正常发送 */
+function onSubmit() {
+  if (editingId.value) {
+    const target = messages.value.find(m => (m.id || `idx-${messages.value.indexOf(m)}`) === editingId.value)
+    if (target) void submitEdit(target)
+    else { cancelEdit(); void send() }
+    return
+  }
+  void send()
+}
+
+/**
+ * 编辑提交：删除该提问及其之后的所有消息，再用新内容重新走一次提问。
+ * 后端会话按消息顺序追加，因此必须先把后续轮次从本地列表移除，避免新旧答案并存。
+ */
+async function submitEdit(m: ChatMessage) {
+  const text = input.value.trim()
+  if (!text || sending.value) return
+  const index = messages.value.indexOf(m)
+  if (index >= 0) messages.value.splice(index)
+  cancelEdit()
+  await send()
+}
+
+/** 撤销本轮：把该提问移出对话，内容回填输入框，便于调整后重新发送 */
+function undoQuestion(m: ChatMessage) {
+  if (sending.value) return
+  const index = messages.value.indexOf(m)
+  if (index >= 0) messages.value.splice(index)
+  input.value = m.content
+  nextTick(() => senderRef.value?.focus?.())
+}
+
+/** 分享：把这条提问与智能体的对话链接复制到剪贴板 */
+async function shareMessage(m: ChatMessage) {
+  const sid = activeSessionId.value
+  const link = sid
+    ? `${window.location.origin}/work?session=${sid}`
+    : window.location.href
+  try {
+    await navigator.clipboard.writeText(link)
+    antMessage.success('会话链接已复制，可分享给同事')
+  } catch {
+    antMessage.error('链接复制失败')
+  }
+}
+
+/** 用户消息的操作项：时间 + 复制 + 编辑 + 分享 + 撤销 */
+function userActionItems(m: ChatMessage) {
+  return [
+    { key: 'copy', label: '复制', icon: h(CopyOutlined) },
+    { key: 'edit', label: '编辑', icon: h(EditOutlined) },
+    { key: 'share', label: '分享', icon: h(ShareAltOutlined) },
+    { key: 'undo', label: '撤销重发', icon: h(UndoOutlined) }
+  ]
+}
+
+/** 用户消息操作分发：模板里直接绑定四个按钮 */
+function onUserAction(key: string, m: ChatMessage) {
+  if (key === 'copy') void copyMessage(m)
+  else if (key === 'edit') startEdit(m, messages.value.indexOf(m))
+  else if (key === 'share') void shareMessage(m)
+  else if (key === 'undo') undoQuestion(m)
+}
+
 async function copyMessage(m: ChatMessage) {
   try {
     await navigator.clipboard.writeText(m.content)
@@ -1053,7 +1155,16 @@ export default { name: 'AgentChatPanel' }
               </template>
 
               <template #footer>
-                <div v-if="!m.streaming && m.content" class="omni-ai-actions">
+                <!-- 用户消息：时间 + 复制 / 编辑 / 分享 / 撤销重发 -->
+                <div v-if="m.role === 'user'" class="omni-ai-actions user-actions">
+                  <span class="msg-time">{{ fmtTime(m.time) }}</span>
+                  <button class="msg-act" title="复制" @click="onUserAction('copy', m)"><CopyOutlined /></button>
+                  <button class="msg-act" title="编辑" @click="onUserAction('edit', m)"><EditOutlined /></button>
+                  <button class="msg-act" title="分享" @click="onUserAction('share', m)"><ShareAltOutlined /></button>
+                  <button class="msg-act" title="撤销重发" @click="onUserAction('undo', m)"><UndoOutlined /></button>
+                </div>
+                <!-- 助手消息：复制 / 点赞 / 点踩 / 重新生成 -->
+                <div v-else-if="!m.streaming && m.content" class="omni-ai-actions">
                   <Actions :items="actionItems(m)" @click="(info: { key: string }) => onAction(info.key, m)" />
                 </div>
               </template>
@@ -1076,14 +1187,15 @@ export default { name: 'AgentChatPanel' }
           </div>
 
           <Sender
+            ref="senderRef"
             v-model:value="input"
             :loading="sending"
             :disabled="!agent && !sendHandler"
-            placeholder="输入问题，Enter 发送，Shift + Enter 换行"
+            :placeholder="editingId ? '修改后 Enter 提交，将重新生成后续答复' : '输入问题，Enter 发送，Shift + Enter 换行'"
             :auto-size="{ minRows: 2, maxRows: 8 }"
             submit-type="enter"
             :class="{ 'sender-plain': true }"
-            @submit="send"
+            @submit="onSubmit"
             @cancel="stopGenerating"
             @paste-file="(files: FileList) => { Array.from(files).forEach(f => beforeUpload(f)) }"
           >
