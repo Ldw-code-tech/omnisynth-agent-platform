@@ -968,9 +968,15 @@ export default { name: 'AgentChatPanel' }
                   <div class="think-text">{{ m.thinking || '正在整理思路…' }}</div>
                 </Think>
 
-                <!-- 正文：Markdown 渲染 -->
-                <MarkdownRenderer v-if="m.content" :content="m.content" :streaming="!!m.streaming" />
-                <span v-else-if="m.streaming" class="typing-dots"><i /><i /><i /></span>
+                <!-- 正文：Markdown 渲染
+                     流式期间保持挂载：若等首个 delta 到达才 v-if 挂载，
+                     打字机会以「已到达的整段文本」为起点初始化、一上来就全显 -->
+                <span v-if="!m.content && m.streaming" class="typing-dots"><i /><i /><i /></span>
+                <MarkdownRenderer
+                  v-else-if="m.content || m.streaming"
+                  :content="m.content"
+                  :streaming="!!m.streaming"
+                />
 
                 <!-- 引用来源 -->
                 <Sources
