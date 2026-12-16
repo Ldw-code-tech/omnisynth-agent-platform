@@ -279,9 +279,10 @@ html[data-theme='dark'] .welcome {
 .hello-sub { color: var(--ink-2); font-size: 12.5px; margin-top: 6px; line-height: 1.7; }
 .quick-actions { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
 .w-right { display: flex; gap: 26px; align-items: center; }
-.w-metric { text-align: right; }
-.w-metric b { font-size: 22px; display: block; color: var(--brand); }
-.w-metric span { font-size: 11px; color: var(--ink-3); }
+/* 数字与标签上下居中对齐：右对齐时两者起点不同，看起来是错开的 */
+.w-metric { text-align: center; }
+.w-metric b { font-size: 22px; display: block; color: var(--brand); line-height: 1.2; }
+.w-metric span { font-size: 11px; color: var(--ink-3); line-height: 1.4; display: block; }
 .home-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
 .todo-item {
   display: flex; align-items: center; gap: 10px; padding: 10px 8px;
