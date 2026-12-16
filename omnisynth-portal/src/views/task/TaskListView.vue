@@ -55,12 +55,38 @@
       </div>
       <a-table
         v-else
-        :data="tasks"
+        :data="taskGroups"
         :pagination="{ pageSize: 10 }"
-        row-key="id"
+        row-key="key"
         :loading="loading"
-        @row-click="(r: any) => open(r.id)"
+        :expandable="expandable"
       >
+        <template #expand-row="{ record }">
+          <!-- 展开区：该任务目标的各次执行，每次执行再列出阶段执行情况 -->
+          <div class="runs">
+            <div v-for="run in record.runs" :key="run.id" class="run">
+              <div class="run-head">
+                <span class="run-no">第 {{ run.runNo }} 次</span>
+                <span class="chip" :class="statusClass(run.status)">{{ run.statusText }}</span>
+                <span class="chip" :class="planClass(run.planStatus)">{{ planText(run.planStatus) }}</span>
+                <span class="run-meta">{{ run.finishedSteps }} / {{ run.totalSteps }} 步</span>
+                <span class="run-meta">{{ run.usedTokens }} / {{ run.tokenBudget }} Token</span>
+                <span class="run-meta">{{ run.startedAt || '—' }}</span>
+                <a-link @click.stop="open(run.id)">进入详情</a-link>
+              </div>
+              <div v-if="!run.steps?.length" class="run-empty">该次执行尚无步骤。</div>
+              <div v-else class="phases">
+                <div v-for="step in run.steps" :key="step.stepId" class="phase">
+                  <span class="phase-no">{{ step.seq }}</span>
+                  <span class="phase-title">{{ step.title }}</span>
+                  <span class="chip" :class="stepChip(step.status)">{{ step.statusText }}</span>
+                  <span v-if="step.durationMs" class="run-meta">{{ (step.durationMs / 1000).toFixed(1) }}s</span>
+                  <span v-if="step.errorMessage" class="phase-err">{{ step.errorMessage }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </template>
         <template #columns>
           <a-table-column title="任务目标" :width="340">
             <template #cell="{ record }">
@@ -71,6 +97,7 @@
           <a-table-column title="状态" :width="120">
             <template #cell="{ record }">
               <span class="chip" :class="statusClass(record.status)">{{ record.statusText }}</span>
+              <div v-if="record.runs.length > 1" class="tbl-sub">共 {{ record.runs.length }} 次执行</div>
             </template>
           </a-table-column>
           <a-table-column title="计划" :width="100">
@@ -184,6 +211,89 @@ const waitingCount = computed(() =>
   tasks.value.filter(t => t.status === 'WAITING_HITL' || t.planStatus === 'DRAFT').length)
 const successCount = computed(() => tasks.value.filter(t => t.status === 'SUCCESS').length)
 
+/** 同一任务目标的一次执行记录 */
+interface TaskRun extends TaskView {
+  /** 该目标下按时间正序的序号，用于展开区区分「第几次执行」 */
+  runNo: number
+}
+
+/** 列表行：一个任务目标一行，内部聚合它的多次执行 */
+interface TaskGroup {
+  key: string
+  goal: string
+  summary: string
+  /** 行上展示的是最近一次执行的状态与进度 */
+  status: string
+  statusText: string
+  planStatus: string
+  progress: number
+  totalSteps: number
+  finishedSteps: number
+  usedTokens: number
+  tokenBudget: number
+  startedAt: string
+  /** 最新一次执行的 id，用于「查看」直达 */
+  id: string
+  runs: TaskRun[]
+}
+
+/**
+ * 按任务目标聚合执行记录。
+ *
+ * <p>同一目标可能被反复发起（重跑、修改后重试），后端每次都会返回一条独立记录；
+ * 直接平铺会让列表看起来像「每个阶段一行」。这里按 goal 归组，行上保留最近一次执行，
+ * 其余执行收进展开区，点开才看到各次执行与阶段明细。</p>
+ */
+const taskGroups = computed<TaskGroup[]>(() => {
+  const map = new Map<string, TaskView[]>()
+  tasks.value.forEach((t) => {
+    const key = (t.goal || '').trim()
+    const list = map.get(key)
+    if (list) list.push(t)
+    else map.set(key, [t])
+  })
+  const groups: TaskGroup[] = []
+  map.forEach((list, goal) => {
+    // 按发起时间正序编次，最新一条作为行上的代表
+    const sorted = list.slice().sort((a, b) => (a.startedAt || '').localeCompare(b.startedAt || ''))
+    const runs: TaskRun[] = sorted.map((t, i) => ({ ...t, runNo: i + 1 }))
+    const latest = runs[runs.length - 1]
+    groups.push({
+      key: goal || latest.id,
+      goal: latest.goal,
+      summary: latest.summary || '',
+      status: latest.status,
+      statusText: latest.statusText,
+      planStatus: latest.planStatus,
+      progress: latest.progress,
+      totalSteps: latest.totalSteps,
+      finishedSteps: latest.finishedSteps,
+      usedTokens: latest.usedTokens,
+      tokenBudget: latest.tokenBudget,
+      startedAt: latest.startedAt || '',
+      id: latest.id,
+      runs
+    })
+  })
+  // 最近发起的目标排在前面
+  return groups.sort((a, b) => (b.startedAt || '').localeCompare(a.startedAt || ''))
+})
+
+/** 表格展开配置：展开行即该目标的全部执行与阶段情况 */
+const expandable = {
+  title: '',
+  width: 40
+}
+
+/** 步骤状态 → 标签配色（与任务状态同一套色板） */
+function stepChip(status: string) {
+  if (status === 'SUCCESS') return 'success'
+  if (status === 'FAILED') return 'danger'
+  if (status === 'RUNNING') return 'primary'
+  if (status === 'SKIPPED') return ''
+  return 'warning'
+}
+
 /** 加载任务列表 */
 async function load() {
   loading.value = true
@@ -278,6 +388,22 @@ onMounted(load)
 .chip.danger { background: rgba(245, 63, 63, .12); color: #d93026; }
 .chip.warning { background: rgba(255, 125, 0, .12); color: #d06600; }
 .chip.primary { background: rgba(22, 93, 255, .12); color: #165dff; }
+
+/* 展开区：各次执行 → 阶段执行情况 */
+.runs { display: flex; flex-direction: column; gap: 10px; padding: 4px 8px 8px 40px; }
+.run { background: #f8fafc; border: 1px solid #e8edf4; border-radius: 8px; padding: 10px 12px; }
+.run-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.run-no { font-weight: 600; font-size: 13px; }
+.run-meta { font-size: 12px; color: var(--ink-3); }
+.run-empty { margin-top: 6px; font-size: 12px; color: var(--ink-3); }
+.phases { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.phase { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; }
+.phase-no {
+  width: 20px; height: 20px; line-height: 20px; text-align: center; border-radius: 50%;
+  background: #e8edf4; color: var(--ink-2); font-size: 12px; flex: none;
+}
+.phase-title { color: var(--ink-2); }
+.phase-err { color: #d93026; font-size: 12px; }
 
 @media (max-width: 1100px) {
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
