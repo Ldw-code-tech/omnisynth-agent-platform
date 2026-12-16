@@ -226,7 +226,7 @@
       </div>
     </template>
 
-    <!-- 在线试用抽屉：与门户智能体对话同一套三块布局（左历史对话 / 中对话+输入 / 右详情） -->
+    <!-- 在线试用抽屉：左右两栏布局（左历史会话列表 / 右侧上部对话、下部输入框），不再展示详情面板 -->
     <a-drawer
       v-model:visible="trialVisible"
       :width="1180"
@@ -234,36 +234,29 @@
       unmount-on-close
       title="在线试用"
     >
-      <div v-if="agent" class="trial-chat" :class="{ 'right-open': trialInfoOpen }">
-        <AgentChatPanel :agent="agent" :show-head="false" :user-name="user.name" />
-        <aside class="trial-info" :class="{ open: trialInfoOpen }">
-          <div class="ti-head">
-            <b>智能体详情</b>
-            <button class="ti-close" title="收起" @click="trialInfoOpen = false">×</button>
-          </div>
-          <div class="ti-avatar">{{ agent.name.slice(0, 1) }}</div>
-          <h3>{{ agent.name }}</h3>
-          <div class="ti-tags">
-            <span>{{ agent.form }}</span>
-            <span class="soft">{{ agent.agentType }}</span>
-          </div>
-          <div class="ti-stats">
-            <div><b>{{ agent.version }}</b><span>版本</span></div>
-            <div><b>{{ agent.calls }}</b><span>使用量</span></div>
-          </div>
-          <h4>应用简介</h4>
-          <p>{{ agent.description }}</p>
-          <template v-if="agent.capabilities?.length">
-            <h4>能力清单</h4>
-            <ul>
-              <li v-for="c in agent.capabilities" :key="c">{{ c }}</li>
-            </ul>
-          </template>
-          <div class="ti-owner">归属：{{ agent.domain }} · {{ agent.owner }}</div>
-        </aside>
-        <button v-if="!trialInfoOpen" class="ti-open" title="展开智能体详情" @click="trialInfoOpen = true">
-          详情
-        </button>
+      <div v-if="agent" class="trial-chat">
+        <!-- 左：历史会话，点选后由右侧对话主体加载该会话 -->
+        <AgentChatPanel
+          class="trial-sessions"
+          :agent="agent"
+          :user-name="user.name"
+          :show-head="false"
+          list-only
+          :sessions-version="trialSessionsVersion"
+          @session-select="onTrialSessionSelect"
+          @sessions-changed="onTrialSessionsChanged"
+        />
+        <!-- 右：上部对话输出，下部输入框 -->
+        <AgentChatPanel
+          class="trial-main"
+          :agent="agent"
+          :user-name="user.name"
+          :show-head="false"
+          :show-sessions="false"
+          :active-session="trialActiveSession"
+          :sessions-version="trialSessionsVersion"
+          @sessions-changed="onTrialSessionsChanged"
+        />
       </div>
     </a-drawer>
   </div>
@@ -309,8 +302,20 @@ const favorite = computed(() => !!agent.value && favorites.value.includes(agent.
 const trialPanel = ref<HTMLElement | null>(null)
 /** 试用抽屉：打开后即进入完整 AI 对话（多轮、思考过程、引用来源、消息操作） */
 const trialVisible = ref(false)
-/** 试用抽屉内右侧「智能体详情」抽屉展开状态 */
-const trialInfoOpen = ref(true)
+/**
+ * 试用抽屉内的会话状态：左侧列表实例只负责展示与点选，
+ * 右侧对话主体实例负责实际对话，页面作为中转在两者之间同步。
+ */
+const trialActiveSession = ref('')
+const trialSessionsVersion = ref(0)
+
+function onTrialSessionSelect(id: string) {
+  trialActiveSession.value = id
+}
+
+function onTrialSessionsChanged() {
+  trialSessionsVersion.value += 1
+}
 
 /** 版本记录结构：当前版本由 AgentView 提供 */
 interface VersionRecord {
@@ -457,69 +462,30 @@ onMounted(load)
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .detail-side { position: sticky; top: 16px; }
-/* 试用抽屉：左（对话组件内置历史对话抽屉）+ 中（对话与输入）+ 右（详情抽屉） */
+/* 试用抽屉：左（历史会话列表）+ 右（上部对话输出、下部输入框），不再展示详情面板 */
 .trial-chat {
-  position: relative;
   height: calc(100vh - 140px);
   display: flex;
   gap: 12px;
   min-height: 0;
 }
-/* 右侧详情抽屉：收起时塌缩为 0，展开时滑入 */
-.trial-info {
-  flex: 0 0 0;
-  width: 0;
-  opacity: 0;
-  overflow: hidden;
-  padding: 0;
-  border: none;
-  border-radius: 12px;
+/* 左侧历史会话栏：固定宽度，列表在栏内独立滚动 */
+.trial-sessions {
+  flex: 0 0 240px;
+  width: 240px;
+  min-height: 0;
+  padding: 12px;
   background: #fff;
-  pointer-events: none;
-  transition: flex-basis .24s ease, width .24s ease, opacity .18s ease, padding .24s ease;
-}
-.trial-info.open {
-  flex: 0 0 268px;
-  width: 268px;
-  opacity: 1;
-  padding: 18px 16px;
   border: 1px solid var(--line-2);
-  overflow-y: auto;
-  pointer-events: auto;
+  border-radius: 12px;
+  overflow: hidden;
 }
-.ti-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 10px; border-bottom: 1px solid var(--line-2); }
-.ti-head b { font-size: 13px; }
-.ti-close {
-  width: 22px; height: 22px; line-height: 1; border: 1px solid var(--line-2); border-radius: 6px;
-  background: #fff; color: var(--ink-3); cursor: pointer;
+/* 右侧对话主体：上部对话区随内容滚动，下部输入区贴底固定 */
+.trial-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
 }
-.ti-close:hover { border-color: var(--brand); color: var(--brand); }
-.ti-avatar {
-  width: 62px; height: 62px; margin: 16px auto 10px; border-radius: 18px; display: grid; place-items: center;
-  color: #fff; font-size: 24px; font-weight: 700; background: linear-gradient(135deg, #4d6bfe, #7c5cff);
-}
-.trial-info h3 { margin: 0 0 8px; font-size: 15px; text-align: center; }
-.ti-tags { display: flex; justify-content: center; gap: 6px; flex-wrap: wrap; }
-.ti-tags span { font-size: 11px; color: #4d6bfe; background: #eef2ff; padding: 2px 9px; border-radius: 999px; }
-.ti-tags span.soft { color: var(--ink-2); background: var(--fill-1); }
-.ti-stats {
-  display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; margin: 14px 0;
-  padding: 10px 0; border-top: 1px solid var(--line-2); border-bottom: 1px solid var(--line-2);
-}
-.ti-stats div { display: flex; flex-direction: column; gap: 2px; text-align: center; }
-.ti-stats b { font-size: 13px; }
-.ti-stats span { font-size: 11px; color: var(--ink-3); }
-.trial-info h4 { margin: 14px 0 6px; font-size: 12.5px; }
-.trial-info p, .trial-info ul { margin: 0; font-size: 12px; color: var(--ink-3); line-height: 1.75; }
-.trial-info ul { padding-left: 16px; }
-.ti-owner { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line-2); font-size: 11.5px; color: var(--ink-3); }
-/* 详情收起后的悬浮展开按钮 */
-.ti-open {
-  position: absolute; right: 0; top: 50%; transform: translateY(-50%);
-  padding: 12px 6px; border: 1px solid var(--line-2); border-right: none; border-radius: 8px 0 0 8px;
-  background: #fff; color: var(--ink-2); font-size: 12px; line-height: 1.2; cursor: pointer; z-index: 5;
-}
-.ti-open:hover { border-color: var(--brand); color: var(--brand); }
 .trial-hint { font-size: 12px; color: #86909c; line-height: 1.7; }
 .trial-panel { overflow: hidden; }
 .side-sub-h { border-top: 1px solid var(--line-2); }
