@@ -29,6 +29,7 @@ import type {
   Agent, AgentPromptView, ChatContentPart, ChatMessage, ChatSession, ChatSource
 } from '@/types'
 import MarkdownRenderer from './MarkdownRenderer.vue'
+import { writeClipboard } from './clipboard'
 
 /** 外部托管模式下的流式回调：外部把推理增量回推给面板渲染 */
 export interface ChatStreamEvent {
@@ -804,12 +805,8 @@ async function shareMessage(m: ChatMessage) {
   const link = sid
     ? `${window.location.origin}/work?session=${sid}`
     : window.location.href
-  try {
-    await navigator.clipboard.writeText(link)
-    antMessage.success('会话链接已复制，可分享给同事')
-  } catch {
-    antMessage.error('链接复制失败')
-  }
+  if (await writeClipboard(link)) antMessage.success('会话链接已复制，可分享给同事')
+  else antMessage.error('链接复制失败')
 }
 
 /** 用户消息的操作项：时间 + 复制 + 编辑 + 分享 + 撤销 */
@@ -831,12 +828,8 @@ function onUserAction(key: string, m: ChatMessage) {
 }
 
 async function copyMessage(m: ChatMessage) {
-  try {
-    await navigator.clipboard.writeText(m.content)
-    antMessage.success('已复制')
-  } catch {
-    antMessage.error('复制失败，请手动选择复制')
-  }
+  if (await writeClipboard(m.content)) antMessage.success('已复制')
+  else antMessage.error('复制失败，请手动选择复制')
 }
 
 async function rate(m: ChatMessage, rating: 'up' | 'down') {

@@ -11,6 +11,7 @@
 import { computed, defineAsyncComponent, defineComponent, h, onBeforeUnmount, onMounted, ref, type Component, type PropType } from 'vue'
 import { Button, message } from 'ant-design-vue'
 import { XMarkdown, HighlightCode, Latex } from '@ant-design-x-vue/x-markdown'
+import { writeClipboard } from './clipboard'
 
 /**
  * mermaid 走运行时按需加载：自带图表运行时与语法解析器体积较大，
@@ -50,12 +51,8 @@ const CodeBlock = defineComponent({
   },
   setup(inner) {
     async function copy() {
-      try {
-        await navigator.clipboard.writeText(inner.code)
-        message.success('已复制')
-      } catch {
-        message.error('复制失败，请手动选择复制')
-      }
+      if (await writeClipboard(inner.code)) message.success('已复制')
+      else message.error('复制失败，请手动选择复制')
     }
     return () => h('div', { class: 'omni-code' }, [
       h('div', { class: 'omni-code-bar' }, [
