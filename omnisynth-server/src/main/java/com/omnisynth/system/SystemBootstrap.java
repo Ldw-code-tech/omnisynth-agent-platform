@@ -31,7 +31,7 @@ public class SystemBootstrap implements CommandLineRunner {
 
     /** 调度中心增量权限点：存量库升级后必须补齐，否则菜单与接口权限不可用 */
     private static final String[][] DISPATCH_PERMISSIONS = {
-            {"menu:dispatch", "智能体调度中心", "菜单", "调度", "按工作流程编排智能体分工协作", "21"},
+            {"menu:dispatch", "任务调度中心", "菜单", "调度", "按工作流程编排智能体分工协作", "21"},
             {"dispatch:project:manage", "管理调度项目", "管理", "调度", "创建项目、邀请成员与选入智能体", "22"},
             {"dispatch:task:assign", "派发调度任务", "管理", "调度", "派发、委派与流转任务", "23"},
             {"dispatch:task:run", "执行调度任务", "使用", "调度", "触发智能体或工作流真实执行", "24"}
@@ -176,7 +176,7 @@ public class SystemBootstrap implements CommandLineRunner {
                 {"manage:role", "管理角色", "管理", "系统", "配置角色权限", "18"},
                 {"manage:tenant", "管理租户", "管理", "系统", "新建与停用租户", "19"},
                 {"manage:audit", "审计与治理", "管理", "治理", "查看审计、处置风险事件", "20"},
-                {"menu:dispatch", "智能体调度中心", "菜单", "调度", "按工作流程编排智能体分工协作", "21"},
+                {"menu:dispatch", "任务调度中心", "菜单", "调度", "按工作流程编排智能体分工协作", "21"},
                 {"dispatch:project:manage", "管理调度项目", "管理", "调度", "创建项目、邀请成员与选入智能体", "22"},
                 {"dispatch:task:assign", "派发调度任务", "管理", "调度", "派发、委派与流转任务", "23"},
                 {"dispatch:task:run", "执行调度任务", "使用", "调度", "触发智能体或工作流真实执行", "24"}
