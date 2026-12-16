@@ -65,7 +65,6 @@ const routes: RouteRecordRaw[] = [
       // 知识库管理已提为一级菜单，旧路径重定向兼容历史书签与外部链接
       { path: 'knowledge', name: 'knowledge', component: () => import('@/views/create/KnowledgeView.vue'), meta: { title: '知识库管理', module: 'knowledge' } },
       { path: 'create/knowledge', redirect: '/knowledge' },
-      { path: 'create/models', name: 'models', component: () => import('@/views/create/ModelView.vue'), meta: { title: '模型管理', module: 'create' } },
 
       { path: 'govern', name: 'govern', component: () => import('@/views/govern/GovernView.vue'), meta: { title: '治理中心', module: 'govern' } },
       { path: 'operate', name: 'operate', component: () => import('@/views/operate/OperationView.vue'), meta: { title: '运营中心', module: 'operate' } },
@@ -91,6 +90,9 @@ const routes: RouteRecordRaw[] = [
       { path: 'system/permissions', name: 'system-permissions', component: () => import('@/views/system/SystemPermissionView.vue'), meta: { title: '权限管理', module: 'system' } },
       { path: 'system/menus', name: 'system-menus', component: () => import('@/views/system/SystemMenuView.vue'), meta: { title: '菜单管理', module: 'system' } },
   { path: 'system/dict', name: 'system-dict', component: () => import('@/views/system/SystemDictView.vue'), meta: { title: '字典管理', module: 'system' } },
+      // 模型管理已从创建中心迁入系统管理，旧路径重定向兼容历史书签与外部链接
+      { path: 'system/models', name: 'system-models', component: () => import('@/views/create/ModelView.vue'), meta: { title: '模型管理', module: 'system' } },
+      { path: 'create/models', redirect: '/system/models' },
       { path: 'system/settings', name: 'system-settings', component: () => import('@/views/system/SystemSettingView.vue'), meta: { title: '系统设置', module: 'system' } }
     ]
   },

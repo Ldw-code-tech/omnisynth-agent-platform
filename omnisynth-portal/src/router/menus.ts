@@ -40,8 +40,7 @@ export const MENUS: MenuItem[] = [
   {
     key: 'create', title: '创建中心', path: '/create', icon: 'icon-tool', module: 'create',
     children: [
-      { key: 'create-workflows', title: '编排中心', path: '/create/workflows', icon: 'icon-branch', module: 'create' },
-      { key: 'create-models', title: '模型管理', path: '/create/models', icon: 'icon-cloud', module: 'create' }
+      { key: 'create-workflows', title: '编排中心', path: '/create/workflows', icon: 'icon-branch', module: 'create' }
     ]
   },
   {
@@ -66,6 +65,7 @@ export const MENUS: MenuItem[] = [
       { key: 'system-permissions', title: '权限管理', path: '/system/permissions', icon: 'icon-link', module: 'system' },
       { key: 'system-menus', title: '菜单管理', path: '/system/menus', icon: 'icon-menu', module: 'system' },
       { key: 'system-dict', title: '字典管理', path: '/system/dict', icon: 'icon-book', module: 'system' },
+      { key: 'system-models', title: '模型管理', path: '/system/models', icon: 'icon-cloud', module: 'system' },
       { key: 'system-settings', title: '系统设置', path: '/system/settings', icon: 'icon-command', module: 'system' }
     ]
   }

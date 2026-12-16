@@ -194,6 +194,7 @@ const entries = computed(() => [
   { path: '/system/permissions', title: '权限管理', desc: '功能权限点与分配', icon: 'icon-lock', badge: '权限', tone: '' },
   { path: '/system/menus', title: '菜单管理', desc: '导航结构与可见性', icon: 'icon-menu', badge: '导航', tone: 'cyan' },
   { path: '/system/dict', title: '字典管理', desc: '枚举值与业务字典', icon: 'icon-book', badge: '配置', tone: '' },
+  { path: '/system/models', title: '模型管理', desc: '大模型接入与参数配置', icon: 'icon-cloud', badge: '配置', tone: '' },
   { path: '/system/settings', title: '系统设置', desc: '平台参数与品牌', icon: 'icon-settings', badge: '配置', tone: 'warning' }
 ])
 

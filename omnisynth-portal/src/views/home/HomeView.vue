@@ -222,7 +222,7 @@ const quickLinks = computed(() => {
     { label: '智能体广场', path: '/square', icon: IconApps, bg: '#e8f3ff', color: '#165dff' },
     { label: '我的会话', path: '/work', icon: IconCheckCircle, bg: '#e8ffea', color: '#00b42a' },
     { label: '知识库', path: '/knowledge', icon: IconBook, bg: '#fff7e8', color: '#ff7d00' },
-    { label: '模型管理', path: '/create/models', icon: IconCloud, bg: '#f5e8ff', color: '#722ed1' },
+    { label: '模型管理', path: '/system/models', icon: IconCloud, bg: '#f5e8ff', color: '#722ed1' },
     { label: 'MCP 服务', path: '/developer/mcp', icon: IconLink, bg: '#e8fffb', color: '#13c2c2' },
     { label: '工作流', path: '/create/workflows', icon: IconBranch, bg: '#e8f3ff', color: '#165dff' }
   ]
