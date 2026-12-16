@@ -13,7 +13,7 @@
  * 布局参考 Trae：左侧会话列表，右侧为「顶部标题栏 + 中部滚动消息 + 底部输入区」，
  * 输入区为悬浮卡片，工具栏在卡片内左下角、发送按钮在右下角。
  */
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { message as antMessage, Modal } from 'ant-design-vue'
 import { Bubble, Conversations, Prompts, Sender, Think, Welcome, Actions, Sources, Attachments } from 'ant-design-x-vue'
 import {
@@ -61,14 +61,25 @@ const props = withDefaults(defineProps<{
   /** 空态欢迎语与推荐问题（不传则按智能体动态生成） */
   welcomeTitle?: string
   welcomeDesc?: string
+  /** 是否只渲染历史会话列表（门户对话页左抽屉使用，隐藏右侧对话主体） */
+  listOnly?: boolean
+  /** 外部指定的选中会话：由页面左抽屉传入，主面板据此切换会话 */
+  activeSession?: string
+  /** 会话变更计数：外部新建/删除会话后递增，组件据此重新拉取列表 */
+  sessionsVersion?: number
 }>(), {
   showSessions: true, sessionId: '', userName: '', showHead: true,
-  history: undefined, sendHandler: undefined, welcomeTitle: '', welcomeDesc: ''
+  history: undefined, sendHandler: undefined, welcomeTitle: '', welcomeDesc: '',
+  listOnly: false, activeSession: '', sessionsVersion: 0
 })
 
 const emit = defineEmits<{
   /** 首次创建会话后回调，便于外部刷新列表 */
   (e: 'session-created', id: string): void
+  /** 会话被新建或删除：外部据此同步其它列表实例 */
+  (e: 'sessions-changed'): void
+  /** 选中某条历史会话：外部同步给负责对话的主体实例 */
+  (e: 'session-select', id: string): void
 }>()
 
 /* ---------------- 会话与消息 ---------------- */
@@ -173,6 +184,12 @@ function sessionMenu(item: { key?: string | number }) {
   }
 }
 
+/**
+ * 加载历史会话。
+ *
+ * <p>门户对话页的左抽屉与外层主面板是同一个组件的两个实例（抽屉只负责列表、主面板只负责对话），
+ * 由页面通过会话变更计数触发重新拉取，保证「新会话 / 删除会话」后两边同时刷新。</p>
+ */
 async function refreshSessions() {
   try {
     const list = await api.listSessions()
@@ -183,6 +200,20 @@ async function refreshSessions() {
     antMessage.error(`会话列表加载失败：${errorText(e)}`)
   }
 }
+
+/** 会话发生新建或删除时通知外部，外部据此同步另一份会话列表 */
+function notifySessionsChanged() {
+  emit('sessions-changed')
+}
+
+onMounted(() => {
+  if (props.showSessions) void refreshSessions()
+})
+
+// 外部要求同步：重新拉取列表，并保留当前选中的会话
+watch(() => props.sessionsVersion, () => {
+  void refreshSessions()
+})
 
 /** 左侧历史对话抽屉展开状态：默认展开，可抽拉收起让对话区铺满 */
 const sideOpen = ref(props.showSessions)
@@ -204,7 +235,27 @@ function selectSession(key: string) {
   lastTokens.value = 0
   lastLatency.value = 0
   scrollToBottom()
+  emit('session-select', session.id)
 }
+
+/**
+ * 外部选中会话（门户左抽屉点击历史会话）：
+ * 列表实例把 id 抛给页面，页面再回传给对话主体实例，这里按 id 载入消息。
+ */
+watch(() => props.activeSession, (id) => {
+  if (!id || id === activeSessionId.value) return
+  const session = sessions.value.find(s => s.id === id)
+  if (session && session.messages.length) {
+    selectSession(id)
+    return
+  }
+  // 列表数据里只有概要时，单独拉一次会话详情（含历史消息）
+  api.sessionDetail(id).then((detail) => {
+    activeSessionId.value = detail.id
+    messages.value = detail.messages.slice()
+    scrollToBottom()
+  }).catch((e) => antMessage.error(`会话加载失败：${errorText(e)}`))
+})
 
 /** 新建对话：清空当前会话上下文，回到欢迎态 */
 function newChat() {
@@ -217,6 +268,7 @@ function newChat() {
   lastLatency.value = 0
   // 外部托管场景需要让父组件的 history 一起清空，否则下次同步会把旧消息带回来
   if (props.history) props.history.splice(0, props.history.length)
+  notifySessionsChanged()
 }
 
 async function removeSession(id: string) {
@@ -231,6 +283,7 @@ async function removeSession(id: string) {
       await api.deleteSession(id)
       if (activeSessionId.value === id) newChat()
       await refreshSessions()
+      notifySessionsChanged()
       antMessage.success('会话已删除')
     }
   })
@@ -471,6 +524,7 @@ async function ensureSession(text: string): Promise<string> {
   })
   activeSessionId.value = session.id
   emit('session-created', session.id)
+  notifySessionsChanged()
   return session.id
 }
 
@@ -827,7 +881,10 @@ export default { name: 'AgentChatPanel' }
 </script>
 
 <template>
-  <div class="omni-ai agent-chat" :class="{ 'with-side': sideOpen }">
+  <div
+    class="omni-ai agent-chat"
+    :class="{ 'with-side': sideOpen, 'list-only': listOnly }"
+  >
     <!-- 左侧抽屉：历史对话，可抽拉收起 -->
     <aside v-if="showSessions" class="chat-side" :class="{ collapsed: !sideOpen }">
       <div v-if="sideOpen" class="side-head">
@@ -857,8 +914,8 @@ export default { name: 'AgentChatPanel' }
       </button>
     </aside>
 
-    <!-- 右侧对话主体：上方对话展示区 + 下方输入区 -->
-    <section class="chat-main">
+    <!-- 右侧对话主体：上方对话展示区 + 下方输入区；listOnly 时只保留左侧历史会话 -->
+    <section v-if="!listOnly" class="chat-main">
       <header v-if="showHead || showSessions" class="chat-head">
         <button v-if="showSessions && !sideOpen" class="head-toggle" title="展开历史对话" @click="toggleSide">
           <MenuUnfoldOutlined />
@@ -1107,7 +1164,27 @@ export default { name: 'AgentChatPanel' }
   gap: 12px;
 }
 
-/* ---------------- 左侧会话栏 ---------------- */
+/*
+ * listOnly：门户对话页左抽屉里的独立历史会话实例。
+ * 抽屉本身已有外边框与内边距，这里去掉重复的卡片外观并铺满整条抽屉高度，
+ * 否则列表会被压在抽屉底部、只剩一小条可见。
+ */
+.agent-chat.list-only {
+  display: block;
+  height: 100%;
+}
+
+.agent-chat.list-only .chat-side {
+  width: 100%;
+  height: 100%;
+  flex: none;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+}
+
+/* 左侧会话栏 */
 .chat-side {
   display: flex;
   width: 216px;
@@ -1169,6 +1246,10 @@ export default { name: 'AgentChatPanel' }
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
+  /* 中文标题在窄栏里会被行高挤压裁切，这里放开高度与行高 */
+  line-height: 20px;
+  white-space: nowrap;
+  flex: none;
 }
 
 .side-new {

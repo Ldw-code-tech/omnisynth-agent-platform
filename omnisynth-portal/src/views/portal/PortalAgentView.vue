@@ -39,6 +39,22 @@ const pageError = ref('')
 const leftOpen = ref(true)
 const rightOpen = ref(true)
 
+/**
+ * 对话页的历史会话由两个组件实例分工：
+ * 左抽屉里一个只渲染会话列表（listOnly），中间一个只负责对话主体。
+ * 页面作为中转站，把「列表点选 → 主体载入」与「新建/删除 → 两边刷新」串起来。
+ */
+const activeSessionId = ref('')
+const sessionsVersion = ref(0)
+
+function onSessionSelect(id: string) {
+  activeSessionId.value = id
+}
+
+function onSessionsChanged() {
+  sessionsVersion.value += 1
+}
+
 /** 流程型智能体：绑定工作流即走在线执行，否则走对话问答 */
 const isWorkflowAgent = computed(() => !!agent.value?.workflowId)
 const modeLabel = computed(() => isWorkflowAgent.value ? '流程编排' : '对话问答')
@@ -435,13 +451,17 @@ onBeforeUnmount(() => {
             <div v-if="!recentExecutions.length" class="side-empty">暂无执行记录，发起一次执行后自动留存</div>
           </div>
         </template>
-        <!-- 对话型：会话列表由对话组件渲染在抽屉内 -->
+        <!-- 对话型：抽屉内承载真实的历史会话列表（页面上另一个实例只负责对话） -->
         <AgentChatPanel
           v-if="!isWorkflowAgent && agent"
-          v-show="false"
+          class="side-sessions"
           :agent="agent"
           :user-name="user.name"
           :show-head="false"
+          list-only
+          :sessions-version="sessionsVersion"
+          @session-select="onSessionSelect"
+          @sessions-changed="onSessionsChanged"
         />
       </aside>
 
@@ -473,6 +493,9 @@ onBeforeUnmount(() => {
           :user-name="user.name"
           :show-head="false"
           :show-sessions="false"
+          :active-session="activeSessionId"
+          :sessions-version="sessionsVersion"
+          @sessions-changed="onSessionsChanged"
         />
 
         <!-- 流程执行 -->
@@ -697,6 +720,9 @@ onBeforeUnmount(() => {
   border: 1px solid #eef0f4;
 }
 .env-chat { flex: 1; min-height: 0; padding: 0 8px 4px; }
+/* 左抽屉改为纵向弹性布局，让内嵌的历史会话列表吃掉剩余高度并可独立滚动 */
+.side { display: flex; flex-direction: column; min-height: 0; }
+.side-sessions { flex: 1; min-height: 0; }
 .side, .info { background: #fff; border-radius: 14px; box-shadow: 0 2px 12px rgba(29,33,41,.04); }
 
 /* 抽屉头部与开关 */
