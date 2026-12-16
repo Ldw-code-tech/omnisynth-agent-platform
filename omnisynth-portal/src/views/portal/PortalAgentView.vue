@@ -707,7 +707,9 @@ onBeforeUnmount(() => {
 }
 .pa-body.is-chat.left-open .side {
   flex: 0 0 248px; width: 248px; padding: 14px; opacity: 1; pointer-events: auto;
-  border: 1px solid #eef0f4;
+  /* 必须回填高度：收起态的 height: 0 优先级相同且仍在生效，
+     不同步恢复会让抽屉塌成一条 30px 的窄缝，历史会话列表全被裁掉 */
+  height: 100%; min-height: 0; border: 1px solid #eef0f4;
 }
 .pa-body.is-chat.right-open .info {
   flex: 0 0 300px; width: 300px; padding: 20px; opacity: 1; pointer-events: auto;
