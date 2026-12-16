@@ -634,6 +634,8 @@ onBeforeUnmount(() => {
 <style scoped>
 /* ============ 页面骨架 ============ */
 .pa { min-height: 100vh; background: #f5f7fb; display: flex; flex-direction: column; color: #1d2129; }
+/* 对话页占满视口：列容器高度必须固定，否则抽屉内容的高度会反向撑大整条 flex 链 */
+.pa:has(.pa-body.is-chat) { height: 100vh; overflow: hidden; }
 .pa-top {
   height: 60px; padding: 0 24px; background: #fff; display: flex; align-items: center;
   justify-content: space-between; border-bottom: 1px solid #eef0f4; flex: none;
@@ -674,6 +676,9 @@ onBeforeUnmount(() => {
 .pa-body.is-chat .side,
 .pa-body.is-chat .info {
   position: relative; flex: 0 0 0; width: 0; padding: 0; opacity: 0;
+  /* 收起态必须同时收掉高度与间距：只收宽度时详情内容仍有 1700px+ 的固有高度，
+     会撑高 .pa-body 的 flex 行高，把中部输入框顶出视口。 */
+  height: 0; min-height: 0; margin: 0;
   overflow: hidden; border: none; pointer-events: none;
   transition: flex-basis .24s ease, width .24s ease, opacity .18s ease, padding .24s ease;
 }
@@ -683,7 +688,7 @@ onBeforeUnmount(() => {
 }
 .pa-body.is-chat.right-open .info {
   flex: 0 0 300px; width: 300px; padding: 20px; opacity: 1; pointer-events: auto;
-  border: 1px solid #eef0f4;
+  height: 100%; min-height: 0; border: 1px solid #eef0f4;
 }
 /* 中部：上方对话展示区 + 下方输入区，由对话组件内部纵向分区 */
 .main {
