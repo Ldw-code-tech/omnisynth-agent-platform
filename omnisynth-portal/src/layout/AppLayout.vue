@@ -567,7 +567,7 @@ function isActive(menu: MenuItem) {
 }
 
 /** 分组首页本身就是业务页面（而非纯容器）的菜单项：点击一级菜单应直接进入该页面 */
-const LANDING_GROUPS = new Set(['create', 'developer', 'system', 'task-center'])
+const LANDING_GROUPS = new Set(['work', 'create', 'developer', 'system', 'task-center'])
 
 /**
  * 子菜单一级路径映射：分组没有独立落地页（如任务调度中心的 /task-center）时，

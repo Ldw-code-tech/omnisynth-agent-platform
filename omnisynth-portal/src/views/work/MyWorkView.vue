@@ -167,11 +167,11 @@
                     <div v-if="record.opinion" class="tbl-sub">{{ record.opinion }}</div>
                   </template>
                 </a-table-column>
-                <a-table-column title="操作" :width="190">
+                <a-table-column title="操作" :width="250">
                   <template #cell="{ record }">
                     <template v-if="record.status === '待审批'">
-                      <a-button v-if="approvalScope === 'mine'" size="mini" @click.stop="withdrawApproval(record)">撤回</a-button>
-                      <template v-else>
+                      <!-- 待我审批（含管理员合并进来的本人申请）展示通过/驳回 -->
+                      <template v-if="approvalScope === 'pending'">
                         <a-button size="mini" type="primary" status="success" @click.stop="openDecision(record, true)">
                           <template #icon><icon-check /></template>通过
                         </a-button>
@@ -179,6 +179,21 @@
                           <template #icon><icon-close /></template>驳回
                         </a-button>
                       </template>
+                      <!-- 我发起的：管理员可自助审批，其他角色仅可撤回 -->
+                      <template v-else-if="approvalScope === 'mine' && isAdmin">
+                        <a-button size="mini" type="primary" status="success" @click.stop="openDecision(record, true)">
+                          <template #icon><icon-check /></template>通过
+                        </a-button>
+                        <a-button size="mini" type="primary" status="danger" style="margin-left: 6px" @click.stop="openDecision(record, false)">
+                          <template #icon><icon-close /></template>驳回
+                        </a-button>
+                      </template>
+                      <a-button
+                        v-if="approvalScope !== 'pending'"
+                        size="mini"
+                        style="margin-left: 6px"
+                        @click.stop="withdrawApproval(record)"
+                      >撤回</a-button>
                     </template>
                     <span v-else class="small muted">已处理</span>
                   </template>
@@ -410,6 +425,8 @@ const pendingHitlCount = computed(() => pendingHitl.value.length)
 
 /* ============ 我的审批 ============ */
 const approvalScope = ref('pending')
+/** 管理员：可审批全部待办，且允许自助审批本人发起的申请 */
+const isAdmin = computed(() => userStore.role === 'admin')
 const pendingApprovalCount = ref(0)
 // 服务端分页与关键词检索
 const approvalKeyword = ref('')
@@ -432,12 +449,36 @@ function approvalTypeText(type: ApprovalTask['targetType']) {
 /** 审批列表：服务端分页 + 关键词检索；待办数量单独统计 */
 async function loadApprovals() {
   const scope = approvalScope.value as 'pending' | 'processed' | 'mine'
-  const result = await api.listApprovalsPage(scope, approvalPage.value, approvalPageSize, approvalKeyword.value)
-  approvals.value = result.records
-  approvalTotal.value = result.total
-  pendingApprovalCount.value = scope === 'pending' && !approvalKeyword.value
-    ? result.total
-    : (await api.listApprovals('pending')).filter(a => a.status === '待审批').length
+  const keyword = approvalKeyword.value.trim()
+  let records: ApprovalTask[] = []
+  let total = 0
+  if (scope === 'pending' && isAdmin.value) {
+    // 管理员视角：后端「待我审批」会剔除本人提交的申请，这里本地合并「我发起的待审批」，
+    // 保证管理员发起的流程同样在待办中出现（管理员具备自助审批权限）
+    const [pendingPage, minePage] = await Promise.all([
+      api.listApprovalsPage('pending', 1, 100, keyword),
+      api.listApprovalsPage('mine', 1, 100, keyword)
+    ])
+    const merged = [...pendingPage.records]
+    const seen = new Set(merged.map(a => a.id))
+    minePage.records
+      .filter(a => a.status === '待审批' && !seen.has(a.id))
+      .forEach(a => merged.push(a))
+    merged.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    total = merged.length
+    const from = (approvalPage.value - 1) * approvalPageSize
+    records = merged.slice(from, from + approvalPageSize)
+    if (!keyword) pendingApprovalCount.value = total
+  } else {
+    const result = await api.listApprovalsPage(scope, approvalPage.value, approvalPageSize, keyword)
+    records = result.records
+    total = result.total
+    pendingApprovalCount.value = scope === 'pending' && !keyword
+      ? result.total
+      : (await api.listApprovals('pending')).filter(a => a.status === '待审批').length
+  }
+  approvals.value = records
+  approvalTotal.value = total
 }
 
 function onApprovalScopeChange() {

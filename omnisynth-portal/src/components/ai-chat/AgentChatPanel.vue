@@ -18,6 +18,7 @@ import { message as antMessage, Modal } from 'ant-design-vue'
 import { Bubble, Conversations, Prompts, Sender, Think, Welcome, Actions, Sources, Attachments } from 'ant-design-x-vue'
 import {
   AudioOutlined, BulbOutlined, CopyOutlined, DeleteOutlined, DislikeOutlined, LikeOutlined,
+  MenuFoldOutlined, MenuUnfoldOutlined, PaperClipOutlined, PictureOutlined,
   PlusOutlined, ReloadOutlined, RobotOutlined, StopOutlined, UserOutlined,
   ReadOutlined, FileTextOutlined, ArrowUpOutlined
 } from '@ant-design/icons-vue'
@@ -173,7 +174,6 @@ function sessionMenu(item: { key?: string | number }) {
 }
 
 async function refreshSessions() {
-  if (!props.showSessions) return
   try {
     const list = await api.listSessions()
     sessions.value = props.agent
@@ -182,6 +182,12 @@ async function refreshSessions() {
   } catch (e) {
     antMessage.error(`会话列表加载失败：${errorText(e)}`)
   }
+}
+
+/** 左侧历史对话抽屉展开状态：默认展开，可抽拉收起让对话区铺满 */
+const sideOpen = ref(props.showSessions)
+function toggleSide() {
+  sideOpen.value = !sideOpen.value
 }
 
 const conversationItems = computed(() => sessions.value.map(s => ({
@@ -261,7 +267,31 @@ function onPromptClick(info: { data: { label?: unknown } }) {
 }
 
 /* ---------------- 附件 ---------------- */
-const attachmentsVisible = ref(false)
+/** 加号下拉菜单状态：打开时按钮高亮 */
+const menuOpen = ref(false)
+/** 隐藏的原生文件选择器：分别承接「上传文件」与「上传图片」 */
+const fileInputRef = ref<HTMLInputElement | null>(null)
+const imageInputRef = ref<HTMLInputElement | null>(null)
+
+/** 可直接上传的文档类扩展名（与后端白名单一致） */
+const FILE_ACCEPT = '.txt,.md,.markdown,.csv,.tsv,.json,.yml,.yaml,.log,.xml,.html,.htm,.sql,.properties,.ini,.conf,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.mp3,.wav,.m4a,.webm,.ogg,.amr'
+const IMAGE_ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,image/bmp,.png,.jpg,.jpeg,.gif,.webp,.bmp'
+
+/** 菜单点击分流：先发起系统选择框，选完文件再走统一校验入队 */
+function onAttachMenu(key: string) {
+  menuOpen.value = false
+  const input = key === 'image' ? imageInputRef.value : fileInputRef.value
+  if (!input) return
+  input.value = ''
+  input.click()
+}
+
+/** 原生 file input 变更：批量加入待上传队列 */
+function onPickFiles(e: Event) {
+  const el = e.target as HTMLInputElement
+  Array.from(el.files || []).forEach(f => beforeUpload(f))
+  el.value = ''
+}
 
 /** 加入待上传队列：文本类与图片、语音都支持，服务端再做一次白名单校验 */
 function beforeUpload(file: File): boolean {
@@ -452,7 +482,6 @@ async function send() {
   const files = pendingFiles.value.slice()
   pendingFiles.value = []
   input.value = ''
-  attachmentsVisible.value = false
   sending.value = true
   localSending = true
   startElapsed()
@@ -798,16 +827,22 @@ export default { name: 'AgentChatPanel' }
 </script>
 
 <template>
-  <div class="omni-ai agent-chat" :class="{ 'with-side': showSessions }">
-    <!-- 左侧会话列表 -->
-    <aside v-if="showSessions" class="chat-side">
-      <div class="side-head">
+  <div class="omni-ai agent-chat" :class="{ 'with-side': sideOpen }">
+    <!-- 左侧抽屉：历史对话，可抽拉收起 -->
+    <aside v-if="showSessions" class="chat-side" :class="{ collapsed: !sideOpen }">
+      <div v-if="sideOpen" class="side-head">
         <span class="side-title">对话</span>
-        <button class="side-new" title="新建对话" @click="newChat">
-          <PlusOutlined />
-        </button>
+        <div class="side-acts">
+          <button class="side-new" title="新建对话" @click="newChat">
+            <PlusOutlined />
+          </button>
+          <button class="side-new" title="收起历史对话" @click="toggleSide">
+            <MenuFoldOutlined />
+          </button>
+        </div>
       </div>
       <Conversations
+        v-show="sideOpen"
         class="omni-ai-conversations"
         :items="conversationItems"
         :active-key="activeSessionId"
@@ -817,12 +852,18 @@ export default { name: 'AgentChatPanel' }
         @active-change="(key: string | number) => selectSession(String(key))"
         @creation-click="newChat"
       />
+      <button v-if="!sideOpen" class="side-expand" title="展开历史对话" @click="toggleSide">
+        <MenuUnfoldOutlined />
+      </button>
     </aside>
 
-    <!-- 右侧对话主体 -->
+    <!-- 右侧对话主体：上方对话展示区 + 下方输入区 -->
     <section class="chat-main">
-      <header v-if="showHead" class="chat-head">
-        <div class="chat-head-title">
+      <header v-if="showHead || showSessions" class="chat-head">
+        <button v-if="showSessions && !sideOpen" class="head-toggle" title="展开历史对话" @click="toggleSide">
+          <MenuUnfoldOutlined />
+        </button>
+        <div v-if="showHead" class="chat-head-title">
           <span class="chat-avatar">{{ agentInitial }}</span>
           <div>
             <b>{{ headTitle }}</b>
@@ -985,14 +1026,26 @@ export default { name: 'AgentChatPanel' }
           >
             <template #prefix>
               <div class="sender-tools">
-                <button
-                  class="sender-tool"
-                  :class="{ active: attachmentsVisible }"
-                  title="添加附件（图片 / 文档 / 语音）"
-                  @click="attachmentsVisible = !attachmentsVisible"
-                >
-                  <PlusOutlined />
-                </button>
+                <!-- 加号：下拉选择上传文件 / 上传图片 -->
+                <a-dropdown trigger="click" placement="topLeft" :hide-on-select="true">
+                  <button
+                    class="sender-tool"
+                    :class="{ active: menuOpen }"
+                    title="添加附件（上传文件 / 上传图片）"
+                  >
+                    <PlusOutlined />
+                  </button>
+                  <template #content>
+                    <a-menu class="attach-menu" @click="(key: string) => onAttachMenu(String(key))">
+                      <a-menu-item key="file">
+                        <PaperClipOutlined /> 上传文件
+                      </a-menu-item>
+                      <a-menu-item key="image">
+                        <PictureOutlined /> 上传图片
+                      </a-menu-item>
+                    </a-menu>
+                  </template>
+                </a-dropdown>
                 <button
                   v-if="speechSupported"
                   class="sender-tool"
@@ -1003,6 +1056,9 @@ export default { name: 'AgentChatPanel' }
                   <AudioOutlined />
                 </button>
                 <span v-if="sending" class="sender-elapsed">{{ elapsed }}s</span>
+                <!-- 隐藏的文件选择器：由加号下拉菜单触发 -->
+                <input ref="fileInputRef" type="file" multiple hidden :accept="FILE_ACCEPT" @change="onPickFiles" />
+                <input ref="imageInputRef" type="file" multiple hidden :accept="IMAGE_ACCEPT" @change="onPickFiles" />
               </div>
             </template>
             <template #suffix>
@@ -1026,15 +1082,7 @@ export default { name: 'AgentChatPanel' }
             </template>
           </Sender>
 
-          <!-- 附件选择：点击「+」后就地展开，不遮挡输入内容 -->
-          <div v-if="attachmentsVisible" class="sender-attach">
-            <Attachments
-              accept=".txt,.md,.markdown,.csv,.tsv,.json,.yml,.yaml,.log,.xml,.html,.htm,.sql,.properties,.ini,.conf,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,image/*,audio/*"
-              :multiple="true"
-              :before-upload="beforeUpload"
-              placeholder="点击或拖拽图片、文档、语音到此处（单文件 ≤ 10MB，最多 6 个）"
-            />
-          </div>
+          <!-- 附件区：点击「+」下拉选择上传文件/图片后，所选文件以标签形式展示在输入框下方 -->
         </div>
         <div class="chat-foot">
           <span>内容由 AI 生成，无法确保真实准确，仅供参考。</span>
@@ -1073,6 +1121,41 @@ export default { name: 'AgentChatPanel' }
   align-items: center;
   justify-content: space-between;
   padding: 0 4px 6px;
+}
+
+.side-acts {
+  display: flex;
+  gap: 4px;
+}
+
+/* 收起态：仅保留一根窄条与展开按钮 */
+.chat-side.collapsed {
+  width: 34px;
+  flex: 0 0 34px;
+  align-items: center;
+  padding: 8px 4px;
+}
+
+.side-expand,
+.head-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  background: var(--panel-bg);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.side-expand:hover,
+.head-toggle:hover {
+  border-color: var(--brand);
+  color: var(--brand);
 }
 
 .side-title {
@@ -1121,6 +1204,7 @@ export default { name: 'AgentChatPanel' }
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex: none;
   padding: 0 2px 12px;
   border-bottom: 1px solid var(--line);
 }
@@ -1130,6 +1214,7 @@ export default { name: 'AgentChatPanel' }
   align-items: center;
   gap: 10px;
   min-width: 0;
+  flex: 1;
 }
 
 .chat-avatar {
@@ -1371,6 +1456,22 @@ export default { name: 'AgentChatPanel' }
   gap: 4px;
 }
 
+/* 加号下拉：上传文件 / 上传图片 */
+.attach-menu {
+  min-width: 148px;
+  padding: 4px;
+  border-radius: 10px;
+}
+
+.attach-menu :deep(.arco-menu-item) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  font-size: 13px;
+  border-radius: 7px;
+}
+
 /* ---------------- 窄视口适配 ---------------- */
 /* 抽屉、弹窗里可用宽度有限，会话栏按 216px 固定宽会把对话区挤到不可读 */
 @media (max-width: 960px) {
@@ -1494,12 +1595,6 @@ export default { name: 'AgentChatPanel' }
 }
 
 .pending-file button:hover { color: var(--danger, #f53f3f); }
-
-.sender-attach {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--line);
-}
 
 .chat-foot {
   display: flex;

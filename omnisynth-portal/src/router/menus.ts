@@ -18,10 +18,11 @@ export interface MenuItem {
 export const MENUS: MenuItem[] = [
   { key: 'home', title: '首页', path: '/home', icon: 'icon-home', module: 'home' },
   { key: 'square', title: '智能体广场', path: '/square', icon: 'icon-apps', module: 'square' },
-  // 我的工作：个人工作台，文件中心作为其子菜单统一归口到个人工作空间
+  // 我的工作：个人工作台为分组落地页，文件中心作为其子菜单统一归口到个人工作空间
   {
     key: 'work', title: '我的工作', path: '/work', icon: 'icon-file', module: 'work',
     children: [
+      { key: 'work-home', title: '工作台', path: '/work', icon: 'icon-file', module: 'work' },
       { key: 'file-center', title: '文件中心', path: '/workspace/files', icon: 'icon-folder', module: 'work' }
     ]
   },

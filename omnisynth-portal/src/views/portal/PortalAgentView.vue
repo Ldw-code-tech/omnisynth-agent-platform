@@ -13,8 +13,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import {
-  IconArrowLeft, IconCheckCircle, IconCloseCircle, IconDownload,
-  IconLoading, IconRefresh
+  IconArrowLeft, IconCheckCircle, IconClose, IconCloseCircle, IconDownload,
+  IconInfoCircle, IconLoading, IconMenu, IconRefresh
 } from '@arco-design/web-vue/es/icon'
 import { api } from '@/api'
 import { openExecutionStream, runtime } from '@/api/runtime'
@@ -34,6 +34,10 @@ const agentId = computed(() => String(route.params.id || ''))
 const agent = ref<Agent | null>(null)
 const loading = ref(true)
 const pageError = ref('')
+
+/** 左右抽屉展开状态：三块布局为「左历史对话 / 中对话+输入 / 右智能体详情」 */
+const leftOpen = ref(true)
+const rightOpen = ref(true)
 
 /** 流程型智能体：绑定工作流即走在线执行，否则走对话问答 */
 const isWorkflowAgent = computed(() => !!agent.value?.workflowId)
@@ -403,31 +407,50 @@ onBeforeUnmount(() => {
       <button class="top-btn" @click="router.push('/portal')">返回门户</button>
     </div>
 
-    <div v-else class="pa-body" :class="{ 'is-chat': !isWorkflowAgent }">
-      <!-- 左栏：对话历史由 AgentChatPanel 内置，此处仅承载执行记录 -->
-      <aside v-if="isWorkflowAgent" class="side">
-        <button class="new-btn" @click="resetRun()">
+    <div v-else class="pa-body" :class="{ 'is-chat': !isWorkflowAgent, 'left-open': leftOpen, 'right-open': rightOpen }">
+      <!-- 左抽屉：历史对话（对话型由组件内置会话列表承载，流程型展示执行记录） -->
+      <aside class="side" :class="{ open: leftOpen }">
+        <div class="drawer-head">
+          <b>{{ isWorkflowAgent ? '执行记录' : '历史对话' }}</b>
+          <button class="drawer-close" title="收起" @click="leftOpen = false">
+            <IconArrowLeft />
+          </button>
+        </div>
+        <button v-if="isWorkflowAgent" class="new-btn" @click="resetRun()">
           <IconRefresh /> 新建执行
         </button>
-        <div class="side-title">执行记录</div>
-        <div class="side-list">
-          <div
-            v-for="e in recentExecutions" :key="e.id" class="side-item"
-            :class="{ active: e.id === execution?.id }" @click="viewExecution(e)"
-          >
-            <div class="si-t">{{ e.workflowName || workflowName || '流程执行' }}</div>
-            <div class="si-m">
-              <span class="dot" :class="e.status.toLowerCase()"></span>
-              {{ e.statusText }} · {{ fmtTime(e.startedAt) }}
+        <template v-if="isWorkflowAgent">
+          <div class="side-title">最近执行</div>
+          <div class="side-list">
+            <div
+              v-for="e in recentExecutions" :key="e.id" class="side-item"
+              :class="{ active: e.id === execution?.id }" @click="viewExecution(e)"
+            >
+              <div class="si-t">{{ e.workflowName || workflowName || '流程执行' }}</div>
+              <div class="si-m">
+                <span class="dot" :class="e.status.toLowerCase()"></span>
+                {{ e.statusText }} · {{ fmtTime(e.startedAt) }}
+              </div>
             </div>
+            <div v-if="!recentExecutions.length" class="side-empty">暂无执行记录，发起一次执行后自动留存</div>
           </div>
-          <div v-if="!recentExecutions.length" class="side-empty">暂无执行记录，发起一次执行后自动留存</div>
-        </div>
+        </template>
+        <!-- 对话型：会话列表由对话组件渲染在抽屉内 -->
+        <AgentChatPanel
+          v-if="!isWorkflowAgent && agent"
+          v-show="false"
+          :agent="agent"
+          :user-name="user.name"
+          :show-head="false"
+        />
       </aside>
 
-      <!-- 主区 -->
+      <!-- 主区：中部上方对话展示区 + 中部下方输入区 -->
       <main class="main">
         <header class="main-head">
+          <button class="drawer-toggle" :class="{ active: leftOpen }" title="历史对话" @click="leftOpen = !leftOpen">
+            <IconMenu />
+          </button>
           <span class="head-avatar">{{ agent.name.slice(0, 1) }}</span>
           <div class="head-txt">
             <div class="head-name-row">
@@ -437,6 +460,9 @@ onBeforeUnmount(() => {
             </div>
             <p class="head-desc">{{ agent.description }}</p>
           </div>
+          <button class="drawer-toggle" :class="{ active: rightOpen }" title="智能体详情" @click="rightOpen = !rightOpen">
+            <IconInfoCircle />
+          </button>
         </header>
 
         <!-- 对话问答：Ant Design X 组件层（会话列表、思考过程、提示词、引用来源、消息操作一体） -->
@@ -445,7 +471,8 @@ onBeforeUnmount(() => {
           class="env-chat"
           :agent="agent"
           :user-name="user.name"
-          :show-head="true"
+          :show-head="false"
+          :show-sessions="false"
         />
 
         <!-- 流程执行 -->
@@ -568,8 +595,14 @@ onBeforeUnmount(() => {
         </template>
       </main>
 
-      <!-- 右栏：智能体信息 -->
-      <aside class="info">
+      <!-- 右抽屉：智能体详情 -->
+      <aside class="info" :class="{ open: rightOpen }">
+        <div class="drawer-head">
+          <b>智能体详情</b>
+          <button class="drawer-close" title="收起" @click="rightOpen = false">
+            <IconClose />
+          </button>
+        </div>
         <span class="info-avatar">{{ agent.name.slice(0, 1) }}</span>
         <h2>{{ agent.name }}</h2>
         <div class="info-tags">
@@ -629,19 +662,59 @@ onBeforeUnmount(() => {
 }
 .page-state.error { color: #f53f3f; }
 
-/* ============ 三栏布局 ============ */
+/* ============ 三块布局：左历史对话 / 中对话+输入 / 右智能体详情 ============ */
 .pa-body {
-  flex: 1; min-height: 0; display: grid; grid-template-columns: 240px minmax(0, 1fr) 300px;
-  gap: 16px; padding: 16px; max-width: 1560px; width: 100%; margin: 0 auto;
+  position: relative; flex: 1; min-height: 0; display: flex; gap: 16px;
+  padding: 16px; max-width: 1680px; width: 100%; margin: 0 auto;
+  height: calc(100vh - 60px); box-sizing: border-box;
 }
-/* 对话型智能体：会话列表已内置在对话组件内，主区与信息栏两栏铺满 */
-.pa-body.is-chat { grid-template-columns: minmax(0, 1fr) 320px; height: calc(100vh - 60px); }
-.pa-body.is-chat .main { padding: 12px 8px 4px 16px; }
-.env-chat { flex: 1; min-height: 0; }
-.side, .info, .main { background: #fff; border-radius: 14px; box-shadow: 0 2px 12px rgba(29,33,41,.04); }
+/* 流程型：左抽屉常驻占位，右侧详情抽屉叠在主区之上 */
+.pa-body:not(.is-chat) .side { flex: 0 0 248px; }
+/* 对话型：左右两栏为抽拉抽屉，展开时占用轨道，收起后中部铺满 */
+.pa-body.is-chat .side,
+.pa-body.is-chat .info {
+  position: relative; flex: 0 0 0; width: 0; padding: 0; opacity: 0;
+  overflow: hidden; border: none; pointer-events: none;
+  transition: flex-basis .24s ease, width .24s ease, opacity .18s ease, padding .24s ease;
+}
+.pa-body.is-chat.left-open .side {
+  flex: 0 0 248px; width: 248px; padding: 14px; opacity: 1; pointer-events: auto;
+  border: 1px solid #eef0f4;
+}
+.pa-body.is-chat.right-open .info {
+  flex: 0 0 300px; width: 300px; padding: 20px; opacity: 1; pointer-events: auto;
+  border: 1px solid #eef0f4;
+}
+/* 中部：上方对话展示区 + 下方输入区，由对话组件内部纵向分区 */
+.main {
+  display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column;
+  overflow: hidden; background: #fff; border-radius: 14px; box-shadow: 0 2px 12px rgba(29,33,41,.04);
+  border: 1px solid #eef0f4;
+}
+.env-chat { flex: 1; min-height: 0; padding: 0 8px 4px; }
+.side, .info { background: #fff; border-radius: 14px; box-shadow: 0 2px 12px rgba(29,33,41,.04); }
+
+/* 抽屉头部与开关 */
+.drawer-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 2px 10px; margin-bottom: 6px; border-bottom: 1px solid #f2f3f5; flex: none;
+}
+.drawer-head b { font-size: 13px; color: #1d2129; }
+.drawer-close {
+  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px;
+  border: 1px solid #e5e6eb; border-radius: 7px; background: #fff; color: #86909c;
+  cursor: pointer; transition: all .15s;
+}
+.drawer-close:hover { border-color: #4d6bfe; color: #4d6bfe; }
+.drawer-toggle {
+  display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px;
+  flex: none; border: 1px solid #e5e6eb; border-radius: 8px; background: #fff; color: #4e5969;
+  cursor: pointer; transition: all .15s;
+}
+.drawer-toggle:hover, .drawer-toggle.active { border-color: #4d6bfe; color: #4d6bfe; background: #f2f5ff; }
 
 /* 左栏 */
-.side { padding: 14px; display: flex; flex-direction: column; min-height: 0; }
+.side { padding: 14px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .new-btn {
   width: 100%; height: 38px; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   border: 1px solid #4d6bfe; color: #4d6bfe; background: #f2f5ff; border-radius: 9px;
@@ -676,9 +749,9 @@ onBeforeUnmount(() => {
 .dot.waiting_hitl { background: #ff7d00; }
 .dot.cancelled { background: #86909c; }
 
-/* 主区 */
-.main { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-.main-head { display: flex; align-items: center; gap: 12px; padding: 16px 22px; border-bottom: 1px solid #f2f3f5; flex: none; }
+/* 主区标题栏 */
+.main-head { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid #f2f3f5; flex: none; }
+.main-head .head-txt { flex: 1; }
 .head-avatar, .empty-avatar, .info-avatar {
   display: grid; place-items: center; color: #fff; font-weight: 700;
   background: linear-gradient(135deg, #4d6bfe, #7c5cff);
@@ -770,7 +843,7 @@ onBeforeUnmount(() => {
 }
 
 /* 右栏 */
-.info { padding: 22px 20px; overflow-y: auto; text-align: center; }
+.info { padding: 20px 18px; overflow-y: auto; text-align: center; }
 .info-avatar { width: 76px; height: 76px; border-radius: 22px; font-size: 30px; margin: 0 auto 12px; }
 .info h2 { margin: 0 0 10px; font-size: 18px; }
 .info-tags { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
@@ -797,11 +870,15 @@ onBeforeUnmount(() => {
 @keyframes rotate { to { transform: rotate(360deg); } }
 
 @media (max-width: 1200px) {
-  .pa-body { grid-template-columns: 220px minmax(0, 1fr); }
-  .info { display: none; }
+  /* 窄屏默认收起右侧详情，仍可通过顶部按钮抽拉 */
+  .pa-body.is-chat.right-open .info { position: absolute; right: 16px; top: 16px; bottom: 16px; z-index: 20; box-shadow: 0 8px 28px rgba(29,33,41,.14); }
 }
 @media (max-width: 860px) {
-  .pa-body { grid-template-columns: minmax(0, 1fr); padding: 10px; }
-  .side { display: none; }
+  .pa-body { padding: 10px; gap: 10px; }
+  .pa-body:not(.is-chat) .side { display: none; }
+  .pa-body.is-chat.left-open .side {
+    position: absolute; left: 10px; top: 10px; bottom: 10px; z-index: 20;
+    box-shadow: 0 8px 28px rgba(29,33,41,.14);
+  }
 }
 </style>

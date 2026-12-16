@@ -1,0 +1,268 @@
+/* 公共门户 · 跨区块共享样式
+ * 说明：门户外层容器 `.portal` 承载设计变量与主题覆盖，各子组件通过 :root[data-theme='dark'] .portal 继承；
+ * `.wrap` / `.sec` / `.sec-head` / `.pbtn` / `.reveal` 与关键帧跨区块复用，拆分后必须保留在此全局引入，
+ * 否则子组件内的 scoped 样式各自带 data-v 作用域，跨组件选择器会失效并造成视觉回归。
+ */
+
+/* ================= 门户容器与设计变量：浅色明亮口径 ================= */
+.portal {
+  --p-bg: #f5f7fb;
+  --p-card: #ffffff;
+  --p-line: #e5e6eb;
+  --p-line-soft: #f2f3f5;
+  --p-ink: #1d2129;
+  --p-sub: #4e5969;
+  --p-dim: #86909c;
+  --p-blue: #165dff;
+  --p-purple: #7b61ff;
+  --p-blue-soft: #e8f0ff;
+  --p-purple-soft: #f3e8ff;
+  --p-orange-soft: #fff3e8;
+  --p-blue-line: #d6e2ff;
+  --p-nav-bg: rgba(255, 255, 255, 0.86);
+  --p-grad: linear-gradient(135deg, #165dff, #7b61ff);
+  --p-shadow: 0 2px 10px rgba(29, 33, 41, 0.06);
+  --p-shadow-lg: 0 14px 40px rgba(29, 33, 41, 0.14);
+  --p-radius: 16px;
+
+  min-height: 100vh;
+  background: var(--p-bg);
+  color: var(--p-ink);
+  overflow-x: hidden;
+  font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
+}
+
+/* 深色主题：门户复用控制台主题，避免从控制台返回门户时出现亮色跳变 */
+html[data-theme='dark'] .portal {
+  --p-bg: var(--color-bg-1);
+  --p-card: var(--color-bg-2);
+  --p-line: var(--color-border-2);
+  --p-line-soft: var(--color-fill-2);
+  --p-ink: var(--color-text-1);
+  --p-sub: var(--color-text-2);
+  --p-dim: var(--color-text-3);
+  --p-blue-soft: rgba(22, 93, 255, 0.18);
+  --p-purple-soft: rgba(123, 97, 255, 0.18);
+  --p-orange-soft: rgba(255, 125, 0, 0.16);
+  --p-blue-line: rgba(22, 93, 255, 0.45);
+  --p-nav-bg: rgba(23, 23, 26, 0.86);
+  --p-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  --p-shadow-lg: 0 14px 40px rgba(0, 0, 0, 0.5);
+}
+
+.wrap {
+  width: 100%;
+  max-width: 1220px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+/* ================= 按钮 ================= */
+.pbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 18px;
+  border: none;
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: 0.18s;
+  white-space: nowrap;
+  font-family: inherit;
+}
+.pbtn.primary {
+  background: var(--p-grad);
+  color: #fff;
+  box-shadow: 0 6px 16px rgba(22, 93, 255, 0.26);
+}
+.pbtn.primary:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+  box-shadow: 0 10px 24px rgba(22, 93, 255, 0.34);
+}
+.pbtn.ghost {
+  background: transparent;
+  color: var(--p-sub);
+}
+.pbtn.ghost:hover {
+  color: var(--p-ink);
+  background: var(--p-line-soft);
+}
+.pbtn.outline {
+  background: var(--panel-bg);
+  color: var(--p-ink);
+  border: 1px solid var(--p-line);
+}
+.pbtn.outline:hover {
+  border-color: var(--p-blue-line);
+  color: var(--p-blue);
+}
+.pbtn.sm {
+  height: 32px;
+  padding: 0 14px;
+  font-size: 12.5px;
+  border-radius: 8px;
+}
+.pbtn.lg {
+  height: 46px;
+  padding: 0 26px;
+  font-size: 15px;
+  border-radius: 10px;
+}
+
+/* ================= 通用 section ================= */
+.sec {
+  position: relative;
+  padding: 84px 0;
+  scroll-margin-top: 76px;
+}
+.sec.alt {
+  background: var(--panel-bg);
+  border-top: 1px solid var(--p-line);
+  border-bottom: 1px solid var(--p-line);
+}
+.sec-head {
+  max-width: 720px;
+  margin: 0 auto 42px;
+  text-align: center;
+}
+.eyebrow {
+  display: inline-block;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.6px;
+  color: var(--p-blue);
+  background: var(--p-blue-soft);
+  margin-bottom: 14px;
+}
+.sec-head h2,
+.about-txt h2 {
+  font-size: clamp(26px, 2.5vw, 32px);
+  font-weight: 800;
+  letter-spacing: -0.5px;
+  margin: 0 0 10px;
+}
+.sec-head p {
+  color: var(--p-dim);
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+/* ================= 动效 ================= */
+.reveal {
+  opacity: 0;
+  transform: translateY(22px);
+  transition: opacity 0.7s cubic-bezier(0.2, 0.7, 0.2, 1), transform 0.7s cubic-bezier(0.2, 0.7, 0.2, 1);
+  transition-delay: var(--d, 0ms);
+}
+.reveal.in {
+  opacity: 1;
+  transform: none;
+}
+
+@keyframes botFloat {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+@keyframes floaty {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-9px);
+  }
+}
+@keyframes spin {
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+@keyframes marquee {
+  to {
+    transform: translateX(-50%);
+  }
+}
+@keyframes ping {
+  0% {
+    box-shadow: 0 0 0 0 rgba(245, 63, 63, 0.4);
+  }
+  70% {
+    box-shadow: 0 0 0 7px rgba(245, 63, 63, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(245, 63, 63, 0);
+  }
+}
+@keyframes barPulse {
+  0%,
+  100% {
+    transform: scaleY(0.74);
+    opacity: 0.8;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+@keyframes drift {
+  to {
+    transform: translate3d(24px, 20px, 0) scale(1.06);
+  }
+}
+@keyframes fadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ================= 响应式 ================= */
+@media (max-width: 620px) {
+  .wrap {
+    padding: 0 18px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .portal *,
+  .portal *::before,
+  .portal *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+  .reveal {
+    opacity: 1;
+    transform: none;
+  }
+}

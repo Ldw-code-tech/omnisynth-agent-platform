@@ -23,7 +23,7 @@ import java.util.Set;
  * 发布审批服务。
  *
  * <p>统一处理智能体 / 工作流的上架审批：提交、待办、通过、驳回、撤回。
- * 审批通过后才允许进入灰度；审批人限定为平台管理员与运营角色，且不能审批自己提交的申请。</p>
+ * 审批通过后才允许进入灰度；审批人限定为平台管理员与运营角色，除平台管理员外不能审批自己提交的申请。</p>
  */
 @Service
 public class ApprovalService {
@@ -200,14 +200,15 @@ public class ApprovalService {
         return entity;
     }
 
-    /** 审批人约束：具备审核角色，且不能自审 */
+    /** 审批人约束：具备审核角色；平台管理员可审批本人提交的申请（避免单管理员环境审批链中断） */
     private void ensureReviewer(ApprovalEntity entity) {
         String actor = ActorContext.get();
-        if (actor.equals(entity.getApplicant())) {
-            throw new BizException(403, "不能审批自己提交的申请");
-        }
-        if (!REVIEWER_ROLES.contains(roleOf(actor))) {
+        String role = roleOf(actor);
+        if (!REVIEWER_ROLES.contains(role)) {
             throw new BizException(403, "当前角色无发布审批权限");
+        }
+        if (actor.equals(entity.getApplicant()) && !"admin".equals(role)) {
+            throw new BizException(403, "不能审批自己提交的申请");
         }
     }
 

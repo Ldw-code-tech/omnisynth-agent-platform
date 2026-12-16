@@ -320,15 +320,14 @@ const canConfirm = computed(() => task.value?.planStatus === 'DRAFT')
  *
  * <p>不能简单地用 status === RUNNING 判否：后端创建任务时执行状态就是 RUNNING
  * （表示「任务还活着」，真正的执行闸门是 planStatus），若以此判否，按钮永远不出现，
- * 任务会一直卡在 0%。改为看 planStatus 与执行进度：确认计划后 planStatus 为 CONFIRMED、
- * 点「开始执行」才变 EXECUTING，因此以 planStatus 与 finishedNodes 判定即可；
- * 重复点击由后端 activeTasks 守卫拦下。</p>
+ * 任务会一直卡在 0%。改为看 planStatus 与已完成步骤数：确认计划后 planStatus 为 CONFIRMED、
+ * 点「开始执行」才变 EXECUTING；重复点击由后端 activeTasks 守卫拦下。</p>
  */
 const canStart = computed(() => {
   const t = task.value
   if (!t || t.planStatus !== 'CONFIRMED') return false
   if (['SUCCESS', 'FAILED', 'CANCELLED'].includes(t.status)) return false
-  return !t.finishedNodes || t.finishedNodes <= 0
+  return !(t.steps || []).some(s => s.status === 'SUCCESS' || s.status === 'SKIPPED')
 })
 const canCancel = computed(() =>
   !!task.value && !['SUCCESS', 'FAILED', 'CANCELLED'].includes(task.value.status))
