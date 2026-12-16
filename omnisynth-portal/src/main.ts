@@ -19,6 +19,9 @@ import { installMonitor } from './utils/monitor'
 import { initTheme } from './composables/useTheme'
 import './styles/index.scss'
 import './styles/ai-chat.scss'
+// 门户跨区块共享样式（.portal 设计变量 / .wrap / .sec / .pbtn / .reveal）必须全局引入：
+// scoped 块里 @use 会把这些规则全部打上 PortalView 的 data-v，拆出的子组件持有各自哈希而失配。
+import './views/portal/portal-shared.scss'
 
 // 应用入口（基于 create-vue 脚手架结构）
 // 注册顺序：Pinia → Router → Arco 组件库/图标 → 挂载。

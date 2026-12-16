@@ -283,7 +283,8 @@ onBeforeUnmount(() => {
 })
 </script>
 
-<style scoped lang="scss">
-/* 跨区块共享的容器、按钮、section、动效与响应式样式统一在 portal-shared.scss 维护 */
-@use './portal-shared.scss';
+<style lang="scss">
+/* 共享的容器、按钮、section、动效与响应式样式在 portal-shared.scss 维护，
+   由 main.ts 全局引入（不能写在本文件的 scoped 块内，否则会被加上本组件的 data-v，
+   拆出的子组件各自持有不同哈希而导致共享样式全部失配）。 */
 </style>
