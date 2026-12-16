@@ -185,7 +185,8 @@ public class TaskStore {
                 || !TaskStatus.RUNNING.name().equals(task.getStatus())) {
             return task;
         }
-        if (task.getFinishedNodes() != null && task.getFinishedNodes() > 0) {
+        // finishedNodes 是 int（无完成步骤时默认 0），已有步骤跑过说明执行线程真的启动过，不动它
+        if (task.getFinishedNodes() > 0) {
             return task;
         }
         try {
