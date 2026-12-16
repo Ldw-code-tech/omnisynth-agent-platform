@@ -68,9 +68,11 @@ public class TaskStore {
     /**
      * 创建任务骨架：仅落任务主记录，计划与步骤由 Planner 产出后补齐。
      *
-     * <p>初始状态刻意设计为「RUNNING + planStatus=DRAFT」：
-     * 执行状态保持 RUNNING 是因为任务还没有失败也没有结束；
-     * 计划状态 DRAFT 表示「尚未确认，不允许执行步骤」，由前端在预览页把关。</p>
+     * <p>初始状态必须是「WAITING_HITL + planStatus=DRAFT」：
+     * 计划尚未确认时任务并未真正开始跑步骤，用 RUNNING 会让前端「开始执行」按钮
+     * 的隐藏条件（status === RUNNING 视为已在执行）永远成立，任务永远卡在待执行；
+     * WAITING_HITL 语义上正是「等待人工确认」，与计划确认闸门一一对应。
+     * 确认计划后 status 回到 RUNNING，才允许 TaskExecutor.start 推进。</p>
      */
     @Transactional
     public ExecutionEntity create(String goal, TaskBudget budget, String workspaceId, String modelRef) {
@@ -82,7 +84,7 @@ public class TaskStore {
         task.setExecMode("TASK");
         task.setGoal(goal);
         task.setPlanStatus("DRAFT");
-        task.setStatus(TaskStatus.RUNNING.name());
+        task.setStatus(TaskStatus.WAITING_HITL.name());
         task.setTriggerType("手动");
         task.setInitiator(ActorContext.get());
         task.setInputJson(toJson(Map.of("goal", goal, "modelRef", modelRef == null ? "" : modelRef)));
@@ -152,6 +154,7 @@ public class TaskStore {
                 .filter(ExecutionEntity::isTaskMode)
                 .filter(t -> tenantScope.canAccess(t.getTenantId()))
                 .filter(t -> !mine || actor == null || actor.equals(t.getInitiator()))
+                .map(this::healPendingConfirm)
                 .sorted((a, b) -> {
                     LocalDateTime left = a.getStartedAt();
                     LocalDateTime right = b.getStartedAt();
@@ -169,10 +172,36 @@ public class TaskStore {
                 .toList();
     }
 
+    /**
+     * 存量自愈：历史版本创建任务时把「计划待确认」也记成 RUNNING，
+     * 导致前端「开始执行」按钮永不出现、任务永久卡在 0%。
+     *
+     * <p>读到这类「planStatus=DRAFT 且状态仍是 RUNNING、且没有任何步骤开始过」的记录时，
+     * 把状态纠正为 WAITING_HITL，用户刷新列表即可重新确认计划并启动。
+     * 只改执行状态，不动计划与节点，失败不影响列表读取。</p>
+     */
+    private ExecutionEntity healPendingConfirm(ExecutionEntity task) {
+        if (!PlanStatus.DRAFT.equals(task.getPlanStatus())
+                || !TaskStatus.RUNNING.name().equals(task.getStatus())) {
+            return task;
+        }
+        if (task.getFinishedNodes() != null && task.getFinishedNodes() > 0) {
+            return task;
+        }
+        try {
+            TaskStatus.requireTransition(task.getStatus(), TaskStatus.WAITING_HITL.name());
+            task.setStatus(TaskStatus.WAITING_HITL.name());
+            executionRepository.save(task);
+            log.info("修正待确认任务的执行状态：taskId={}", task.getId());
+        } catch (Exception e) {
+            log.warn("修正待确认任务状态失败，taskId={}：{}", task.getId(), e.getMessage());
+        }
+        return task;
+    }
+
     /* ============================================================
      * 计划读写
      * ============================================================ */
-
     /** 保存计划：写入 planJson，并把计划步骤同步为执行节点行 */
     @Transactional
     public void savePlan(ExecutionEntity task, TaskPlan plan) {

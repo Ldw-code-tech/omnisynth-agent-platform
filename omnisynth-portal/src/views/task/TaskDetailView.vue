@@ -315,17 +315,31 @@ interface EventRow { at: string; type: string; typeText: string; reason: string 
 const events = ref<EventRow[]>([])
 
 const canConfirm = computed(() => task.value?.planStatus === 'DRAFT')
-const canStart = computed(() =>
-  !!task.value && task.value.planStatus === 'CONFIRMED'
-  && !['RUNNING', 'SUCCESS', 'FAILED', 'CANCELLED', 'WAITING_HITL'].includes(task.value.status))
+/**
+ * 可启动：计划已确认、任务未在终态，且「还没有任何步骤跑完」。
+ *
+ * <p>不能简单地用 status === RUNNING 判否：后端创建任务时执行状态就是 RUNNING
+ * （表示「任务还活着」，真正的执行闸门是 planStatus），若以此判否，按钮永远不出现，
+ * 任务会一直卡在 0%。改为看 planStatus 与执行进度：确认计划后 planStatus 为 CONFIRMED、
+ * 点「开始执行」才变 EXECUTING，因此以 planStatus 与 finishedNodes 判定即可；
+ * 重复点击由后端 activeTasks 守卫拦下。</p>
+ */
+const canStart = computed(() => {
+  const t = task.value
+  if (!t || t.planStatus !== 'CONFIRMED') return false
+  if (['SUCCESS', 'FAILED', 'CANCELLED'].includes(t.status)) return false
+  return !t.finishedNodes || t.finishedNodes <= 0
+})
 const canCancel = computed(() =>
   !!task.value && !['SUCCESS', 'FAILED', 'CANCELLED'].includes(task.value.status))
+/** 是否真正在跑步骤：以 planStatus=EXECUTING 为准，status=RUNNING 只表示任务未终结 */
+const isExecuting = computed(() => task.value?.planStatus === 'EXECUTING')
 /** 阶段重跑（T-M2-11）：非执行中、且已有步骤执行过才允许（否则直接改计划更合适） */
 const canRerun = computed(() =>
-  !!task.value && task.value.status !== 'RUNNING' && !!task.value.steps?.length)
+  !!task.value && !isExecuting.value && !!task.value.steps?.length)
 /** 派生分支（T-M2-12）：执行中不允许分叉（成果还在变动，继承会出现不一致） */
 const canBranch = computed(() =>
-  !!task.value && task.value.status !== 'RUNNING' && !!task.value.steps?.length)
+  !!task.value && !isExecuting.value && !!task.value.steps?.length)
 
 /** -------- 阶段重跑（T-M2-11） -------- */
 const rerunVisible = ref(false)

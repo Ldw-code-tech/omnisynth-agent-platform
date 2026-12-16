@@ -80,6 +80,8 @@ public class PlanEditor {
         // 改了计划必须重新确认：避免用户改完就自动跑起来
         if (!PlanStatus.DRAFT.equals(task.getPlanStatus())) {
             task.setPlanStatus(PlanStatus.DRAFT);
+            // 回到待确认态时执行状态同步挂起，避免出现「运行中 + 待确认」的误导组合
+            markWaitingConfirm(task);
             taskStore.save(task);
         }
         auditService.success("修改任务计划", task.getId(), "任务",
@@ -129,11 +131,25 @@ public class PlanEditor {
         }
         PlanStatus.requireTransition(task.getPlanStatus(), PlanStatus.CONFIRMED);
         task.setPlanStatus(PlanStatus.CONFIRMED);
+        // 计划确认后解除「等待人工确认」：后续 TaskExecutor.start 才能推进步骤。
+        // 创建任务时以 WAITING_HITL 落库，若不在此迁回 RUNNING，任务会一直停在待确认态。
+        if (TaskStatus.WAITING_HITL.name().equals(task.getStatus())) {
+            TaskStatus.requireTransition(task.getStatus(), TaskStatus.RUNNING.name());
+            task.setStatus(TaskStatus.RUNNING.name());
+        }
         taskStore.save(task);
         auditService.success("确认任务计划", task.getId(), "任务",
                 "第 " + current.version() + " 版 · " + current.stepsOrEmpty().size() + " 步"
                         + (request == null || request.comment() == null ? "" : " · 意见：" + request.comment()));
         return current;
+    }
+
+    /** 计划回到待确认时，执行状态同步切到「等待人工确认」 */
+    private void markWaitingConfirm(ExecutionEntity task) {
+        if (TaskStatus.RUNNING.name().equals(task.getStatus())) {
+            TaskStatus.requireTransition(task.getStatus(), TaskStatus.WAITING_HITL.name());
+            task.setStatus(TaskStatus.WAITING_HITL.name());
+        }
     }
 
     /** 可编辑守卫：只在草稿或已确认状态下允许改计划 */
