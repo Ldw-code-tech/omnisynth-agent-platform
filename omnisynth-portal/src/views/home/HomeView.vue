@@ -58,96 +58,92 @@
     </div>
 
     <div class="home-grid">
-      <div class="col-main">
-        <!-- 待办聚合：HITL 取前 3 条、审批取前 2 条，统一跳转我的工作 -->
-        <div class="panel">
-          <div class="panel-h">
-            <div class="row gap8">
-              <b>我的待办</b>
-              <span class="chip warning">{{ pendingHitl.length }} 项待确认</span>
-              <span class="chip">{{ pendingApprovals.length }} 项待审批</span>
-            </div>
-            <a-link @click="router.push('/work')">全部待办 →</a-link>
+      <!-- 待办聚合：HITL 取前 3 条、审批取前 2 条，统一跳转我的工作 -->
+      <div class="panel">
+        <div class="panel-h">
+          <div class="row gap8">
+            <b>我的待办</b>
+            <span class="chip warning">{{ pendingHitl.length }} 项待确认</span>
+            <span class="chip">{{ pendingApprovals.length }} 项待审批</span>
           </div>
-          <div class="panel-b tight">
-            <div v-if="!pendingHitl.length && !pendingApprovals.length" class="empty-box">暂无待办，保持高效。</div>
-            <div
-              v-for="item in pendingHitl.slice(0, 3)"
-              :key="item.id"
-              class="todo-item"
-              @click="router.push('/work')"
-            >
-              <span class="chip danger"><span class="dot"></span>HITL</span>
-              <div class="todo-main">
-                <b>{{ item.title }}</b>
-                <span>{{ item.agentName }} · 申请人 {{ item.applicant }} · 截止 {{ item.deadline }}</span>
-              </div>
-              <span class="chip">{{ item.risk }}风险</span>
-              <icon-right class="muted" />
+          <a-link @click="router.push('/work')">全部待办 →</a-link>
+        </div>
+        <div class="panel-b tight">
+          <div v-if="!pendingHitl.length && !pendingApprovals.length" class="empty-box">暂无待办，保持高效。</div>
+          <div
+            v-for="item in pendingHitl.slice(0, 3)"
+            :key="item.id"
+            class="todo-item"
+            @click="router.push('/work')"
+          >
+            <span class="chip danger"><span class="dot"></span>HITL</span>
+            <div class="todo-main">
+              <b>{{ item.title }}</b>
+              <span>{{ item.agentName }} · 申请人 {{ item.applicant }} · 截止 {{ item.deadline }}</span>
             </div>
-            <div
-              v-for="item in pendingApprovals.slice(0, 2)"
-              :key="item.id"
-              class="todo-item"
-              @click="router.push('/work')"
-            >
-              <span class="chip primary"><span class="dot"></span>审批</span>
-              <div class="todo-main">
-                <b>{{ item.targetName }}</b>
-                <span>{{ approvalTypeText(item.targetType) }} · 申请人 {{ item.applicant }} · {{ item.createdAt }}</span>
-              </div>
-              <span class="chip">待审批</span>
-              <icon-right class="muted" />
+            <span class="chip">{{ item.risk }}风险</span>
+            <icon-right class="muted" />
+          </div>
+          <div
+            v-for="item in pendingApprovals.slice(0, 2)"
+            :key="item.id"
+            class="todo-item"
+            @click="router.push('/work')"
+          >
+            <span class="chip primary"><span class="dot"></span>审批</span>
+            <div class="todo-main">
+              <b>{{ item.targetName }}</b>
+              <span>{{ approvalTypeText(item.targetType) }} · 申请人 {{ item.applicant }} · {{ item.createdAt }}</span>
             </div>
+            <span class="chip">待审批</span>
+            <icon-right class="muted" />
           </div>
         </div>
-
       </div>
 
-      <div class="col-side">
-        <!-- 快捷入口：无创建中心权限时仅保留前两个入口 -->
-        <div class="panel">
-          <div class="panel-h"><b>快捷入口</b></div>
-          <div class="panel-b quick-grid">
-            <div v-for="q in quickLinks" :key="q.path" class="quick" @click="router.push(q.path)">
-              <div class="q-ic" :style="{ background: q.bg, color: q.color }">
-                <component :is="q.icon" />
-              </div>
-              <span>{{ q.label }}</span>
+      <!-- 快捷入口：无创建中心权限时仅保留前两个入口 -->
+      <div class="panel">
+        <div class="panel-h"><b>快捷入口</b></div>
+        <div class="panel-b quick-grid">
+          <div v-for="q in quickLinks" :key="q.path" class="quick" @click="router.push(q.path)">
+            <div class="q-ic" :style="{ background: q.bg, color: q.color }">
+              <component :is="q.icon" />
             </div>
+            <span>{{ q.label }}</span>
           </div>
         </div>
+      </div>
 
-        <!-- 平台公告：最多展示 3 条，更多跳转运营中心 -->
-        <div class="panel mt16">
-          <div class="panel-h">
-            <b>平台公告</b>
-            <a-link @click="router.push('/operate')">更多</a-link>
-          </div>
-          <div class="panel-b tight">
-            <div v-for="a in announcements" :key="a.id" class="notice-item">
-              <div class="row between">
-                <b>{{ a.title }}</b>
-                <span class="chip" :class="a.type === '版本更新' ? 'primary' : a.type === '培训通知' ? 'success' : ''">{{ a.type }}</span>
-              </div>
-              <p>{{ a.content }}</p>
-              <span class="small muted">{{ a.publishedAt }} · {{ a.publisher }}</span>
-            </div>
-          </div>
+      <!-- 平台公告：最多展示 3 条，更多跳转运营中心 -->
+      <div class="panel">
+        <div class="panel-h">
+          <b>平台公告</b>
+          <a-link @click="router.push('/operate')">更多</a-link>
         </div>
-
-        <!-- 高价值智能体：按调用量排序，前三名序号高亮 -->
-        <div class="panel mt16">
-          <div class="panel-h"><b>高价值智能体</b></div>
-          <div class="panel-b tight">
-            <div v-for="(a, i) in topAgents" :key="a.id" class="rank-item" @click="router.push(`/square/${a.id}`)">
-              <span class="rank-no" :class="{ hot: i < 3 }">{{ i + 1 }}</span>
-              <div class="flex1">
-                <b>{{ a.name }}</b>
-                <span>{{ a.form }} · 成功率 {{ a.successRate }}%</span>
-              </div>
-              <span class="mono small muted">{{ (a.calls / 1000).toFixed(1) }}k</span>
+        <div class="panel-b tight">
+          <div v-for="a in announcements" :key="a.id" class="notice-item">
+            <div class="row between">
+              <b>{{ a.title }}</b>
+              <span class="chip" :class="a.type === '版本更新' ? 'primary' : a.type === '培训通知' ? 'success' : ''">{{ a.type }}</span>
             </div>
+            <p>{{ a.content }}</p>
+            <span class="small muted">{{ a.publishedAt }} · {{ a.publisher }}</span>
+          </div>
+          <div v-if="!announcements.length" class="empty-box">暂无公告。</div>
+        </div>
+      </div>
+
+      <!-- 高价值智能体：按调用量排序，前三名序号高亮 -->
+      <div class="panel">
+        <div class="panel-h"><b>高价值智能体</b></div>
+        <div class="panel-b tight">
+          <div v-for="(a, i) in topAgents" :key="a.id" class="rank-item" @click="router.push(`/square/${a.id}`)">
+            <span class="rank-no" :class="{ hot: i < 3 }">{{ i + 1 }}</span>
+            <div class="flex1">
+              <b>{{ a.name }}</b>
+              <span>{{ a.form }} · 成功率 {{ a.successRate }}%</span>
+            </div>
+            <span class="mono small muted">{{ (a.calls / 1000).toFixed(1) }}k</span>
           </div>
         </div>
       </div>
@@ -283,7 +279,8 @@ html[data-theme='dark'] .welcome {
 .w-metric { text-align: center; }
 .w-metric b { font-size: 22px; display: block; color: var(--brand); line-height: 1.2; }
 .w-metric span { font-size: 11px; color: var(--ink-3); line-height: 1.4; display: block; }
-.home-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+/* 四个卡片等宽两列两行排布：待办 / 快捷入口 一行，公告 / 高价值智能体 一行 */
+.home-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
 .todo-item {
   display: flex; align-items: center; gap: 10px; padding: 10px 8px;
   border-bottom: 1px solid var(--line-2); cursor: pointer; border-radius: 6px;
