@@ -144,7 +144,7 @@
       :cancel-button-props="{ disabled: creating }"
       :closable="!creating"
       :mask-closable="!creating"
-      @ok="submitCreate"
+      :on-before-ok="submitCreate"
     >
       <a-form v-if="!creating" :model="form" layout="vertical">
         <a-form-item label="任务目标" required>
@@ -417,11 +417,17 @@ function openCreate() {
   if (!bindableAgents.value.length) void loadBindableAgents()
 }
 
-/** 新建任务：后端会同步完成规划，成功后跳详情页让用户确认计划 */
-async function submitCreate() {
+/**
+ * 新建任务：后端会同步完成规划，成功后跳详情页让用户确认计划。
+ *
+ * 必须走 on-before-ok：普通 @ok 会立刻关闭弹窗，导致「正在生成执行计划」的
+ * loading 动画根本来不及显示；返回 false 保持弹窗（出错可修改重试），
+ * 返回 true 由弹窗自行关闭。
+ */
+async function submitCreate(): Promise<boolean> {
   if (!form.goal.trim()) {
     Message.warning('请填写任务目标')
-    return
+    return false
   }
   creating.value = true
   try {
@@ -434,15 +440,16 @@ async function submitCreate() {
       agentId: form.agentId || null
     })
     Message.success('计划已生成，请确认后执行')
-    createVisible.value = false
     form.goal = ''
     form.agentId = undefined
     recommendReason.value = ''
     userPickedAgent = false
     autoFilledAgent = false
     router.push({ name: 'task-detail', params: { id: view.id } })
+    return true
   } catch (e) {
     Message.error((e as Error).message || '创建任务失败')
+    return false
   } finally {
     creating.value = false
   }
