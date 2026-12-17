@@ -1267,46 +1267,34 @@ export default { name: 'AgentChatPanel' }
             @submit="onSubmit"
             @cancel="stopGenerating"
             @paste-file="(files: FileList) => { Array.from(files).forEach(f => beforeUpload(f)) }"
-          >
-            <template #prefix>
-              <div class="sender-tools">
-                <!-- 加号：下拉选择上传文件 / 上传图片 -->
-                <a-dropdown trigger="click" placement="topLeft" :hide-on-select="true">
-                  <button
-                    class="sender-tool"
-                    :class="{ active: menuOpen }"
-                    title="添加附件（上传文件 / 上传图片）"
-                  >
-                    <PlusOutlined />
-                  </button>
-                  <template #content>
-                    <a-menu class="attach-menu" @menu-item-click="(key: string) => onAttachMenu(key)">
-                      <a-menu-item key="file">
-                        <PaperClipOutlined /> 上传文件
-                      </a-menu-item>
-                      <a-menu-item key="image">
-                        <PictureOutlined /> 上传图片
-                      </a-menu-item>
-                    </a-menu>
-                  </template>
-                </a-dropdown>
+          />
+
+          <!-- 底部工具行：左侧加号（及后续插件入口），右侧模型、语音与发送，整行对齐 -->
+          <div class="sender-bar">
+            <div class="sender-bar-left">
+              <!-- 加号：下拉选择上传文件 / 上传图片 -->
+              <a-dropdown trigger="click" placement="topLeft" :hide-on-select="true">
                 <button
-                  v-if="speechSupported"
                   class="sender-tool"
-                  :class="{ active: listening }"
-                  :title="listening ? '正在聆听，点击结束' : '语音输入'"
-                  @click="toggleSpeech"
+                  :class="{ active: menuOpen }"
+                  title="添加附件（上传文件 / 上传图片）"
                 >
-                  <AudioOutlined />
+                  <PlusOutlined />
                 </button>
-                <span v-if="sending" class="sender-elapsed">{{ elapsed }}s</span>
-                <!-- 隐藏的文件选择器：由加号下拉菜单触发 -->
-                <input ref="fileInputRef" type="file" multiple hidden :accept="FILE_ACCEPT" @change="onPickFiles" />
-                <input ref="imageInputRef" type="file" multiple hidden :accept="IMAGE_ACCEPT" @change="onPickFiles" />
-              </div>
-            </template>
-            <template #suffix>
-              <!-- 模型选择：与发送按钮同处右下角，未选时跟随智能体默认模型。
+                <template #content>
+                  <a-menu class="attach-menu" @menu-item-click="(key: string) => onAttachMenu(key)">
+                    <a-menu-item key="file">
+                      <PaperClipOutlined /> 上传文件
+                    </a-menu-item>
+                    <a-menu-item key="image">
+                      <PictureOutlined /> 上传图片
+                    </a-menu-item>
+                  </a-menu>
+                </template>
+              </a-dropdown>
+            </div>
+            <div class="sender-bar-right">
+              <!-- 模型选择：未选时跟随智能体默认模型。
                    不加 hide-on-select，选中后由下拉自身收起 -->
               <a-dropdown v-model:popup-visible="modelMenuOpen" placement="topRight" trigger="click">
                 <button class="model-pick" :title="`当前模型：${modelLabel}`">
@@ -1334,6 +1322,16 @@ export default { name: 'AgentChatPanel' }
                 </template>
               </a-dropdown>
               <button
+                v-if="speechSupported"
+                class="sender-tool"
+                :class="{ active: listening }"
+                :title="listening ? '正在聆听，点击结束' : '语音输入'"
+                @click="toggleSpeech"
+              >
+                <AudioOutlined />
+              </button>
+              <span v-if="sending" class="sender-elapsed">{{ elapsed }}s</span>
+              <button
                 v-if="sending"
                 class="sender-stop"
                 title="停止生成"
@@ -1350,8 +1348,11 @@ export default { name: 'AgentChatPanel' }
               >
                 <ArrowUpOutlined />
               </button>
-            </template>
-          </Sender>
+            </div>
+            <!-- 隐藏的文件选择器：由加号下拉菜单触发 -->
+            <input ref="fileInputRef" type="file" multiple hidden :accept="FILE_ACCEPT" @change="onPickFiles" />
+            <input ref="imageInputRef" type="file" multiple hidden :accept="IMAGE_ACCEPT" @change="onPickFiles" />
+          </div>
 
           <!-- 附件区：点击「+」下拉选择上传文件/图片后，所选文件以标签形式展示在输入框下方 -->
         </div>
@@ -1765,10 +1766,26 @@ export default { name: 'AgentChatPanel' }
   background: transparent;
 }
 
-/* 底部工具行：左侧工具、右侧模型与发送，整体留一点与输入文字的间距 */
-.sender-card :deep(.ant-sender-footer) {
-  margin-top: 6px;
+/* Sender 自身内边距清零，统一交给外层卡片控制，避免嵌套两套留白 */
+.sender-card :deep(.ant-sender) {
+  padding: 0;
+}
+
+/* 底部工具行：左「加号/插件」，右「模型 · 语音 · 发送」，两端对齐且整行等高 */
+.sender-bar {
+  display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.sender-bar-left,
+.sender-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
 }
 
 /* 模型选择：胶囊按钮，hover 加深，与发送按钮同高 */
@@ -1778,7 +1795,6 @@ export default { name: 'AgentChatPanel' }
   gap: 4px;
   height: 30px;
   max-width: 168px;
-  margin-right: 6px;
   padding: 0 8px 0 10px;
   border: none;
   border-radius: 8px;
@@ -1837,13 +1853,6 @@ export default { name: 'AgentChatPanel' }
   font-weight: 600;
 }
 
-.sender-tools {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-/* 加号下拉：上传文件 / 上传图片 */
 .attach-menu {
   min-width: 148px;
   padding: 4px;
@@ -1877,7 +1886,11 @@ export default { name: 'AgentChatPanel' }
   }
 
   .sender-card {
-    padding: 6px 8px 4px;
+    padding: 8px 10px;
+  }
+
+  .sender-bar {
+    gap: 8px;
   }
 }
 
