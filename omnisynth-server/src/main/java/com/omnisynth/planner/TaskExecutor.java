@@ -685,43 +685,66 @@ public class TaskExecutor {
         };
     }
 
+    /**
+     * 模型步骤输出预算梯度：推理模型的思考链同样计入 max_tokens，
+     * 单次固定预算在长输入步骤下会被思考链吃光、正文被截断为空，
+     * 因此正文为空时逐级放大预算重试，直到产出正文或达到上限。
+     */
+    private static final int[] MODEL_STEP_MAX_TOKENS = {8000, 16000, 32000};
+
     /** 模型生成步骤：占位符替换后调用模型路由，Token 计入任务预算 */
     private ToolResult runModel(MutableContext ctx, TaskPlan.PlanStep step, Map<String, String> outputs) {
         String prompt = step.prompt() == null || step.prompt().isBlank() ? DEFAULT_MODEL_PROMPT : step.prompt();
         String rendered = render(prompt, step, outputs);
         String system = "你是任务执行助手，正在完成自主规划任务中的第「" + step.title() + "」步。"
-                + "请直接输出这一步的成果，不要输出与任务无关的解释。";
+                + "请精简思考过程，直接输出这一步的成果，不要输出与任务无关的解释。";
         try {
-            // 输出预算需覆盖「推理模型」的思考链：DeepSeek V4.1 等启用深度思考的模型，
-            // 思考内容同样计入 max_tokens，预算过小时 content 会被截断为空，
-            // 步骤虽标记成功却把空产物传给下游，导致后续报告全是空白占位符。
-            ModelDtos.ChatResult result = modelRouterService.chat(
-                    step.modelRef(), system, rendered, step.knowledgeIdsOrEmpty(), 5, 0.3, 8000);
-            long tokens = result.usage() == null ? 0 : result.usage().totalTokens();
-            ExecutionEntity fresh = taskStore.require(ctx.taskId);
-            state.addTokens(fresh, tokens);
+            long tokens = 0;
+            for (int i = 0; i < MODEL_STEP_MAX_TOKENS.length; i++) {
+                int maxTokens = MODEL_STEP_MAX_TOKENS[i];
+                ModelDtos.ChatResult result = modelRouterService.chat(
+                        step.modelRef(), system, rendered, step.knowledgeIdsOrEmpty(), 5, 0.3, maxTokens);
+                long used = result.usage() == null ? 0 : result.usage().totalTokens();
+                tokens += used;
+                ExecutionEntity fresh = taskStore.require(ctx.taskId);
+                state.addTokens(fresh, used);
 
-            // Token 实时护栏（T-M2-07）：本次调用可能刚好把预算用穿，
-            // 此时不应再进入下一步（下一步可能还要调模型/工具），
-            // 立即以业务异常终止，由主循环统一收口为「预算耗尽」。
-            TaskBudget config = assembler.readBudget(fresh);
-            TaskBudgetGuard.BudgetVerdict verdict = budgetGuard.checkTokens(fresh, config);
-            if (verdict.exhausted()) {
-                throw BizException.conflict(verdict.reason());
-            }
+                // Token 实时护栏（T-M2-07）：本次调用可能刚好把预算用穿，
+                // 此时不应再进入下一步（下一步可能还要调模型/工具），
+                // 立即以业务异常终止，由主循环统一收口为「预算耗尽」。
+                TaskBudget config = assembler.readBudget(fresh);
+                TaskBudgetGuard.BudgetVerdict verdict = budgetGuard.checkTokens(fresh, config);
+                if (verdict.exhausted()) {
+                    throw BizException.conflict(verdict.reason());
+                }
 
-            String content = result.content() == null ? "" : result.content().strip();
-            if (content.isEmpty()) {
+                String content = result.content() == null ? "" : result.content().strip();
+                if (!content.isEmpty()) {
+                    return ToolResult.of(content, List.of(),
+                            Map.of("model", result.modelName() == null ? "" : result.modelName(),
+                                    "tokens", tokens, "maxTokens", maxTokens));
+                }
                 // 空产物绝不能当成功写库：下游步骤会据「上游有输出」继续推进，
                 // 最终交付一份全是占位符的报告，且失败点被推到很远的地方难以定位。
-                String hint = result.thinking() == null || result.thinking().isBlank()
-                        ? "模型未返回内容" : "模型仅返回思考过程，正文被截断";
-                throw ToolException.retryable("模型步骤产出为空（" + hint + "），请重试或调高输出预算");
+                boolean hasThinking = result.thinking() != null && !result.thinking().isBlank();
+                if (!hasThinking) {
+                    // 没有思考链却空响应，多半是上游瞬时异常，交给外层重试
+                    throw ToolException.retryable("模型步骤产出为空（模型未返回内容），请重试");
+                }
+                if (i < MODEL_STEP_MAX_TOKENS.length - 1) {
+                    log.warn("模型步骤正文为空（仅返回思考），放大输出预算重试：taskId={} stepId={} 当前预算={}",
+                            ctx.taskId, step.stepId(), maxTokens);
+                }
             }
-            return ToolResult.of(content, List.of(),
-                    Map.of("model", result.modelName() == null ? "" : result.modelName(), "tokens", tokens));
+            // 思考链把最大预算也吃光仍无正文：同参数重试无意义，直接判失败（仍可走降级）
+            throw ToolException.fatal("模型步骤产出为空（模型仅返回思考过程，输出预算已放大至 "
+                    + MODEL_STEP_MAX_TOKENS[MODEL_STEP_MAX_TOKENS.length - 1]
+                    + " 仍未产出正文），请简化该步骤要求或更换模型");
         } catch (BizException e) {
             // 控制闸触顶是确定性终止，不参与重试
+            throw e;
+        } catch (ToolException e) {
+            // 已是步骤级异常，原样抛出，避免被下面的兜底再包一层「模型调用失败」
             throw e;
         } catch (Exception e) {
             // 模型调用失败通常是上游瞬时不可用，按可重试处理

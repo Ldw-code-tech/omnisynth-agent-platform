@@ -147,7 +147,8 @@ omnisynth:
     api-key-ref: ${OMNI_LLM_KEY_REF:env:LITELLM_API_KEY}
     # 兜底模型用台账主键（别名会随接入配置变化，例如 deepseek-v3 已改为 deepseek-flash）
     default-model: ${OMNI_LLM_DEFAULT_MODEL:m-3}
-    timeout-ms: ${OMNI_LLM_TIMEOUT:60000}
+    # 推理模型思考链较长（输出预算放大到 32K 时单次调用可能超过 1 分钟），超时默认放宽到 5 分钟
+    timeout-ms: ${OMNI_LLM_TIMEOUT:300000}
     max-tokens: ${OMNI_LLM_MAX_TOKENS:1024}
     temperature: ${OMNI_LLM_TEMPERATURE:0.3}
     mock-latency-ms: ${OMNI_LLM_MOCK_LATENCY:180}
