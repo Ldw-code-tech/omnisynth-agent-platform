@@ -1255,6 +1255,7 @@ export default { name: 'AgentChatPanel' }
             </span>
           </div>
 
+          <!-- 关闭 Sender 自带的右侧动作按钮组（语音/发送），动作统一放到下方工具行 -->
           <Sender
             ref="senderRef"
             v-model:value="input"
@@ -1264,6 +1265,7 @@ export default { name: 'AgentChatPanel' }
             :auto-size="{ minRows: 2, maxRows: 8 }"
             submit-type="enter"
             :class="{ 'sender-plain': true }"
+            :actions="null"
             @submit="onSubmit"
             @cancel="stopGenerating"
             @paste-file="(files: FileList) => { Array.from(files).forEach(f => beforeUpload(f)) }"
