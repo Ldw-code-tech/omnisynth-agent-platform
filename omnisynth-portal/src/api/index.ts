@@ -2423,22 +2423,22 @@ export const taskApi = {
     return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}`)
   },
 
-  /** 新建任务：创建后立即自动规划，返回带计划的视图 */
+  /** 新建任务：创建后立即自动规划，返回带计划的视图；规划要等模型完整输出 JSON，放宽到 5 分钟 */
   create(body: CreateTaskRequest) {
-    return request<TaskView>('/v1/tasks', { method: 'POST', body })
+    return request<TaskView>('/v1/tasks', { method: 'POST', body }, 320000)
   },
 
   /** 智能体自动推荐：根据任务目标从已上线/灰度中智能体里挑最匹配的一个（无匹配返回 null） */
   recommendAgent(goal: string) {
-    return request<AgentRecommendView | null>(`/v1/tasks/recommend-agent?goal=${encodeURIComponent(goal)}`)
+    return request<AgentRecommendView | null>(`/v1/tasks/recommend-agent?goal=${encodeURIComponent(goal)}`, {}, 60000)
   },
 
-  /** 重新生成计划（会让计划回到 DRAFT，必须重新确认） */
+  /** 重新生成计划（会让计划回到 DRAFT，必须重新确认）；与新建任务一样同步等模型规划 */
   replan(taskId: string, modelRef?: string | null) {
     return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}/plan`, {
       method: 'POST',
       body: { modelRef: modelRef || null }
-    })
+    }, 320000)
   },
 
   /** 计划干预：修改 / 重排 / 确认 */
