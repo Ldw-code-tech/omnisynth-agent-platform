@@ -33,8 +33,10 @@ public class WebFetchTool implements BuiltinTool {
     private static final Logger log = LoggerFactory.getLogger(WebFetchTool.class);
     /** 抓取正文保留上限 */
     private static final int MAX_TEXT_CHARS = 15_000;
-    /** 单次抓取超时 */
+    /** 单次抓取整体超时（含响应等待） */
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
+    /** 连接建立超时：被墙/不可达的站点会一直挂起，尽快失败交给降级，避免整步白等 60 秒以上 */
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(8);
     /** 默认按 443 端口校验 https，80 校验 http */
     private static final Pattern SCRIPT_STYLE = Pattern.compile("(?is)<(script|style)[^>]*>.*?</\\1>");
     private static final Pattern TAG = Pattern.compile("(?s)<[^>]+>");
@@ -81,7 +83,7 @@ public class WebFetchTool implements BuiltinTool {
         networkPolicy.checkConnection(ctx.sandboxId(), host, port);
 
         HttpClient client = HttpClient.newBuilder()
-                .connectTimeout(TIMEOUT)
+                .connectTimeout(CONNECT_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .build();
         HttpRequest request = HttpRequest.newBuilder(uri)

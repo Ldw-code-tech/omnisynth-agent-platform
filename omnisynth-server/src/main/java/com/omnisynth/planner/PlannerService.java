@@ -173,7 +173,7 @@ public class PlannerService {
         if (outputFormat != null && !outputFormat.isBlank()) {
             String ext = com.omnisynth.document.DocumentExporter.extensionOf(outputFormat);
             String label = com.omnisynth.document.DocumentExporter.label(outputFormat);
-            formatRule = "\n10. 本任务要求产物输出为「" + label + "」格式（" + outputFormat + "）："
+            formatRule = "\n11. 本任务要求产物输出为「" + label + "」格式（" + outputFormat + "）："
                     + "doc_gen 步骤的 toolArgs 必须带 \"format\": \"" + outputFormat + "\"，"
                     + "deliver 步骤的 toolArgs 必须带 \"contentFormat\": \"" + outputFormat + "\"，"
                     + "产物 fileName 扩展名使用 " + ext + "。";
@@ -261,7 +261,10 @@ public class PlannerService {
                 7. 不要编造工具名，没有合适工具时用 stepType=model 让模型直接生成；
                 8. 对可能不稳定的步骤（调模型、跑代码、抓网页），请给出 fallback 降级方案：
                    与原步骤类型不同、且能产出等效成果；确定不需要降级时可省略 fallback。
-                9. stepType=knowledge 时，必须把下面可用知识库中的真实 ID 填进 toolArgs.knowledgeIds，
+                9. web_fetch 的目标 URL 必须是中国大陆网络可直接访问的站点
+                   （政府/机构官网、百度百科、主流媒体等）；维基百科、Google 等大陆无法直连的
+                   站点禁止作为抓取目标，相关资料改用 model 步骤按常识生成；
+                10. stepType=knowledge 时，必须把下面可用知识库中的真实 ID 填进 toolArgs.knowledgeIds，
                    禁止编造 ID；列出的是唯一可用清单：
                 %s%s%s
                 """.formatted(stepLimit, tools.toString().strip(), knowledge.toString().strip(), formatRule, agentRule);
