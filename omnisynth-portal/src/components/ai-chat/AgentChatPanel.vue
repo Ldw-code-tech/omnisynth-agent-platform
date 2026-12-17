@@ -384,9 +384,12 @@ async function loadModels() {
 
 /** 「跟随智能体默认」的哨兵 key：Arco Menu 不允许空 key，选中后回退为空串 */
 const MODEL_DEFAULT_KEY = '__default'
+/** 模型下拉展开状态：选中后手动收起 */
+const modelMenuOpen = ref(false)
 
 function onModelSelect(key: string) {
   selectedModel.value = key === MODEL_DEFAULT_KEY ? '' : key
+  modelMenuOpen.value = false
 }
 
 /** 隐藏的原生文件选择器：分别承接「上传文件」与「上传图片」 */
@@ -1303,8 +1306,9 @@ export default { name: 'AgentChatPanel' }
               </div>
             </template>
             <template #suffix>
-              <!-- 模型选择：与发送按钮同处右下角，未选时跟随智能体默认模型 -->
-              <a-dropdown placement="topRight" trigger="click" :hide-on-select="true">
+              <!-- 模型选择：与发送按钮同处右下角，未选时跟随智能体默认模型。
+                   不加 hide-on-select，选中后由下拉自身收起 -->
+              <a-dropdown v-model:popup-visible="modelMenuOpen" placement="topRight" trigger="click">
                 <button class="model-pick" :title="`当前模型：${modelLabel}`">
                   <span class="model-pick-name">{{ modelLabel }}</span>
                   <DownOutlined class="model-pick-caret" />
