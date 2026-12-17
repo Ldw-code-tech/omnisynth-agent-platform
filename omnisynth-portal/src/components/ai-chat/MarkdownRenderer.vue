@@ -60,7 +60,8 @@ const CodeBlock = defineComponent({
         h(Button, { type: 'text', size: 'small', class: 'omni-code-copy', onClick: copy },
           () => '复制')
       ]),
-      h('div', { class: 'omni-code-body' }, [h(HighlightCode, null, () => inner.code)])
+      // HighlightCode 通过 children / lang 属性接收源码，必须走 props（插槽不会生效）
+      h('div', { class: 'omni-code-body' }, [h(HighlightCode, { lang: inner.lang, children: inner.code })])
     ])
   }
 })
@@ -70,26 +71,40 @@ const MermaidBlock = defineComponent({
   name: 'OmniMermaid',
   props: { code: { type: String, default: '' } },
   setup(inner) {
-    return () => h('div', { class: 'omni-mermaid' }, [h(MermaidAsync, null, () => inner.code)])
+    return () => h('div', { class: 'omni-mermaid' }, [h(MermaidAsync, { children: inner.code })])
   }
 })
 
 /** 统一的标签映射：XMarkdown 把解析出的标签交给这里的组件渲染 */
 const components = computed(() => ({
-  pre: defineComponent({
-    name: 'OmniPre',
+  // 代码语言挂在 <code> 上（lang / block），因此代码渲染入口注册在 code 上
+  code: defineComponent({
+    name: 'OmniCode',
     props: {
+      block: { type: Boolean, default: false },
       lang: { type: String, default: '' },
-      'data-lang': { type: String, default: '' },
       children: { type: [Array, String, Object] as PropType<unknown>, default: '' }
     },
-    setup(inner) {
+    setup(inner, { slots }) {
       return () => {
-        const code = collectText(inner.children)
-        if (!code.trim()) return h('pre', null, inner.children as never)
-        const lang = (inner.lang || inner['data-lang'] || '').toLowerCase()
+        const code = collectText(inner.children) || collectText(slots.default?.())
+        if (!inner.block) {
+          return h('code', { class: 'omni-inline-code' }, code)
+        }
+        if (!code.trim()) return null
+        const lang = (inner.lang || '').toLowerCase()
         if (lang === 'mermaid') return h(MermaidBlock, { code })
         return h(CodeBlock, { lang, code })
+      }
+    }
+  }),
+  // <pre> 只作为容器，具体代码块由上面的 code 组件渲染，避免出现两层 pre
+  pre: defineComponent({
+    name: 'OmniPre',
+    setup(_inner, { slots }) {
+      return () => {
+        const nodes = slots.default?.() ?? []
+        return nodes.length ? h('div', { class: 'omni-code-wrap' }, nodes) : null
       }
     }
   })
@@ -196,6 +211,14 @@ onBeforeUnmount(stopTick)
 </template>
 
 <style scoped>
+.omni-inline-code {
+  padding: 1px 5px;
+  background: var(--fill-1);
+  border-radius: 4px;
+  font-family: Menlo, Consolas, monospace;
+  font-size: 0.92em;
+}
+
 .omni-code {
   margin: 12px 0;
   background: var(--fill-1);
