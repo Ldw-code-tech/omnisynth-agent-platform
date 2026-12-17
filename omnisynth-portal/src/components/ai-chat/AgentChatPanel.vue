@@ -30,6 +30,7 @@ import type {
 } from '@/types'
 import MarkdownRenderer from './MarkdownRenderer.vue'
 import { writeClipboard } from './clipboard'
+import { truncateFrom, messageKey } from '@/utils/chatMessages'
 
 /** 外部托管模式下的流式回调：外部把推理增量回推给面板渲染 */
 export interface ChatStreamEvent {
@@ -755,7 +756,7 @@ const editingText = ref('')
 /** 进入编辑态：把该条提问填进输入框，Enter 提交时截断其后消息重新提问 */
 function startEdit(m: ChatMessage, index: number) {
   if (sending.value) return
-  editingId.value = m.id || `idx-${index}`
+  editingId.value = messageKey(m, index)
   editingText.value = m.content
   input.value = m.content
   nextTick(() => senderRef.value?.focus?.())
@@ -769,7 +770,7 @@ function cancelEdit() {
 /** 输入框提交入口：编辑态走「截断后重发」，否则正常发送 */
 function onSubmit() {
   if (editingId.value) {
-    const target = messages.value.find(m => (m.id || `idx-${messages.value.indexOf(m)}`) === editingId.value)
+    const target = messages.value.find(m => messageKey(m, messages.value.indexOf(m)) === editingId.value)
     if (target) void submitEdit(target)
     else { cancelEdit(); void send() }
     return
@@ -784,8 +785,8 @@ function onSubmit() {
 async function submitEdit(m: ChatMessage) {
   const text = input.value.trim()
   if (!text || sending.value) return
-  const index = messages.value.indexOf(m)
-  if (index >= 0) messages.value.splice(index)
+  const truncated = truncateFrom(messages.value, m)
+  if (truncated) messages.value = truncated
   cancelEdit()
   await send()
 }
@@ -793,8 +794,8 @@ async function submitEdit(m: ChatMessage) {
 /** 撤销本轮：把该提问移出对话，内容回填输入框，便于调整后重新发送 */
 function undoQuestion(m: ChatMessage) {
   if (sending.value) return
-  const index = messages.value.indexOf(m)
-  if (index >= 0) messages.value.splice(index)
+  const truncated = truncateFrom(messages.value, m)
+  if (truncated) messages.value = truncated
   input.value = m.content
   nextTick(() => senderRef.value?.focus?.())
 }
