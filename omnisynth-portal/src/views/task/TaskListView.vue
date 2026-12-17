@@ -233,12 +233,11 @@ const createVisible = ref(false)
 const onlyMine = ref(true)
 const tasks = ref<TaskView[]>([])
 
-/** 新建任务表单：步数/预算/超时等控制闸参数对用户隐藏，自动使用默认值 */
+/** 新建任务表单：步数/预算等控制闸参数对用户隐藏，自动使用默认值 */
 const form = reactive({
   goal: '',
   maxSteps: 20,
   tokenBudget: 200000,
-  timeoutSeconds: 1800,
   outputFormat: '',
   agentId: undefined as string | undefined
 })
@@ -504,7 +503,6 @@ async function submitCreate(): Promise<boolean> {
       goal: form.goal.trim(),
       maxSteps: form.maxSteps,
       tokenBudget: form.tokenBudget,
-      timeoutSeconds: form.timeoutSeconds,
       outputFormat: form.outputFormat || null,
       agentId: form.agentId || null
     })

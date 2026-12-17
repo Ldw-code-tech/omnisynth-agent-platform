@@ -26,7 +26,7 @@ public final class TaskDtos {
      * @param modelRef     规划用模型引用；为空走默认模型路由
      * @param maxSteps     最大步数（控制闸，为空取默认 20）
      * @param tokenBudget  Token 预算（控制闸，为空取默认 200000）
-     * @param timeoutSeconds 超时秒数（控制闸，为空取默认 1800）
+     * @param timeoutSeconds 超时秒数（已取消限时强停，保留兼容）
      * @param outputFormat   产物输出格式（md/txt/json/html/docx/xlsx/pptx/pdf，为空由工具默认 Markdown）
      * @param agentId        绑定的智能体 ID（为空表示平台通用规划；仅已上线/灰度中可绑定）
      */

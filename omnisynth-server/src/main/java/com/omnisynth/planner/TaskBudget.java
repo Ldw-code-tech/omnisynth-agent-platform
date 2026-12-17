@@ -8,16 +8,17 @@ package com.omnisynth.planner;
  *   <li><b>最大步数</b>：防止 Planner 拆出无限步骤，或模型反复「再来一步」；
  *       步数是硬性上限，超限立即停止并汇报，不做软性放行；</li>
  *   <li><b>Token 预算</b>：单次任务的模型消耗上限，累计值由
- *       {@code os_execution.used_tokens} 承载，每次模型调用后回写；</li>
- *   <li><b>超时上限</b>：墙钟时间上限，防止工具调用卡死导致任务永远 RUNNING。</li>
+ *       {@code os_execution.used_tokens} 承载，每次模型调用后回写。</li>
  * </ul>
  *
- * <p>三者任一触顶都必须「停止 + 写入明确结论」（{@code stop_reason}），
+ * <p>任一闸门触顶都必须「停止 + 写入明确结论」（{@code stop_reason}），
  * 这是 T-M2-07 的验收口径 —— 不允许静默中断、不允许状态停在 RUNNING。</p>
+ * <p>原「超时上限」闸已取消强制终止（不再参与判定），{@code timeoutSeconds}
+ * 字段保留只为兼容历史任务的 budget_json 与接口结构。</p>
  *
  * @param maxSteps       最大步数
  * @param tokenBudget    Token 预算上限
- * @param timeoutSeconds 超时上限（秒）
+ * @param timeoutSeconds 超时上限（秒，已不参与判定，仅保留兼容）
  */
 public record TaskBudget(int maxSteps, long tokenBudget, int timeoutSeconds) {
 

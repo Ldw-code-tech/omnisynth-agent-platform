@@ -196,6 +196,14 @@ public class TaskExecutor {
         // 控制闸预检（T-M2-07）：步数 / Token / 超时任一触顶即拒绝启动，并写明是哪一闸
         budgetGuard.requireStartable(task, plan, budget, resumeSeq);
 
+        // 计时起点：任务创建时只是生成了计划，用户可能隔很久才确认计划并点「开始执行」，
+        // 这段等待时间不能计入运行时长。以「是否有步骤真正开始过」判定首次启动，首次启动时重置开始时间。
+        boolean neverStarted = taskStore.nodes(taskId).stream()
+                .allMatch(row -> row.getStartedAt() == null);
+        if (neverStarted) {
+            task.setStartedAt(java.time.LocalDateTime.now());
+            taskStore.save(task);
+        }
         // 先同步落库为 EXECUTING：保证前端「点执行」的响应里就能看到状态变化
         state.markExecuting(taskId, resumeSeq);
         // 新线程起跑即清掉上一轮留下的「请停止」标记，否则本轮会在第一个检查点直接退出

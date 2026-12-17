@@ -137,8 +137,7 @@ public class TaskAgentController {
                 modelRef, outputFormat, agent == null ? null : agent.getId());
         auditService.success("创建任务", task.getId(), "任务",
                 "目标：" + TaskStore.titleOf(request.goal()) + " · 控制闸："
-                        + budget.maxSteps() + " 步 / " + budget.tokenBudget() + " token / "
-                        + budget.timeoutSeconds() + " 秒"
+                        + budget.maxSteps() + " 步 / " + budget.tokenBudget() + " token"
                         + (agent == null ? "" : " · 绑定智能体：" + agent.getName()));
         // 立即规划：用户创建后马上能看到计划预览（规划失败会抛错，任务骨架保留可重试）
         plannerService.plan(task, modelRef);
@@ -169,7 +168,7 @@ public class TaskAgentController {
     /**
      * 控制闸快照（T-M2-07）。
      *
-     * <p>把「还剩多少额度」实时回给前端：步数、Token、超时三个维度
+     * <p>把「还剩多少额度」实时回给前端：步数、Token 两个维度
      * 各自的已用 / 上限，以及是否已触顶与触顶原因。前端据此在触顶前
      * 就能看到预算逼近并提前干预，而不是等任务 FAILED 才知道。</p>
      */
