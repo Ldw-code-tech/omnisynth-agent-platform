@@ -135,15 +135,18 @@
       </a-table>
     </div>
 
-    <!-- 新建任务弹窗：目标 + 控制闸参数；创建后直接跳详情页做计划确认 -->
+    <!-- 新建任务弹窗：目标 + 产物格式；控制闸参数自动配置不展示，创建后直接跳详情页做计划确认 -->
     <a-modal
       v-model:visible="createVisible"
       title="新建任务"
       :ok-loading="creating"
-      ok-text="生成计划"
+      :ok-text="creating ? '生成中...' : '生成计划'"
+      :cancel-button-props="{ disabled: creating }"
+      :closable="!creating"
+      :mask-closable="!creating"
       @ok="submitCreate"
     >
-      <a-form :model="form" layout="vertical">
+      <a-form v-if="!creating" :model="form" layout="vertical">
         <a-form-item label="任务目标" required>
           <a-textarea
             v-model="form.goal"
@@ -153,23 +156,6 @@
             :max-length="2000"
           />
         </a-form-item>
-        <a-row :gutter="12">
-          <a-col :span="8">
-            <a-form-item label="最大步数">
-              <a-input-number v-model="form.maxSteps" :min="1" :max="100" style="width: 100%" />
-            </a-form-item>
-          </a-col>
-          <a-col :span="8">
-            <a-form-item label="Token 预算">
-              <a-input-number v-model="form.tokenBudget" :min="1000" :step="10000" style="width: 100%" />
-            </a-form-item>
-          </a-col>
-          <a-col :span="8">
-            <a-form-item label="超时（秒）">
-              <a-input-number v-model="form.timeoutSeconds" :min="60" :step="60" style="width: 100%" />
-            </a-form-item>
-          </a-col>
-        </a-row>
         <a-form-item label="产物格式">
           <a-select
             v-model="form.outputFormat"
@@ -183,6 +169,11 @@
           <div class="format-tip">任务会产生文件产物时按所选格式输出；选择「自动」则由执行步骤决定</div>
         </a-form-item>
       </a-form>
+      <!-- 计划生成中：避免空白等待期，给出明确的动画反馈 -->
+      <div v-else class="creating-box">
+        <a-spin :size="32" tip="正在生成执行计划..." />
+        <div class="creating-hint">AI 正在根据任务目标拆解执行步骤，请稍候，通常需要十几秒</div>
+      </div>
     </a-modal>
   </div>
 </template>
@@ -210,7 +201,7 @@ const createVisible = ref(false)
 const onlyMine = ref(true)
 const tasks = ref<TaskView[]>([])
 
-/** 新建任务表单：控制闸参数给默认值，用户不改也能跑 */
+/** 新建任务表单：步数/预算/超时等控制闸参数对用户隐藏，自动使用默认值 */
 const form = reactive({
   goal: '',
   maxSteps: 20,
@@ -406,6 +397,8 @@ onMounted(load)
 
 .panel { background: #fff; border: 1px solid #e8edf4; border-radius: 12px; padding: 16px; box-shadow: 0 2px 10px rgba(31, 56, 88, .04); }
 .format-tip { margin-top: 4px; font-size: 12px; color: var(--ink-3); }
+.creating-box { padding: 32px 16px 20px; text-align: center; }
+.creating-hint { margin-top: 14px; font-size: 13px; color: var(--ink-3); }
 .panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .tbl-sub { font-size: 12px; color: var(--ink-3); margin-top: 2px; word-break: break-all; }
 .empty-box { padding: 40px 16px; text-align: center; color: var(--ink-3); font-size: 13px; }
