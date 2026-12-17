@@ -284,8 +284,19 @@
     gap: 10px;
   }
 
+  /*
+   * 组件库给列表外层写死了「两行卡片高度之和」的固定高度并加了 overflow: auto，
+   * 高度零余量导致首行卡片的上边框正好压在滚动口第一像素上，DPR 非整数时被取整裁掉。
+   * 这里改为自适应高度并取消裁剪，让边框完整绘制。
+   */
+  .omni-ai-prompts .ant-prompts-list-wrap {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
   .omni-ai-prompts .ant-prompts-item {
     background: var(--panel-bg);
+    /* 1px 整数边框：0.8px 在 125% 缩放下会被栅格化成时有时无的细线 */
     border: 1px solid var(--line);
     border-radius: 10px;
     transition: border-color 0.2s, transform 0.2s, box-shadow 0.2s;
