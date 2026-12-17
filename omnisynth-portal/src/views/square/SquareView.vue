@@ -98,7 +98,7 @@
             <a-radio-group v-model="filter.scope" type="button" size="small">
               <a-radio value="all">全部</a-radio>
               <a-radio value="fav">我的订阅</a-radio>
-              <a-radio value="hitl">含 HITL</a-radio>
+              <a-radio value="hitl">人工确认</a-radio>
             </a-radio-group>
             <span class="small muted" style="margin-left: auto">共 {{ currentTotal }} 个结果</span>
           </div>
@@ -132,7 +132,7 @@
             <div class="tags">
               <span class="chip primary">{{ a.form }}</span>
               <span class="chip" :class="a.priority === 'P0' ? 'danger' : ''">{{ a.priority }}</span>
-              <span v-if="a.hitl" class="chip danger">HITL 人工确认</span>
+              <span v-if="a.hitl" class="chip danger">人工确认</span>
               <span class="chip" v-if="favorites.includes(a.id)" @click.stop="toggleFav(a.id)">
                 <icon-star-fill style="color:#ffb400" />已订阅
               </span>
@@ -193,7 +193,7 @@
               <span class="chip primary">{{ w.version }}</span>
               <span class="chip">触发：{{ w.trigger }}</span>
               <span class="chip">节点 {{ w.nodeCount }}</span>
-              <span v-if="w.hitl" class="chip danger">HITL 人工确认</span>
+              <span v-if="w.hitl" class="chip danger">人工确认</span>
               <span v-if="w.subscribed" class="chip" @click.stop="toggleWorkflowFav(w.id, true)">
                 <icon-star-fill style="color:#ffb400" />已订阅
               </span>

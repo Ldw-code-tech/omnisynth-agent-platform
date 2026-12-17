@@ -153,7 +153,7 @@
           <span class="chip primary">{{ wf.version }}</span>
           <span class="chip">触发：{{ wf.trigger }}</span>
           <span class="chip">节点 {{ wf.nodeCount }}</span>
-          <span v-if="wf.hitl" class="chip danger">HITL 人工确认</span>
+          <span v-if="wf.hitl" class="chip danger">人工确认</span>
           <span v-if="wf.priority === 'P0'" class="chip danger">P0</span>
         </div>
 

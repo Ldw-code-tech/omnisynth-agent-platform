@@ -25,7 +25,7 @@
         <h1>{{ detail.card.name }}</h1>
         <span class="chip primary">{{ detail.card.version }}</span>
         <span class="chip" :class="statusClass(detail.card.status)">{{ detail.card.status }}</span>
-        <span v-if="detail.card.hitl" class="chip danger">HITL 人工确认</span>
+        <span v-if="detail.card.hitl" class="chip danger">人工确认</span>
       </div>
       <div class="acts">
         <a-button v-if="detail.card.subscribed" @click="toggleSubscribe">
