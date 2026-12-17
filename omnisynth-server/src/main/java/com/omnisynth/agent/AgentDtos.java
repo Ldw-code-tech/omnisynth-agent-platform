@@ -43,6 +43,8 @@ public final class AgentDtos {
             String modelId,
             List<String> tools,
             List<String> knowledgeIds,
+            /** 智能体头像 data URI，空时前端按形态渲染默认图标 */
+            String avatar,
             boolean favorite
     ) {
     }
@@ -68,7 +70,9 @@ public final class AgentDtos {
             String prompt,
             @Size(max = 120) String modelId,
             List<String> tools,
-            List<String> knowledgeIds
+            List<String> knowledgeIds,
+            /** 智能体头像 data URI；null 表示不修改，空串表示清除 */
+            @Size(max = 300000) String avatar
     ) {
     }
 

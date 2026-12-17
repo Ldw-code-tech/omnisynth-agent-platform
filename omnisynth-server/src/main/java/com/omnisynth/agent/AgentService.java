@@ -461,6 +461,10 @@ public class AgentService {
         entity.setModelId(request.modelId());
         entity.setToolsJson(write(defaultIfEmpty(request.tools(), List.of())));
         entity.setKnowledgeIdsJson(write(defaultIfEmpty(request.knowledgeIds(), List.of())));
+        // 头像：null 表示本次不修改（如工作台保存不携带），空串表示显式清除
+        if (request.avatar() != null) {
+            entity.setAvatar(request.avatar().isBlank() ? null : request.avatar());
+        }
         entity.setUpdatedAt(LocalDateTime.now());
     }
 
@@ -492,6 +496,7 @@ public class AgentService {
                 entity.getModelId(),
                 readStringList(entity.getToolsJson()),
                 readStringList(entity.getKnowledgeIdsJson()),
+                entity.getAvatar(),
                 favorite);
     }
 

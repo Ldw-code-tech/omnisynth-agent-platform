@@ -64,6 +64,7 @@ interface BackendAgent {
   modelId?: string
   tools?: string[]
   knowledgeIds?: string[]
+  avatar?: string
   favorite?: boolean
 }
 
@@ -640,6 +641,8 @@ function toAgent(row: BackendAgent): Agent {
     modelId: row.modelId,
     tools: row.tools,
     knowledgeIds: row.knowledgeIds,
+    // 智能体头像（系统设置中配置，空时按形态渲染默认图标）
+    avatar: row.avatar,
     // 收藏标记透传（后端 AgentView 已返回）
     favorite: row.favorite
   }
@@ -671,7 +674,8 @@ function toAgentRequest(payload: Partial<Agent> & {
     prompt: payload.prompt,
     modelId: payload.modelId,
     tools: payload.tools,
-    knowledgeIds: payload.knowledgeIds
+    knowledgeIds: payload.knowledgeIds,
+    avatar: payload.avatar
   }
 }
 

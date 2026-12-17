@@ -30,11 +30,14 @@
       <!-- 头部：身份信息 + 一键动作 -->
       <div class="page-head">
         <div class="head-left">
-          <a-button type="text" size="small" class="back-btn" @click="router.push('/square')">
+          <a-button type="primary" size="small" class="back-btn" @click="router.push('/square')">
             <template #icon><icon-arrow-left /></template>返回广场
           </a-button>
-          <div class="row gap12 mt8 head-main">
-            <div class="agent-logo" :style="iconStyle(agent.form)">
+          <div class="row mt8 head-main">
+            <div v-if="agent.avatar" class="agent-logo agent-logo-img">
+              <img :src="agent.avatar" alt="智能体头像" />
+            </div>
+            <div v-else class="agent-logo" :style="iconStyle(agent.form)">
               <icon-robot :size="26" />
             </div>
             <div class="flex1">
@@ -428,17 +431,22 @@ onMounted(load)
 <style scoped>
 .loading-box { display: flex; align-items: center; justify-content: center; padding: 80px 0; }
 .head-left { flex: 1; min-width: 0; }
-.back-btn { margin-left: -8px; color: var(--ink-3); }
-.head-main { align-items: flex-start; }
+/* 返回按钮改为蓝色实心：灰色文字按钮不够显眼 */
+.back-btn { margin-left: -8px; }
+.head-main { align-items: flex-start; /* 覆盖全局 gap12：用户反馈图标与名称间距过大 */ gap: 6px; }
 .agent-logo {
   width: 52px; height: 52px; border-radius: 12px; flex: 0 0 52px;
   display: flex; align-items: center; justify-content: center;
 }
+/* 系统设置中上传的智能体头像 */
+.agent-logo-img { overflow: hidden; }
+.agent-logo-img img { width: 100%; height: 100%; object-fit: cover; }
 .detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
 .detail-main { overflow: hidden; }
 .detail-tabs :deep(.arco-tabs-nav) { padding: 0 16px; }
 .detail-tabs :deep(.arco-tabs-content) { padding: 0 16px 16px; }
-.tab-body { padding-top: 4px; }
+/* 概览等标签页与下方内容拉开距离：默认 4px 过近 */
+.tab-body { padding-top: 18px; }
 .sec-title { font-size: 13px; font-weight: 600; color: var(--ink-1); margin-bottom: 8px; }
 .desc-text { font-size: 12.5px; line-height: 1.75; color: var(--ink-2); }
 

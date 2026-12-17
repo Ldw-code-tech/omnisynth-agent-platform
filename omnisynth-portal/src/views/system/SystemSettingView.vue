@@ -98,6 +98,42 @@
           <div v-if="form.beianNo" class="preview-line muted">{{ form.beianNo }}</div>
         </div>
       </div>
+
+      <!-- 智能体头像：为各智能体配置专属头像，保存后广场卡片与详情页立即生效 -->
+      <div class="panel avatar-panel">
+        <div class="panel-head">
+          <b>智能体头像</b>
+          <span class="small muted">上传后立即保存并全站生效；未配置时按智能体形态显示默认图标</span>
+        </div>
+        <a-spin v-if="agentsLoading" class="avatar-spin" />
+        <template v-else>
+          <div class="avatar-grid">
+            <div v-for="a in agents" :key="a.id" class="avatar-card">
+              <div class="avatar-preview">
+                <img v-if="a.avatar" :src="a.avatar" :alt="a.name" />
+                <span v-else :style="formTint(a.form)">{{ a.name.slice(0, 1) }}</span>
+              </div>
+              <div class="avatar-name" :title="a.name">{{ a.name }}</div>
+              <div class="row gap4 avatar-ops">
+                <a-button size="mini" :loading="uploadingId === a.id" @click="pickAvatar(a)">
+                  {{ a.avatar ? '更换' : '上传' }}
+                </a-button>
+                <a-button v-if="a.avatar" size="mini" status="danger" :loading="uploadingId === a.id" @click="clearAvatar(a)">
+                  移除
+                </a-button>
+              </div>
+            </div>
+          </div>
+          <div v-if="!agents.length" class="empty-box">暂无智能体，请先在创建中心新建</div>
+        </template>
+        <input
+          ref="avatarInput"
+          type="file"
+          accept="image/*"
+          style="display: none"
+          @change="onAvatarChange"
+        />
+      </div>
     </div>
 
     <div class="panel meta-line">
@@ -111,6 +147,8 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { Message } from '@arco-design/web-vue'
 import { IconSave } from '@arco-design/web-vue/es/icon'
 import { useSettingsStore } from '@/stores/settings'
+import { api } from '@/api'
+import type { Agent } from '@/types'
 
 const settings = useSettingsStore()
 const saving = ref(false)
@@ -126,6 +164,15 @@ const form = reactive({
   contactEmail: ''
 })
 
+/* ---------------- 智能体头像 ---------------- */
+const agents = ref<Agent[]>([])
+const agentsLoading = ref(false)
+/** 当前正在上传/移除头像的智能体：控制按钮 loading 态 */
+const uploadingId = ref('')
+const avatarInput = ref<HTMLInputElement>()
+/** 头像上传目标：点「上传/更换」时记录，选图后写入该智能体 */
+let avatarTarget: Agent | null = null
+
 onMounted(async () => {
   // 强制拉取最新配置回填表单；后端不可用时 store 回退默认值
   await settings.load(true)
@@ -136,16 +183,55 @@ onMounted(async () => {
   form.beianNo = settings.data.beianNo
   form.contactEmail = settings.data.contactEmail
   logo.value = settings.data.logo
+  // 头像配置卡：拉取智能体列表（含已保存的 avatar）
+  agentsLoading.value = true
+  try {
+    agents.value = await api.listAgents()
+  } catch {
+    agents.value = []
+  } finally {
+    agentsLoading.value = false
+  }
 })
 
-/** 页脚版权预览：与门户页脚的取值逻辑保持一致 */
-const previewCopy = computed(() =>
-  form.footerText ||
-  `© 2026 ${form.platformName || '万象智合'} ${form.platformSubtitle || 'OmniSynth'} · 智能体研发应用管理平台`
-)
+/** 未配置头像时的兜底底色：与广场卡片 / 详情页的形态配色保持一致 */
+function formTint(form: string) {
+  const map: Record<string, string> = {
+    '流程执行型': 'background:var(--brand-bg);color:var(--brand)',
+    '检索问答型': 'background:var(--success-bg);color:#00b42a',
+    '内容生成型': 'background:var(--warning-bg);color:#ff7d00',
+    '审核校验型': 'background:var(--danger-bg);color:#f53f3f',
+    '监测预警型': 'background:var(--purple-bg);color:#722ed1',
+    '交互服务型': 'background:var(--cyan-bg);color:#13c2c2'
+  }
+  return map[form] || ''
+}
 
-/** 选择 LOGO：校验类型与大小，等比压缩到最长边 128px 后转 data URI */
-function onLogoChange(e: Event) {
+function pickAvatar(agent: Agent) {
+  avatarTarget = agent
+  avatarInput.value?.click()
+}
+
+/** 移除头像：后端以空串表示显式清除 */
+async function clearAvatar(agent: Agent) {
+  uploadingId.value = agent.id
+  try {
+    agents.value = agents.value.map(a => a.id === agent.id ? { ...a, avatar: '' } : a)
+    await api.updateAgent(agent.id, { avatar: '' })
+    Message.success(`已移除「${agent.name}」的头像`)
+  } catch (e) {
+    agents.value = agents.value.map(a => a.id === agent.id ? { ...a, avatar: agent.avatar } : a)
+    Message.error(e instanceof Error ? e.message : '移除失败，请稍后重试')
+  } finally {
+    uploadingId.value = ''
+  }
+}
+
+/**
+ * 选图统一入口：校验类型与大小后压缩到最长边 128px 转 data URI。
+ * callback 返回目标语义由调用方决定（平台 LOGO / 智能体头像）。
+ */
+function readCompressedImage(e: Event, onSuccess: (dataUri: string) => void) {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
@@ -174,13 +260,43 @@ function onLogoChange(e: Event) {
         return
       }
       ctx.drawImage(img, 0, 0, w, h)
-      logo.value = canvas.toDataURL('image/jpeg', 0.85)
-      Message.success('LOGO 已就绪，点击右上角「保存设置」生效')
+      onSuccess(canvas.toDataURL('image/jpeg', 0.85))
     }
     img.onerror = () => Message.error('图片解析失败')
     img.src = reader.result as string
   }
   reader.readAsDataURL(file)
+}
+
+function onLogoChange(e: Event) {
+  readCompressedImage(e, (dataUri) => {
+    logo.value = dataUri
+    Message.success('LOGO 已就绪，点击右上角「保存设置」生效')
+  })
+}
+
+/** 页脚版权预览：与门户页脚的取值逻辑保持一致 */
+const previewCopy = computed(() =>
+  form.footerText ||
+  `© 2026 ${form.platformName || '万象智合'} ${form.platformSubtitle || 'OmniSynth'} · 智能体研发应用管理平台`
+)
+
+function onAvatarChange(e: Event) {
+  const target = avatarTarget
+  if (!target) return
+  uploadingId.value = target.id
+  readCompressedImage(e, async (dataUri) => {
+    try {
+      agents.value = agents.value.map(a => a.id === target.id ? { ...a, avatar: dataUri } : a)
+      await api.updateAgent(target.id, { avatar: dataUri })
+      Message.success(`「${target.name}」头像已保存并全站生效`)
+    } catch (err) {
+      agents.value = agents.value.map(a => a.id === target.id ? { ...a, avatar: target.avatar } : a)
+      Message.error(err instanceof Error ? err.message : '头像保存失败，请稍后重试')
+    } finally {
+      uploadingId.value = ''
+    }
+  })
 }
 
 function removeLogo() {
@@ -290,6 +406,67 @@ async function save() {
 
 .meta-line {
   margin-top: 16px;
+}
+
+/* ---------------- 智能体头像配置卡 ---------------- */
+.avatar-panel {
+  grid-column: 1 / -1;
+}
+
+.avatar-spin {
+  display: block;
+  margin: 24px auto;
+}
+
+.avatar-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 12px;
+}
+
+.avatar-card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  background: var(--panel-bg);
+}
+
+.avatar-preview {
+  width: 56px;
+  height: 56px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--fill-1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.avatar-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.avatar-name {
+  max-width: 100%;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-1);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.avatar-ops {
+  justify-content: center;
 }
 
 @media (max-width: 960px) {

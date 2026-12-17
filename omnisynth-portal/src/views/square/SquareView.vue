@@ -114,7 +114,10 @@
         <div v-else-if="assetType === 'agent' && viewMode === 'card'" class="cards mt16">
           <div v-for="a in paged" :key="a.id" class="agent-card panel" @click="goDetail(a.id)">
             <div class="card-top">
-              <div class="agent-ic" :style="iconStyle(a.form)">
+              <div v-if="a.avatar" class="agent-ic agent-ic-img">
+                <img :src="a.avatar" alt="" />
+              </div>
+              <div v-else class="agent-ic" :style="iconStyle(a.form)">
                 <component :is="iconOf(a.form)" :size="20" />
               </div>
               <div class="flex1">
@@ -528,6 +531,9 @@ onMounted(async () => {
 .agent-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(20,32,57,.09); border-color: var(--primary-3, #94bfff); }
 .card-top { display: flex; gap: 10px; align-items: center; }
 .agent-ic { width: 40px; height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; flex: 0 0 40px; }
+/* 系统设置中上传的智能体头像 */
+.agent-ic-img { overflow: hidden; }
+.agent-ic-img img { width: 100%; height: 100%; object-fit: cover; }
 .name { font-size: 14.5px; }
 .meta { font-size: 11px; color: var(--ink-3); margin-top: 3px; }
 .desc { font-size: 12px; color: var(--ink-2); line-height: 1.65; margin: 10px 0; min-height: 39px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

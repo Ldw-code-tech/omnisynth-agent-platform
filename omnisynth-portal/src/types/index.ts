@@ -55,6 +55,8 @@ export interface Agent {
   modelId?: string
   tools?: string[]
   knowledgeIds?: string[]
+  /** 智能体头像 data URI（系统设置中上传），空时按形态渲染默认图标 */
+  avatar?: string
   /** 是否已收藏/订阅（后端 AgentView 已返回，回显时需透传） */
   favorite?: boolean
 }
