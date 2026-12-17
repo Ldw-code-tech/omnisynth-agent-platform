@@ -41,7 +41,7 @@
               <icon-robot :size="26" />
             </div>
             <div class="flex1">
-              <div class="row gap8 wrap">
+              <div class="row gap8 wrap head-title">
                 <h1>{{ agent.name }}</h1>
                 <span class="chip" :class="statusClass(agent.status)"><span class="dot"></span>{{ agent.status }}</span>
                 <span v-if="agent.hitl" class="chip danger">HITL 人工确认</span>
@@ -434,6 +434,8 @@ onMounted(load)
 /* 返回按钮改为蓝色实心：灰色文字按钮不够显眼 */
 .back-btn { margin-left: -8px; }
 .head-main { align-items: flex-start; /* 覆盖全局 gap12：用户反馈图标与名称间距过大 */ gap: 6px; }
+/* 标题行显式清零水平内边距：实测存在外部样式叠加 24px，导致图标与名称之间出现额外空隙 */
+.head-main .head-title { padding: 0 !important; margin: 0; }
 .agent-logo {
   width: 52px; height: 52px; border-radius: 12px; flex: 0 0 52px;
   display: flex; align-items: center; justify-content: center;
