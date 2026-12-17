@@ -70,10 +70,12 @@ const props = withDefaults(defineProps<{
   activeSession?: string
   /** 会话变更计数：外部新建/删除会话后递增，组件据此重新拉取列表 */
   sessionsVersion?: number
+  /** 新建会话计数：外部置位后本实例清空对话、回到欢迎态 */
+  newSessionToken?: number
 }>(), {
   showSessions: true, sessionId: '', userName: '', showHead: true,
   history: undefined, sendHandler: undefined, welcomeTitle: '', welcomeDesc: '',
-  listOnly: false, activeSession: '', sessionsVersion: 0
+  listOnly: false, activeSession: '', sessionsVersion: 0, newSessionToken: 0
 })
 
 const emit = defineEmits<{
@@ -81,6 +83,8 @@ const emit = defineEmits<{
   (e: 'session-created', id: string): void
   /** 会话被新建或删除：外部据此同步其它列表实例 */
   (e: 'sessions-changed'): void
+  /** 点「新建对话」时抛出，外部托管场景据此重置会话选中态 */
+  (e: 'session-new'): void
   /** 选中某条历史会话：外部同步给负责对话的主体实例 */
   (e: 'session-select', id: string): void
 }>()
@@ -262,6 +266,12 @@ watch(() => props.activeSession, (id) => {
   }).catch((e) => antMessage.error(`会话加载失败：${errorText(e)}`))
 })
 
+/** 外部托管场景点「新建对话」：清空当前会话上下文，回到欢迎态 */
+watch(() => props.newSessionToken, () => {
+  if (props.listOnly) return
+  newChat()
+})
+
 /** 新建对话：清空当前会话上下文，回到欢迎态 */
 function newChat() {
   if (sending.value) stopGenerating()
@@ -273,6 +283,7 @@ function newChat() {
   lastLatency.value = 0
   // 外部托管场景需要让父组件的 history 一起清空，否则下次同步会把旧消息带回来
   if (props.history) props.history.splice(0, props.history.length)
+  emit('session-new')
   notifySessionsChanged()
 }
 
@@ -982,15 +993,24 @@ export default { name: 'AgentChatPanel' }
     :class="{ 'with-side': sideOpen, 'list-only': listOnly }"
   >
     <!-- 左侧抽屉：历史对话，可抽拉收起 -->
-    <aside v-if="showSessions" class="chat-side" :class="{ collapsed: !sideOpen }">
-      <div v-if="sideOpen" class="side-head">
+    <aside
+      v-if="showSessions"
+      class="chat-side"
+      :class="{ collapsed: !sideOpen, 'list-collapsed': listOnly && !sideOpen }"
+    >
+      <div v-if="sideOpen || listOnly" class="side-head">
         <span class="side-title">对话</span>
         <div class="side-acts">
           <button class="side-new" title="新建对话" @click="newChat">
             <PlusOutlined />
           </button>
-          <button class="side-new" title="收起历史对话" @click="toggleSide">
-            <MenuFoldOutlined />
+          <button
+            class="side-new"
+            :title="sideOpen ? '收起历史对话' : '展开历史对话'"
+            @click="toggleSide"
+          >
+            <MenuFoldOutlined v-if="sideOpen" />
+            <MenuUnfoldOutlined v-else />
           </button>
         </div>
       </div>
@@ -1288,6 +1308,14 @@ export default { name: 'AgentChatPanel' }
   background: transparent;
   border: none;
   border-radius: 0;
+}
+
+/* list-only（侧边抽屉里的独立会话栏）：收起时保留标题行与两个按钮，只隐藏列表 */
+.agent-chat.list-only .chat-side.list-collapsed {
+  width: 100%;
+  flex: none;
+  padding: 0;
+  align-items: stretch;
 }
 
 /* 左侧会话栏 */

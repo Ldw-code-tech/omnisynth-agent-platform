@@ -51,6 +51,13 @@ function onSessionSelect(id: string) {
   activeSessionId.value = id
 }
 
+/** 左抽屉点「新建对话」：清空选中会话并驱动主区对话回到欢迎态 */
+const newSessionToken = ref(0)
+function onSessionNew() {
+  activeSessionId.value = ''
+  newSessionToken.value += 1
+}
+
 function onSessionsChanged() {
   sessionsVersion.value += 1
 }
@@ -461,6 +468,7 @@ onBeforeUnmount(() => {
           list-only
           :sessions-version="sessionsVersion"
           @session-select="onSessionSelect"
+          @session-new="onSessionNew"
           @sessions-changed="onSessionsChanged"
         />
       </aside>
@@ -495,6 +503,7 @@ onBeforeUnmount(() => {
           :show-sessions="false"
           :active-session="activeSessionId"
           :sessions-version="sessionsVersion"
+          :new-session-token="newSessionToken"
           @sessions-changed="onSessionsChanged"
         />
 

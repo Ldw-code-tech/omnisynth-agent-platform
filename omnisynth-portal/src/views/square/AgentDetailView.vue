@@ -244,6 +244,7 @@
           list-only
           :sessions-version="trialSessionsVersion"
           @session-select="onTrialSessionSelect"
+          @session-new="onTrialSessionNew"
           @sessions-changed="onTrialSessionsChanged"
         />
         <!-- 右：上部对话输出，下部输入框 -->
@@ -255,6 +256,7 @@
           :show-sessions="false"
           :active-session="trialActiveSession"
           :sessions-version="trialSessionsVersion"
+          :new-session-token="trialNewSessionToken"
           @sessions-changed="onTrialSessionsChanged"
         />
       </div>
@@ -308,9 +310,16 @@ const trialVisible = ref(false)
  */
 const trialActiveSession = ref('')
 const trialSessionsVersion = ref(0)
+/** 新建会话计数：左栏点「新建对话」时递增，驱动右侧对话主体回到欢迎态 */
+const trialNewSessionToken = ref(0)
 
 function onTrialSessionSelect(id: string) {
   trialActiveSession.value = id
+}
+
+function onTrialSessionNew() {
+  trialActiveSession.value = ''
+  trialNewSessionToken.value += 1
 }
 
 function onTrialSessionsChanged() {
