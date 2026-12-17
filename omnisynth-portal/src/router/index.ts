@@ -6,6 +6,7 @@
  * 3. meta.title 用于顶栏面包屑与浏览器标题。
  */
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { Message } from '@arco-design/web-vue'
 import { useUserStore } from '@/stores/user'
 import { useSettingsStore } from '@/stores/settings'
 
@@ -126,7 +127,8 @@ router.beforeEach(async (to) => {
 
   const module = to.meta.module as string | undefined
   if (module && !user.canAccess(module)) {
-    // 无权限直接回到首页，避免出现“能点开但不能用”的死角
+    // 无权限时给出明确提示：直接重定向回首页在用户本就位于首页时表现为「点了没反应」
+    Message.warning('当前账号没有该模块的访问权限，请联系管理员开通')
     return { path: '/home' }
   }
   return true
