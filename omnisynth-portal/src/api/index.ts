@@ -2399,26 +2399,6 @@ export interface PlanEditRequest {
   comment?: string
 }
 
-/** 控制闸快照（T-M2-07）：步数 / Token / 超时三个维度的已用与上限 */
-export interface TaskBudgetView {
-  /** 步数上限 */
-  maxSteps: number
-  /** 待执行步数（已成功的不计） */
-  usedSteps: number
-  /** Token 预算上限 */
-  tokenBudget: number
-  /** 已消耗 Token */
-  usedTokens: number
-  /** 超时上限（秒） */
-  timeoutSeconds: number
-  /** 已运行秒数 */
-  elapsedSeconds: number
-  /** 是否已触顶 */
-  exhausted: boolean
-  /** 触顶原因（exhausted=true 时有值） */
-  exhaustedReason?: string | null
-}
-
 export const taskApi = {
   /** 任务列表（mine 只看自己发起的） */
   list(mine = true, limit = 50) {
@@ -2472,11 +2452,6 @@ export const taskApi = {
   /** 步骤流 SSE 地址（EventSource 直接使用；Token 由 sseUrl 拼进查询参数） */
   eventsUrl(taskId: string) {
     return sseUrl(`/v1/tasks/${encodeURIComponent(taskId)}/events`)
-  },
-
-  /** 控制闸快照（T-M2-07）：实时额度，用于触顶前预警 */
-  budget(taskId: string) {
-    return request<TaskBudgetView>(`/v1/tasks/${encodeURIComponent(taskId)}/budget`)
   },
 
   /**

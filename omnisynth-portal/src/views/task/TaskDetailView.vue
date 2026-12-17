@@ -51,7 +51,7 @@
       </div>
     </div>
 
-    <!-- 概览：进度 / 步骤 / Token / 耗时 -->
+    <!-- 概览：进度 / 步骤 / 时间 -->
     <div class="stats">
       <div class="stat-card">
         <div class="k">执行进度</div>
@@ -67,23 +67,6 @@
         <div class="k">步骤</div>
         <div class="v">{{ task?.finishedSteps ?? 0 }}<small>/ {{ task?.totalSteps ?? 0 }}</small></div>
         <div class="d" style="color: var(--ink-3)">{{ task?.currentNodeLabel || '尚未开始执行' }}</div>
-      </div>
-      <div class="stat-card">
-        <div class="k">Token</div>
-        <div class="v">{{ task?.usedTokens ?? 0 }}<small>/ {{ task?.tokenBudget ?? 0 }}</small></div>
-        <a-progress
-          :percent="tokenPercent"
-          :show-text="false"
-          size="small"
-          :status="tokenPercent >= 100 ? 'danger' : tokenPercent >= 80 ? 'warning' : undefined"
-        />
-      </div>
-      <div class="stat-card">
-        <div class="k">控制闸</div>
-        <div class="v">{{ budget?.usedSteps ?? task?.totalSteps ?? 0 }}<small>/ {{ task?.maxSteps ?? 0 }} 步</small></div>
-        <div class="d" :style="{ color: budget?.exhausted ? 'var(--danger-6, #f53f3f)' : 'var(--ink-3)' }">
-          {{ budget?.exhausted ? budget.exhaustedReason : `已运行 ${formatElapsed(budget?.elapsedSeconds ?? 0)} · 上限 ${task?.timeoutSeconds ?? 0} 秒` }}
-        </div>
       </div>
       <div class="stat-card">
         <div class="k">时间</div>
@@ -256,33 +239,15 @@ import { useRoute, useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import { IconArrowLeft, IconFile, IconRefresh } from '@arco-design/web-vue/es/icon'
 import { taskApi } from '@/api'
-import type { TaskBranchView, TaskBudgetView, TaskStepView, TaskView } from '@/api'
+import type { TaskBranchView, TaskStepView, TaskView } from '@/api'
 
 const route = useRoute()
 const router = useRouter()
 
 const taskId = computed(() => String(route.params.id || ''))
 const task = ref<TaskView | null>(null)
-/** 控制闸快照（T-M2-07）：与任务详情分开维护，避免每步推送都重算整个视图 */
-const budget = ref<TaskBudgetView | null>(null)
 const loading = ref(false)
 const acting = ref(false)
-
-/** Token 使用率：用于进度条颜色分级（80% 警告、100% 危险） */
-const tokenPercent = computed(() => {
-  const used = Number(task.value?.usedTokens ?? 0)
-  const cap = Number(task.value?.tokenBudget ?? 0)
-  if (!cap) return 0
-  return Math.min(100, Math.round((used * 100) / cap))
-})
-
-/** 秒数转「X 分 Y 秒」，让超时进度更直观 */
-function formatElapsed(seconds: number) {
-  const total = Math.max(0, Math.floor(seconds || 0))
-  const m = Math.floor(total / 60)
-  const s = total % 60
-  return m > 0 ? `${m} 分 ${s} 秒` : `${s} 秒`
-}
 
 /** 产物大小格式化（T-M2-10）：B / KB / MB，便于用户判断产物体量 */
 function formatSize(bytes?: number | null) {
@@ -434,16 +399,6 @@ function openBranchTask(id: string) {
   router.push({ name: 'task-detail', params: { id } })
 }
 
-/** 拉取控制闸快照（T-M2-07）；失败不打断主流程，仅保持上一次数值 */
-async function reloadBudget() {
-  if (!taskId.value) return
-  try {
-    budget.value = await taskApi.budget(taskId.value)
-  } catch {
-    // 预算快照是辅助信息，失败时静默忽略即可
-  }
-}
-
 /** 拉取详情（SSE 之外的兜底路径，也是首屏数据来源） */
 async function reload(silent = false) {
   if (!taskId.value) return
@@ -453,8 +408,6 @@ async function reload(silent = false) {
     if (isTerminal(task.value.status)) {
       streamState.value = 'closed'
     }
-    // 详情与预算一起刷新，保证 Token / 步数 / 耗时口径一致
-    await reloadBudget()
   } catch (e) {
     if (!silent) Message.error((e as Error).message || '加载任务详情失败')
   } finally {
@@ -578,8 +531,6 @@ function applyStepEvent(raw: string) {
     pushEvent('step', '步骤', `「${step.title}」${step.statusText}`)
     // 步骤收尾（成功 / 跳过 / 失败）时提示用户并整页静默刷新，日志与产物随详情接口同步
     notifyStepFinished(step, prev?.status)
-    // 步骤推进可能伴随 Token 消耗与耗时增长，顺带刷新一次控制闸快照
-    reloadBudget()
   } catch {
     // 解析失败忽略
   }
@@ -770,7 +721,7 @@ onBeforeUnmount(disconnect)
 .branch-title { font-size: 13px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .branch-from, .branch-time { font-size: 12px; color: var(--ink-3); }
 
-.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
 /* 人工确认卡片（T-M2-08）：橙黄警示色，与普通信息卡明显区分，避免误点放行 */
 .hitl-card {
   background: #fffbf0;
