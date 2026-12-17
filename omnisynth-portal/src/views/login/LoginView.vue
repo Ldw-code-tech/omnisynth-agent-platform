@@ -5,110 +5,99 @@
     用户场景：企业员工使用管理员开通的账号登录工作台；忘记密码时联系管理员重置。
     数据来源：src/stores/user 的 user.login()，内部调用 src/api 的 api.login 完成校验。
     权限与路由：路由 /login，meta.public = true；已登录用户访问会被重定向到 /home。
-    一期边界：凭证由后端账号服务校验并下发 JWT，前端不保存明文密码。
+    视觉口径：参考阿里云登录页——左侧柔和渐变插画，右侧白底居中表单，不放说明性文案。
   -->
   <div class="login-page">
-    <!-- 品牌介绍区：产品定位、一期能力与关键指标，窄屏隐藏 -->
+    <!-- 左侧品牌视觉区：渐变底 + 纯 CSS 悬浮卡片插画，窄屏隐藏 -->
     <div class="login-left">
       <div class="brand-row">
-        <!-- 有自定义 LOGO 显示图片，否则回退平台名称首字 -->
         <img v-if="settings.data.logo" class="logo logo-img" :src="settings.data.logo" alt="平台 LOGO" />
         <div v-else class="logo">{{ settings.logoChar }}</div>
-        <div>
-          <b>{{ settings.data.platformName }}</b>
-          <span>{{ settings.data.platformSubtitle }}</span>
-        </div>
+        <b>{{ settings.data.platformName }}</b>
       </div>
-      <h1>一个智能体底座<br />一套分类治理体系<br />一个 MCP 服务生态</h1>
-      <p class="sub">
-        {{ settings.data.loginSlogan || '面向中小企业及各类组织的智能体研发应用管理平台。一期建成智能体广场、工作台、工作流编排、MCP 网关与治理中心。' }}
-      </p>
-      <!-- 价值点：由 points 常量渲染，便于统一维护文案 -->
-      <div class="points">
-        <div v-for="p in points" :key="p" class="point">
-          <span class="dotp"></span>{{ p }}
+
+      <div class="art">
+        <div class="art-bubble"><i></i><i></i><i></i></div>
+        <div class="art-badge"></div>
+        <div class="art-card art-code">
+          <div class="cl"><i class="a" style="width: 26px"></i><i class="b" style="width: 48px"></i><i class="c" style="width: 30px"></i></div>
+          <div class="cl"><i class="b" style="width: 34px"></i><i class="a" style="width: 58px"></i><i class="e" style="width: 22px"></i></div>
+          <div class="cl"><i class="c" style="width: 22px"></i><i class="b" style="width: 42px"></i><i class="d" style="width: 26px"></i></div>
+          <div class="cl"><i class="e" style="width: 50px"></i><i class="a" style="width: 36px"></i></div>
+          <div class="cl"><i class="b" style="width: 44px"></i><i class="c" style="width: 28px"></i><i class="b" style="width: 20px"></i></div>
+          <div class="cl"><i class="d" style="width: 30px"></i><i class="e" style="width: 44px"></i></div>
         </div>
-      </div>
-      <div class="stats-row">
-        <div><b>20</b><span>一期智能体</span></div>
-        <div><b>10</b><span>工作流</span></div>
-        <div><b>6</b><span>MCP 服务</span></div>
-        <div><b>100%</b><span>高风险人工确认</span></div>
+        <div class="art-card art-panel">
+          <div class="pic"></div>
+          <i class="bar" style="width: 72%"></i>
+          <i class="bar" style="width: 46%"></i>
+        </div>
+        <div class="art-card art-panel small">
+          <div class="pic green"></div>
+          <i class="bar" style="width: 60%"></i>
+        </div>
+        <div class="art-card art-phone">
+          <div class="ph-top"></div>
+          <div class="ph-ball"></div>
+          <i class="bar" style="width: 64%"></i>
+          <i class="bar" style="width: 42%"></i>
+        </div>
       </div>
     </div>
 
-    <!-- 登录表单区：账号 + 密码，支持回车提交 -->
+    <!-- 登录表单区：标签页切换登录/注册，回车提交 -->
     <div class="login-right">
-      <div class="login-card">
-        <h2>登录工作台</h2>
-        <p class="muted small">使用企业账号登录，或通过统一身份认证进入</p>
-
-        <a-form :model="formModel" layout="vertical" class="mt16">
-          <template v-if="registerMode">
-            <a-form-item label="姓名" required>
-              <a-input v-model="regName" size="large" placeholder="请输入姓名" allow-clear />
-            </a-form-item>
-            <a-form-item label="部门">
-              <a-input v-model="regDepartment" size="large" placeholder="所属部门，可留空" allow-clear />
-            </a-form-item>
-          </template>
-          <a-form-item label="账号" required>
-            <a-input
-              v-model="account"
-              size="large"
-              placeholder="请输入账号"
-              allow-clear
-              @press-enter="doLogin"
-            >
-              <template #prefix><icon-user /></template>
-            </a-input>
-          </a-form-item>
-          <a-form-item label="密码" required>
-            <a-input-password
-              v-model="password"
-              size="large"
-              placeholder="请输入密码"
-              @press-enter="doLogin"
-            >
-              <template #prefix><icon-lock /></template>
-            </a-input-password>
-          </a-form-item>
-
-          <!-- 辅助操作：返回门户；忘记密码引导联系管理员重置 -->
-          <div class="login-help">
-            <span class="muted small">忘记密码请联系超级管理员重置</span>
-            <a-link @click="goPortal">返回门户</a-link>
-          </div>
-
-          <a-button
-            type="primary"
-            long
-            size="large"
-            :loading="loading"
-            :disabled="!canSubmit"
-            @click="doSubmit"
-          >
-            {{ registerMode ? '注册并进入' : '登录' }}
-          </a-button>
-
-          <div class="login-help mt8">
-            <a-link @click="toggleMode">{{ registerMode ? '已有账号，去登录' : '开发者自助注册' }}</a-link>
-          </div>
-
-          <template v-if="sso.enabled">
-            <a-divider>或</a-divider>
-            <a-button long size="large" @click="startSso">
-              企业 SSO 登录（{{ sso.provider }}）
-            </a-button>
-          </template>
-        </a-form>
-
-        <!-- 合规提示：账号由管理员创建，登录后按角色裁剪菜单 -->
-        <div class="tip">
-          <icon-safe />
-          账号由管理员统一创建；登录后按角色权限裁剪菜单，系统管理仅超级管理员可见。
-        </div>
+      <div class="top-bar">
+        <a @click="goPortal">返回门户 →</a>
       </div>
+
+      <div class="login-card">
+        <h2>欢迎使用 {{ settings.data.platformName }}</h2>
+        <div class="mode-tabs">
+          <span :class="{ active: !registerMode }" @click="registerMode = false">账号登录</span>
+          <span :class="{ active: registerMode }" @click="registerMode = true">自助注册</span>
+        </div>
+
+        <template v-if="registerMode">
+          <div class="field">
+            <a-input v-model="regName" size="large" placeholder="请输入姓名" allow-clear @press-enter="doSubmit" />
+          </div>
+          <div class="field">
+            <a-input v-model="regDepartment" size="large" placeholder="所属部门（选填）" allow-clear @press-enter="doSubmit" />
+          </div>
+        </template>
+        <div class="field">
+          <a-input v-model="account" size="large" placeholder="请输入账号" allow-clear @press-enter="doSubmit" />
+        </div>
+        <div class="field">
+          <a-input-password v-model="password" size="large" placeholder="请输入密码" @press-enter="doSubmit" />
+        </div>
+
+        <a-button
+          class="login-btn"
+          type="primary"
+          long
+          size="large"
+          :loading="loading"
+          :disabled="!canSubmit"
+          @click="doSubmit"
+        >
+          {{ registerMode ? '注册并进入' : '登录' }}
+        </a-button>
+
+        <div class="assist">
+          <a @click="forgot">忘记密码</a>
+        </div>
+
+        <template v-if="sso.enabled">
+          <a-divider>或</a-divider>
+          <a-button long size="large" @click="startSso">
+            企业 SSO 登录（{{ sso.provider }}）
+          </a-button>
+        </template>
+      </div>
+
+      <div class="foot">© 2026 {{ settings.data.platformName }}</div>
     </div>
   </div>
 </template>
@@ -123,7 +112,6 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
-import { IconLock, IconSafe, IconUser } from '@arco-design/web-vue/es/icon'
 import { api } from '@/api'
 import { useUserStore } from '@/stores/user'
 import { useSettingsStore } from '@/stores/settings'
@@ -133,8 +121,6 @@ const route = useRoute()
 const user = useUserStore()
 const settings = useSettingsStore()
 
-/** Arco 表单要求绑定 model；实际校验以 account/password 为准 */
-const formModel = { account: '', password: '' }
 /** 登录账号，提交前会 trim */
 const account = ref('')
 /** 登录密码，登录失败时会被清空 */
@@ -153,10 +139,6 @@ const regDepartment = ref('')
 const sso = ref({
   enabled: false, provider: '', authorizeUrl: '', clientId: '', redirectUri: '', scopes: ''
 })
-
-function toggleMode() {
-  registerMode.value = !registerMode.value
-}
 
 async function doSubmit() {
   if (!registerMode.value) {
@@ -203,6 +185,11 @@ function startSso() {
     state: 'omnisynth'
   })
   location.href = `${sso.value.authorizeUrl}?${params.toString()}`
+}
+
+/** 忘记密码引导：账号由管理员统一管理 */
+function forgot() {
+  Message.info('请联系超级管理员重置密码')
 }
 
 /**
@@ -259,14 +246,6 @@ onMounted(async () => {
   }
 })
 
-/** 左侧价值点文案，登录页静态展示 */
-const points = [
-  '9 大业务域 · 57 个场景统一分类治理',
-  '工作流可视化编排，流程即智能体',
-  'MCP 网关统一连接全部业务系统',
-  '高风险动作强制人工确认、全程留痕'
-]
-
 /** 返回门户首页，便于未登录用户浏览公开内容 */
 function goPortal() {
   router.push('/portal')
@@ -304,74 +283,147 @@ async function doLogin() {
 .login-page {
   height: 100vh;
   display: grid;
-  grid-template-columns: 1.15fr 0.85fr;
-  background: var(--panel-bg);
+  grid-template-columns: 1.1fr 0.9fr;
+  background: #fff;
 }
+
+/* ---------------- 左侧插画区 ---------------- */
 .login-left {
-  background: radial-gradient(1000px 600px at 10% 10%, #17356b 0%, #0d1b33 55%, #081326 100%);
-  color: #fff;
-  padding: 54px 64px;
-  display: flex;
-  flex-direction: column;
   position: relative;
   overflow: hidden;
+  padding: 40px 52px;
+  background: linear-gradient(135deg, #fdeef4 0%, #ece6ff 32%, #dfe9ff 56%, #d8f1fa 78%, #dbf5e6 100%);
 }
-.login-left::after {
-  content: '';
-  position: absolute; width: 520px; height: 520px; right: -180px; bottom: -200px;
-  background: radial-gradient(circle, rgba(22, 93, 255, 0.4), transparent 65%);
-  border-radius: 50%;
-}
-.brand-row { display: flex; align-items: center; gap: 12px; }
+.brand-row { display: flex; align-items: center; gap: 10px; position: relative; z-index: 2; }
 .logo {
-  width: 38px; height: 38px; border-radius: 10px;
-  background: linear-gradient(135deg, #165dff, #4d8dff);
+  width: 36px; height: 36px; border-radius: 10px;
+  background: linear-gradient(135deg, #165dff, #7b5cff);
   display: flex; align-items: center; justify-content: center;
-  font-weight: 700; font-size: 18px;
+  color: #fff; font-weight: 700; font-size: 17px;
 }
 /* 自定义 LOGO 图片：占满品牌位并保持比例 */
-.logo-img { object-fit: contain; }
-.brand-row b { font-size: 17px; letter-spacing: 1px; display: block; }
-.brand-row span { font-size: 10px; color: #7f92b3; letter-spacing: 2px; }
-.login-left h1 {
-  font-size: 38px; line-height: 1.42; margin-top: 64px;
-  font-weight: 600; letter-spacing: 0.5px;
-}
-.login-left .sub {
-  margin-top: 20px; max-width: 520px; color: #9fb0cb;
-  font-size: 13.5px; line-height: 1.9;
-}
-.points { margin-top: 34px; display: flex; flex-direction: column; gap: 12px; }
-.point { display: flex; align-items: center; gap: 10px; color: #c7d4e8; font-size: 13px; }
-.dotp { width: 6px; height: 6px; border-radius: 50%; background: #165dff; box-shadow: 0 0 0 4px rgba(22,93,255,.18); }
-.stats-row {
-  margin-top: auto; display: grid; grid-template-columns: repeat(4, 1fr);
-  gap: 16px; padding-top: 30px; border-top: 1px solid rgba(255,255,255,.08);
-}
-.stats-row b { font-size: 24px; display: block; }
-.stats-row span { font-size: 11px; color: #7f92b3; }
+.logo-img { object-fit: contain; background: transparent; }
+.brand-row b { font-size: 16px; color: #1d2129; letter-spacing: 0.5px; }
 
-.login-right { display: flex; align-items: center; justify-content: center; padding: 30px; background: var(--fill-1); }
-.login-card {
-  width: 100%; max-width: 400px; background: var(--panel-bg); border: 1px solid var(--line);
-  border-radius: 14px; padding: 30px 30px 24px; box-shadow: 0 10px 40px rgba(20,32,57,.06);
+.art { position: absolute; inset: 0; z-index: 1; }
+/* 想法气泡：三个圆点代替文字 */
+.art-bubble {
+  position: absolute; left: 15%; top: 17%;
+  background: #fff; border-radius: 16px; padding: 12px 16px;
+  display: flex; gap: 6px;
+  box-shadow: 0 10px 28px rgba(93, 63, 211, 0.14);
 }
-.login-card h2 { font-size: 22px; }
-.login-help {
-  display: flex; align-items: center; justify-content: space-between;
-  margin: -2px 0 16px; gap: 12px;
+.art-bubble i { width: 7px; height: 7px; border-radius: 50%; background: #c9b8f4; }
+.art-bubble i:nth-child(2) { background: #9f85ee; }
+.art-bubble i:nth-child(3) { background: #7b5cff; }
+/* 徽章：白色圆盘 + 紫色圆环 */
+.art-badge {
+  position: absolute; left: 9%; top: 34%;
+  width: 76px; height: 76px; border-radius: 50%;
+  background: #fff; box-shadow: 0 12px 32px rgba(93, 63, 211, 0.16);
 }
-.login-card :deep(.arco-input-prefix) { color: var(--ink-3); }
-/* 浏览器自动填充检测钩子：:-webkit-autofill 生效时启动 0.001s 动画，
+.art-badge::before {
+  content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: 46px; height: 46px; border-radius: 50%;
+  border: 4px solid #7b5cff;
+}
+.art-badge::after {
+  content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: 16px; height: 16px; border-radius: 50%;
+  background: linear-gradient(135deg, #7b5cff, #165dff);
+}
+/* 悬浮卡片通用 */
+.art-card {
+  position: absolute;
+  background: #fff; border-radius: 14px;
+  box-shadow: 0 18px 44px rgba(40, 60, 120, 0.14);
+}
+/* 代码卡片：彩色 token 条代替真实代码 */
+.art-code { right: 9%; top: 11%; width: 252px; padding: 16px; transform: rotate(6deg); }
+.cl { display: flex; gap: 8px; margin-bottom: 10px; align-items: center; }
+.cl:last-child { margin-bottom: 0; }
+.cl i { height: 7px; border-radius: 4px; display: block; }
+.cl .a { background: #7b5cff; }
+.cl .b { background: #4d8dff; }
+.cl .c { background: #00b42a; }
+.cl .d { background: #ff7d00; }
+.cl .e { background: #d9dce2; }
+/* 界面卡片 */
+.art-panel { left: 13%; top: 44%; width: 232px; padding: 14px; transform: rotate(-5deg); }
+.art-panel .pic { height: 72px; border-radius: 10px; background: linear-gradient(120deg, #b8f0d2, #a9d8ff); margin-bottom: 4px; }
+.art-panel .pic.green { background: linear-gradient(120deg, #a9f0e4, #c8f0b0); height: 52px; }
+.art-panel.small { left: 41%; top: 60%; width: 150px; transform: rotate(4deg); }
+.bar { display: block; height: 7px; border-radius: 4px; background: #e5e6eb; margin-top: 9px; }
+/* 手机卡片 */
+.art-phone { right: 15%; top: 42%; width: 152px; padding: 14px; transform: rotate(8deg); }
+.ph-top { height: 46px; border-radius: 10px; background: linear-gradient(135deg, #165dff, #7b5cff); margin-bottom: 12px; }
+.ph-ball {
+  width: 62px; height: 62px; border-radius: 50%;
+  margin: 0 auto 2px;
+  background: radial-gradient(circle at 30% 30%, #b3c7ff, #7b5cff 72%);
+}
+
+/* ---------------- 右侧表单区 ---------------- */
+.login-right {
+  position: relative;
+  display: flex; flex-direction: column; align-items: center;
+  padding: 0 32px; background: #fff;
+}
+.top-bar { width: 100%; display: flex; justify-content: flex-end; padding: 20px 6px 0; }
+.top-bar a { font-size: 13px; color: #7b5cff; cursor: pointer; text-decoration: none; }
+.top-bar a:hover { opacity: 0.8; }
+
+.login-card { width: 100%; max-width: 360px; margin-top: 9vh; }
+.login-card h2 {
+  font-size: 24px; font-weight: 600; color: #1d2129;
+  letter-spacing: 0.3px; line-height: 1.4;
+}
+/* 登录 / 注册切换标签 */
+.mode-tabs { display: flex; gap: 28px; margin: 20px 0 18px; }
+.mode-tabs span {
+  font-size: 15px; color: #86909c; cursor: pointer;
+  padding-bottom: 7px; position: relative; user-select: none;
+}
+.mode-tabs span.active { color: #1d2129; font-weight: 600; }
+.mode-tabs span.active::after {
+  content: ''; position: absolute; left: 50%; transform: translateX(-50%); bottom: 0;
+  width: 22px; height: 3px; border-radius: 2px; background: #165dff;
+}
+
+/* 输入框：浅灰圆角底，聚焦转白并亮起品牌描边 */
+.field { margin-bottom: 14px; }
+.field :deep(.arco-input-wrapper) {
+  height: 46px; border-radius: 10px;
+  background: #f5f6f7; border: 1px solid transparent;
+}
+.field :deep(.arco-input-wrapper:hover) { background: #f0f1f4; }
+.field :deep(.arco-input-wrapper:focus-within),
+.field :deep(.arco-input-wrapper.arco-input-focus) {
+  background: #fff; border-color: #165dff;
+}
+/* 自动填充底色与浅灰输入框保持一致，避免黄色突兀 */
+.field :deep(input:-webkit-autofill) {
+  -webkit-box-shadow: 0 0 0 1000px #f5f6f7 inset;
+  -webkit-text-fill-color: #1d2129;
+}
+/* 自动填充检测钩子：:-webkit-autofill 生效时启动 0.001s 动画，
    JS 侧监听 animationstart（omni-autofill-sync）即时同步填充值到 v-model */
-.login-card :deep(input:-webkit-autofill) {
+.field :deep(input:-webkit-autofill) {
   animation-name: omni-autofill-sync;
   animation-duration: 0.001s;
 }
-.tip {
-  margin-top: 18px; background: var(--fill-1); border-radius: 8px; padding: 10px 12px;
-  font-size: 11px; color: var(--ink-3); display: flex; align-items: center; gap: 6px; line-height: 1.6;
-}
+
+/* 登录按钮：大圆角、加高 */
+.login-btn { margin-top: 6px; height: 46px; border-radius: 10px; font-size: 15px; }
+
+/* 按钮下方小链接 */
+.assist { margin-top: 14px; display: flex; justify-content: center; gap: 18px; font-size: 12.5px; }
+.assist a { color: #86909c; cursor: pointer; text-decoration: none; }
+.assist a:hover { color: #165dff; }
+
+/* 底部版权 */
+.foot { position: absolute; bottom: 16px; font-size: 11.5px; color: #b4bac2; }
+
 @media (max-width: 900px) {
   .login-page { grid-template-columns: 1fr; }
   .login-left { display: none; }
