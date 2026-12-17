@@ -266,14 +266,20 @@ watch(() => props.activeSession, (id) => {
   }).catch((e) => antMessage.error(`会话加载失败：${errorText(e)}`))
 })
 
-/** 外部托管场景点「新建对话」：清空当前会话上下文，回到欢迎态 */
+/**
+ * 外部托管场景点「新建对话」：清空当前会话上下文，回到欢迎态。
+ *
+ * 这里不再调用 newChat()：newChat 会 emit('session-new') 把计数推回页面，
+ * 页面再递增 token 又触发本 watch，形成回环；且 refreshSessions 会把左侧
+ * 列表里仍选中的会话重新载入，导致右侧看起来「点了没反应」。
+ */
 watch(() => props.newSessionToken, () => {
   if (props.listOnly) return
-  newChat()
+  resetToBlank()
 })
 
-/** 新建对话：清空当前会话上下文，回到欢迎态 */
-function newChat() {
+/** 清空对话区回到欢迎态（不向外抛事件，避免与页面形成回环） */
+function resetToBlank() {
   if (sending.value) stopGenerating()
   activeSessionId.value = ''
   messages.value = []
@@ -281,6 +287,11 @@ function newChat() {
   pendingFiles.value = []
   lastTokens.value = 0
   lastLatency.value = 0
+}
+
+/** 新建对话：清空当前会话上下文，回到欢迎态 */
+function newChat() {
+  resetToBlank()
   // 外部托管场景需要让父组件的 history 一起清空，否则下次同步会把旧消息带回来
   if (props.history) props.history.splice(0, props.history.length)
   emit('session-new')
@@ -306,26 +317,22 @@ async function removeSession(id: string) {
 }
 
 /* ---------------- 推荐问题 ---------------- */
-/** 推荐问题按智能体能力动态生成，避免写死无关示例；外部托管场景（对话创建）给出协作型问题 */
+/** 推荐问题按智能体能力动态生成；只保留问题本身，不带描述文字 */
 const promptItems = computed(() => {
-  const name = agentName.value
   if (!props.agent) {
     return [
-      { key: 'meet', label: '帮我做一个会议通知与回执催办的智能体', description: '逾期自动催办，发布前人工确认' },
-      { key: 'kb', label: '做一个知识库问答助手', description: '基于制度文档回答并给出引用' },
-      { key: 'report', label: '做一个周报汇总智能体', description: '汇总团队进展，生成结构化周报' }
+      { key: 'meet', label: '帮我做一个会议通知与回执催办的智能体' },
+      { key: 'kb', label: '做一个知识库问答助手' },
+      { key: 'report', label: '做一个周报汇总智能体' },
+      { key: 'flow', label: '做一个多步骤审批流转的编排' }
     ]
   }
-  const list = [
-    { key: 'ability', label: `你能帮我做什么？`, description: `了解${name}的能力边界与适用场景` },
-    { key: 'intro', label: '请介绍一下你的能力', description: '说明擅长的任务类型与使用方式' },
-    { key: 'example', label: '给我一个典型使用示例', description: '用具体任务演示一次完整交付' }
+  return [
+    { key: 'ability', label: `你能帮我做什么？` },
+    { key: 'intro', label: '请介绍一下你的能力' },
+    { key: 'example', label: '给我一个典型使用示例' },
+    { key: 'scene', label: '结合我的业务场景给建议' }
   ]
-  const desc = props.agent?.description
-  if (desc) {
-    list.push({ key: 'scene', label: '结合我的业务场景给建议', description: desc.slice(0, 40) })
-  }
-  return list
 })
 
 function onPromptClick(info: { data: { label?: unknown } }) {
@@ -1004,7 +1011,9 @@ export default { name: 'AgentChatPanel' }
           <button class="side-new" title="新建对话" @click="newChat">
             <PlusOutlined />
           </button>
+          <!-- listOnly（在线试用等独立会话栏）不需要折叠，仅保留新建 -->
           <button
+            v-if="!listOnly"
             class="side-new"
             :title="sideOpen ? '收起历史对话' : '展开历史对话'"
             @click="toggleSide"
@@ -1021,9 +1030,7 @@ export default { name: 'AgentChatPanel' }
         :active-key="activeSessionId"
         groupable
         :menu="sessionMenu"
-        :creation="{ label: '新建对话', icon: h(PlusOutlined), align: 'start' }"
         @active-change="(key: string | number) => selectSession(String(key))"
-        @creation-click="newChat"
       />
       <button v-if="!sideOpen" class="side-expand" title="展开历史对话" @click="toggleSide">
         <MenuUnfoldOutlined />

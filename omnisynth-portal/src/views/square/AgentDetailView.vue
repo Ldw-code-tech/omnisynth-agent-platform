@@ -473,17 +473,18 @@ onMounted(load)
 .detail-side { position: sticky; top: 16px; }
 /* 试用抽屉：左（历史会话列表）+ 右（上部对话输出、下部输入框），不再展示详情面板 */
 .trial-chat {
-  height: calc(100vh - 140px);
+  /* 抽屉可用高度：减去标题栏与页内边距，底部留出输入框卡片的呼吸空间 */
+  height: calc(100vh - 150px);
   display: flex;
-  gap: 12px;
+  gap: 16px;
   min-height: 0;
 }
 /* 左侧历史会话栏：固定宽度，列表在栏内独立滚动 */
 .trial-sessions {
-  flex: 0 0 240px;
-  width: 240px;
+  flex: 0 0 232px;
+  width: 232px;
   min-height: 0;
-  padding: 12px;
+  padding: 12px 10px;
   background: #fff;
   border: 1px solid var(--line-2);
   border-radius: 12px;
@@ -494,6 +495,10 @@ onMounted(load)
   flex: 1;
   min-width: 0;
   min-height: 0;
+  padding: 4px 4px 0;
+  background: #fff;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
 }
 .trial-hint { font-size: 12px; color: #86909c; line-height: 1.7; }
 .trial-panel { overflow: hidden; }

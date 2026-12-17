@@ -277,10 +277,10 @@
     font-size: 13px;
   }
 
-  /* 快捷提示卡片 */
+  /* 快捷提示卡片：固定两列等宽，问题文字单行省略 */
   .omni-ai-prompts .ant-prompts-list {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
   }
 
@@ -289,6 +289,11 @@
     border: 1px solid var(--line);
     border-radius: 10px;
     transition: border-color 0.2s, transform 0.2s, box-shadow 0.2s;
+  }
+
+  .omni-ai-prompts .ant-prompts-item .ant-prompts-label {
+    font-size: 13px;
+    line-height: 20px;
   }
 
   .omni-ai-prompts .ant-prompts-item:hover {
