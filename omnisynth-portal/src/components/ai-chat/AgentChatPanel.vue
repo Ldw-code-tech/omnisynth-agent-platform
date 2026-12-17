@@ -382,8 +382,11 @@ async function loadModels() {
   }
 }
 
+/** 「跟随智能体默认」的哨兵 key：Arco Menu 不允许空 key，选中后回退为空串 */
+const MODEL_DEFAULT_KEY = '__default'
+
 function onModelSelect(key: string) {
-  selectedModel.value = key
+  selectedModel.value = key === MODEL_DEFAULT_KEY ? '' : key
 }
 
 /** 隐藏的原生文件选择器：分别承接「上传文件」与「上传图片」 */
@@ -1309,7 +1312,9 @@ export default { name: 'AgentChatPanel' }
                 <template #content>
                   <!-- Arco Menu 的选中事件为 menu-item-click，首参即菜单项 key -->
                   <a-menu class="model-menu" @menu-item-click="(key: string) => onModelSelect(key)">
-                    <a-menu-item key="">
+                    <!-- Arco Menu 不允许空 key，空串会被内部改成 __arco_menuN 并当成 label，
+                         「跟随智能体默认」用哨兵值 __default 表示 -->
+                    <a-menu-item :key="MODEL_DEFAULT_KEY">
                       <span class="model-opt">默认模型</span>
                       <span v-if="!selectedModel" class="model-opt-cur">✓</span>
                     </a-menu-item>
