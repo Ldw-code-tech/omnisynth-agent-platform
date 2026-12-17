@@ -27,6 +27,14 @@
 
   .ant-bubble-content {
     color: var(--ink-1);
+    /* 收紧气泡内边距与行高：默认 12px 16px + 22px 行高在单行消息下留白过多 */
+    padding: 9px 14px;
+    line-height: 1.55;
+  }
+
+  /* 气泡下方操作栏：组件库默认 margin-top 16px 过远，收紧到 4px */
+  .ant-bubble-footer {
+    margin-top: 4px !important;
   }
 
   /* 用户气泡：品牌色实底，与助手的白底形成明确区分 */
@@ -184,7 +192,7 @@
     display: flex;
     align-items: center;
     gap: 2px;
-    margin-top: 6px;
+    margin-top: 2px;
     opacity: 0.55;
     transition: opacity 0.2s;
   }
