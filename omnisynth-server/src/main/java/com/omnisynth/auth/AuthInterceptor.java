@@ -50,6 +50,12 @@ public class AuthInterceptor implements HandlerInterceptor {
             return true;
         }
 
+        // 平台品牌设置公开可读：登录页与门户在认证前需展示名称、LOGO 与登录页视觉图片
+        if ("GET".equalsIgnoreCase(request.getMethod())
+                && "/api/v1/system/settings".equals(request.getRequestURI())) {
+            return true;
+        }
+
         if (!properties.getAuth().isEnabled()) {
             // 开发态：优先使用有效 JWT 解析出的操作人（JwtAuthenticationFilter 已写入），
             // 保证租户隔离与配额计量在联调时按真实身份生效

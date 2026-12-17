@@ -64,12 +64,12 @@ public class SecurityConfig {
                     // 若再过一遍鉴权失败会直接关闭已建立的流（表现为前端流式连接中断）
                     auth.dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll();
                     auth.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll();
+                    // 平台品牌设置公开可读：登录页与门户在认证前即需展示名称、LOGO 与登录页视觉图片
+                    auth.requestMatchers(HttpMethod.GET, "/api/v1/system/settings").permitAll();
                     auth.requestMatchers(
                             "/api/v1/auth/login",
                             "/api/v1/auth/register",
                             "/api/v1/auth/health",
-                            // 平台品牌设置公开可读：登录页与门户在认证前即需展示名称与 LOGO
-                            "/api/v1/system/settings",
                             "/actuator/health/**",
                             "/actuator/info",
                             "/h2-console/**",
