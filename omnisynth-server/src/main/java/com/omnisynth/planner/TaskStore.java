@@ -85,6 +85,15 @@ public class TaskStore {
     @Transactional
     public ExecutionEntity create(String goal, TaskBudget budget, String workspaceId,
                                   String modelRef, String outputFormat) {
+        return create(goal, budget, workspaceId, modelRef, outputFormat, null);
+    }
+
+    /**
+     * 创建任务并绑定智能体（agentId 为空表示平台通用规划）。
+     */
+    @Transactional
+    public ExecutionEntity create(String goal, TaskBudget budget, String workspaceId,
+                                  String modelRef, String outputFormat, String agentId) {
         ExecutionEntity task = new ExecutionEntity();
         task.setId(Ids.next("task"));
         // workflowId 承载任务来源标识：任务没有工作流，用 task 前缀避免与一期 workflow-xxx 冲突
@@ -96,10 +105,12 @@ public class TaskStore {
         task.setStatus(TaskStatus.WAITING_HITL.name());
         task.setTriggerType("手动");
         task.setInitiator(ActorContext.get());
+        task.setAgentId(agentId == null || agentId.isBlank() ? null : agentId);
         Map<String, Object> input = new java.util.LinkedHashMap<>();
         input.put("goal", goal);
         input.put("modelRef", modelRef == null ? "" : modelRef);
         input.put("outputFormat", outputFormat == null ? "" : outputFormat);
+        input.put("agentId", agentId == null ? "" : agentId);
         task.setInputJson(toJson(input));
         task.setBudgetJson(toJson(budget));
         task.setTotalNodes(0);

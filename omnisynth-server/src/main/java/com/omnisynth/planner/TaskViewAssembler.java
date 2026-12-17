@@ -1,6 +1,8 @@
 package com.omnisynth.planner;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.omnisynth.agent.AgentEntity;
+import com.omnisynth.agent.AgentRepository;
 import com.omnisynth.engine.ExecutionEntity;
 import com.omnisynth.engine.ExecutionNodeEntity;
 import org.springframework.stereotype.Component;
@@ -25,9 +27,12 @@ public class TaskViewAssembler {
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final TaskStore taskStore;
+    /** 智能体名称来源：任务绑定了智能体时回填 agentName 供前端展示（T-M3-01） */
+    private final AgentRepository agentRepository;
 
-    public TaskViewAssembler(TaskStore taskStore) {
+    public TaskViewAssembler(TaskStore taskStore, AgentRepository agentRepository) {
         this.taskStore = taskStore;
+        this.agentRepository = agentRepository;
     }
 
     /**
@@ -84,6 +89,8 @@ public class TaskViewAssembler {
                 task.isTaskMode(),
                 task.getWorkspaceId(),
                 taskStore.outputFormat(task),
+                task.getAgentId(),
+                agentName(task.getAgentId()),
                 task.getParentExecutionId(),
                 task.getBranchFromSeq(),
                 task.getUsedTokens(),
@@ -98,6 +105,14 @@ public class TaskViewAssembler {
                 task.getHitlNodeId(),
                 task.getHitlNodeId() != null && !task.getHitlNodeId().isBlank(),
                 steps);
+    }
+
+    /** 绑定智能体名称：未绑定或智能体已删除时返回 null */
+    private String agentName(String agentId) {
+        if (agentId == null || agentId.isBlank()) {
+            return null;
+        }
+        return agentRepository.findById(agentId).map(AgentEntity::getName).orElse(null);
     }
 
     /** 单步视图：运行态取节点行，静态信息优先取计划定义 */

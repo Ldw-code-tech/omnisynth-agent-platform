@@ -136,6 +136,10 @@ public class ExecutionEntity {
     @Column(length = 64)
     private String workspaceId;
 
+    /** 绑定的智能体 ID：规划时注入角色定位 / 绑定知识库 / MCP 工具（空表示平台通用规划） */
+    @Column(length = 64)
+    private String agentId;
+
     /** 停止原因：触顶/中断时写入明确结论，禁止静默中断（T-M2-07 验收口径） */
     @Column(length = 300)
     private String stopReason;

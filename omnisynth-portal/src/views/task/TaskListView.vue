@@ -156,6 +156,25 @@
             :max-length="2000"
           />
         </a-form-item>
+        <a-form-item label="关联智能体">
+          <a-select
+            v-model="form.agentId"
+            placeholder="不关联（平台通用规划）"
+            allow-clear
+            allow-search
+            :loading="agentsLoading"
+            @change="onAgentChange"
+          >
+            <a-option v-for="a in bindableAgents" :key="a.id" :value="a.id">
+              {{ a.name }}（{{ a.form }}）
+            </a-option>
+          </a-select>
+          <div class="format-tip">
+            <template v-if="recommending">正在根据任务目标自动匹配智能体...</template>
+            <template v-else-if="recommendReason">{{ recommendReason }}</template>
+            <template v-else>绑定后规划与执行会注入该智能体的角色定位、知识库与工具；留空则由平台通用规划执行</template>
+          </div>
+        </a-form-item>
         <a-form-item label="产物格式">
           <a-select
             v-model="form.outputFormat"
@@ -186,13 +205,15 @@
  * 执行态的实时刷新在详情页完成（SSE 步骤流），列表页用「刷新」按钮即可，
  * 避免列表页也挂长连接造成连接数膨胀。
  */
-import { computed, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import { IconRefresh, IconPlus, IconCommand, IconThunderbolt, IconClockCircle, IconCheckCircle } from '@arco-design/web-vue/es/icon'
-import { taskApi } from '@/api'
+import { api, taskApi } from '@/api'
 import type { TaskView } from '@/api'
+import type { Agent } from '@/types'
 
+const route = useRoute()
 const router = useRouter()
 
 const loading = ref(false)
@@ -207,8 +228,77 @@ const form = reactive({
   maxSteps: 20,
   tokenBudget: 200000,
   timeoutSeconds: 1800,
-  outputFormat: ''
+  outputFormat: '',
+  agentId: undefined as string | undefined
 })
+
+/* ============ 关联智能体（T-M3-01）：自动推荐 + 手动可改 ============ */
+
+/** 可绑定的智能体（仅已上线/灰度中，与后端校验口径一致） */
+const bindableAgents = ref<Agent[]>([])
+const agentsLoading = ref(false)
+const recommending = ref(false)
+/** 自动推荐理由（展示在下拉下方提示行） */
+const recommendReason = ref('')
+/** 用户手动选定过智能体：后续自动推荐不再覆盖；主动清空后恢复自动推荐 */
+let userPickedAgent = false
+/** 当前值是自动推荐填入的：下次推荐无匹配时清掉，避免残留过期匹配 */
+let autoFilledAgent = false
+let recommendTimer: number | undefined
+let recommendSeq = 0
+
+async function loadBindableAgents() {
+  agentsLoading.value = true
+  try {
+    const all = await api.listAgents()
+    bindableAgents.value = all.filter(a => a.status === '已上线' || a.status === '灰度中')
+  } catch {
+    // 下拉加载失败不阻塞创建，仍可按平台通用规划执行
+  } finally {
+    agentsLoading.value = false
+  }
+}
+
+/** 手动改选：记录用户意图并清掉推荐提示 */
+function onAgentChange(val: unknown) {
+  recommendReason.value = ''
+  autoFilledAgent = false
+  userPickedAgent = val !== undefined && val !== null && val !== ''
+}
+
+/** 根据任务目标防抖自动推荐智能体（用户手动选定后不再触发覆盖） */
+function scheduleRecommend() {
+  recommendReason.value = ''
+  window.clearTimeout(recommendTimer)
+  if (!createVisible.value) return
+  const goal = form.goal.trim()
+  if (!goal || userPickedAgent) return
+  recommendTimer = window.setTimeout(() => { void autoRecommend(goal) }, 700)
+}
+
+async function autoRecommend(goal: string) {
+  if (userPickedAgent) return
+  const seq = ++recommendSeq
+  recommending.value = true
+  try {
+    const rec = await taskApi.recommendAgent(goal)
+    if (seq !== recommendSeq || userPickedAgent) return
+    if (rec && bindableAgents.value.some(a => a.id === rec.agentId)) {
+      form.agentId = rec.agentId
+      autoFilledAgent = true
+      recommendReason.value = rec.reason ? `已根据目标自动匹配：${rec.reason}` : '已根据目标自动匹配智能体'
+    } else if (autoFilledAgent) {
+      form.agentId = undefined
+      autoFilledAgent = false
+    }
+  } catch {
+    // 推荐失败不打扰用户，保持当前选择
+  } finally {
+    if (seq === recommendSeq) recommending.value = false
+  }
+}
+
+watch(() => form.goal, scheduleRecommend)
 
 /** 可选产物格式：与后端 DocumentExporter 支持的格式一致 */
 const outputFormatOptions = [
@@ -324,6 +414,7 @@ async function load() {
 
 function openCreate() {
   createVisible.value = true
+  if (!bindableAgents.value.length) void loadBindableAgents()
 }
 
 /** 新建任务：后端会同步完成规划，成功后跳详情页让用户确认计划 */
@@ -339,11 +430,16 @@ async function submitCreate() {
       maxSteps: form.maxSteps,
       tokenBudget: form.tokenBudget,
       timeoutSeconds: form.timeoutSeconds,
-      outputFormat: form.outputFormat || null
+      outputFormat: form.outputFormat || null,
+      agentId: form.agentId || null
     })
     Message.success('计划已生成，请确认后执行')
     createVisible.value = false
     form.goal = ''
+    form.agentId = undefined
+    recommendReason.value = ''
+    userPickedAgent = false
+    autoFilledAgent = false
     router.push({ name: 'task-detail', params: { id: view.id } })
   } catch (e) {
     Message.error((e as Error).message || '创建任务失败')
@@ -378,7 +474,22 @@ function planText(planStatus: string) {
   return '待确认'
 }
 
-onMounted(load)
+onMounted(async () => {
+  load()
+  await loadBindableAgents()
+  // 从智能体详情页「以此智能体发起任务」带入：确认智能体可绑定后预填并直接打开新建弹窗
+  const queryAgentId = typeof route.query.agentId === 'string' ? route.query.agentId : ''
+  if (queryAgentId) {
+    const target = bindableAgents.value.find(a => a.id === queryAgentId)
+    if (target) {
+      form.agentId = target.id
+      userPickedAgent = true
+      createVisible.value = true
+    }
+  }
+})
+
+onBeforeUnmount(() => window.clearTimeout(recommendTimer))
 </script>
 
 <style scoped>

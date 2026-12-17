@@ -10,6 +10,8 @@ import com.omnisynth.engine.ExecutionRepository;
 import com.omnisynth.engine.HitlGate;
 import com.omnisynth.knowledge.KnowledgeDtos;
 import com.omnisynth.knowledge.KnowledgeService;
+import com.omnisynth.mcp.McpDtos;
+import com.omnisynth.mcp.McpGatewayService;
 import com.omnisynth.model.ModelDtos;
 import com.omnisynth.model.ModelRouterService;
 import com.omnisynth.planner.tools.BuiltinTool;
@@ -95,6 +97,8 @@ public class TaskExecutor {
     private final org.springframework.core.task.TaskExecutor enginePool;
     /** 产物交付服务（T-M2-10）：统一交付命名与落点 */
     private final TaskArtifactService artifactService;
+    /** MCP 网关（T-M3-01）：执行智能体绑定的外部工具（「服务码.工具名」） */
+    private final McpGatewayService mcpGatewayService;
     /**
      * 「请停止」标记：任务 ID → 已请求停止。
      *
@@ -123,6 +127,7 @@ public class TaskExecutor {
                         AuditService auditService,
                         TaskEventPublisher eventPublisher,
                         TaskArtifactService artifactService,
+                        McpGatewayService mcpGatewayService,
                         @Qualifier("engineExecutor") org.springframework.core.task.TaskExecutor engineExecutor) {
         this.taskStore = taskStore;
         this.assembler = assembler;
@@ -136,6 +141,7 @@ public class TaskExecutor {
         this.auditService = auditService;
         this.eventPublisher = eventPublisher;
         this.artifactService = artifactService;
+        this.mcpGatewayService = mcpGatewayService;
         this.enginePool = engineExecutor;
     }
 
@@ -754,12 +760,41 @@ public class TaskExecutor {
         if (toolName == null || toolName.isBlank()) {
             throw ToolException.fatal("工具步骤缺少 toolName");
         }
+        // MCP 工具（T-M3-01）：工具名形如「服务码.工具名」且不在内置注册表内时，走 MCP 网关调用
+        if (toolName.indexOf('.') > 0 && toolRegistry.get(toolName).isEmpty()) {
+            return invokeMcp(step, outputs);
+        }
         // 代码执行类工具需要沙箱：执行前按需分配一次，分配失败由工具给出明确失败原因
         ensureSandbox(ctx, toolName);
         BuiltinTool tool = toolRegistry.require(toolName);
         Map<String, Object> args = resolveArgs(step, outputs);
         ToolContext toolCtx = ctx.toToolContext(step.stepId());
         return tool.invoke(toolCtx, args);
+    }
+
+    /**
+     * MCP 工具调用（T-M3-01）：把「服务码.工具名」拆成服务码与工具名，经网关执行。
+     *
+     * <p>参数来自计划里的 toolArgs（已做 $prev 占位替换）；
+     * 调用失败属于确定性错误，直接 fatal 不重试，让用户看到明确原因。</p>
+     */
+    private ToolResult invokeMcp(TaskPlan.PlanStep step, Map<String, String> outputs) {
+        String ref = step.toolName();
+        int dot = ref.indexOf('.');
+        String serviceRef = ref.substring(0, dot);
+        String toolName = ref.substring(dot + 1);
+        Map<String, Object> args = resolveArgs(step, outputs);
+        McpDtos.InvokeResult result;
+        try {
+            result = mcpGatewayService.invokeByRef(serviceRef, toolName, args);
+        } catch (Exception e) {
+            // 服务/工具不存在、已停用等确定性错误：转成步骤级 fatal，让用户看到明确原因
+            throw ToolException.fatal("MCP 工具 " + ref + " 调用失败：" + e.getMessage());
+        }
+        if (!result.ok()) {
+            throw ToolException.fatal("MCP 工具 " + ref + " 调用失败：" + result.error());
+        }
+        return ToolResult.text("已调用 MCP 工具 " + ref + "：" + AgentBindingService.resultText(result));
     }
 
     /**

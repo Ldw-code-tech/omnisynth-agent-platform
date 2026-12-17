@@ -2363,6 +2363,10 @@ export interface TaskView {
   workspaceId?: string | null
   /** 新建任务时选定的产物输出格式（md/txt/json/html/docx/xlsx/pptx/pdf，空为默认 Markdown） */
   outputFormat?: string | null
+  /** 绑定的智能体 ID（空表示平台通用规划） */
+  agentId?: string | null
+  /** 绑定智能体的名称（后端回填，供展示） */
+  agentName?: string | null
   parentExecutionId?: string | null
   branchFromSeq: number
   usedTokens: number
@@ -2389,6 +2393,15 @@ export interface CreateTaskRequest {
   timeoutSeconds?: number | null
   /** 产物输出格式（md/txt/json/html/docx/xlsx/pptx/pdf，为空由工具默认 Markdown） */
   outputFormat?: string | null
+  /** 绑定的智能体 ID（仅已上线/灰度中可绑定，空表示平台通用规划） */
+  agentId?: string | null
+}
+
+/** 智能体自动推荐结果：无匹配时接口返回 null */
+export interface AgentRecommendView {
+  agentId: string
+  agentName: string
+  reason?: string | null
 }
 
 /** 计划干预请求：UPDATE 改步骤 / REORDER 调顺序 / CONFIRM 确认 */
@@ -2413,6 +2426,11 @@ export const taskApi = {
   /** 新建任务：创建后立即自动规划，返回带计划的视图 */
   create(body: CreateTaskRequest) {
     return request<TaskView>('/v1/tasks', { method: 'POST', body })
+  },
+
+  /** 智能体自动推荐：根据任务目标从已上线/灰度中智能体里挑最匹配的一个（无匹配返回 null） */
+  recommendAgent(goal: string) {
+    return request<AgentRecommendView | null>(`/v1/tasks/recommend-agent?goal=${encodeURIComponent(goal)}`)
   },
 
   /** 重新生成计划（会让计划回到 DRAFT，必须重新确认） */

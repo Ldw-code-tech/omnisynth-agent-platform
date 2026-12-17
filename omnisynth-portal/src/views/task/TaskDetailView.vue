@@ -11,6 +11,14 @@
             <span class="chip" :class="planClass(task?.planStatus)">{{ planText(task?.planStatus) }}</span>
             <span v-if="streamState === 'open'" class="chip primary live">● 实时</span>
             <span v-else-if="streamState === 'closed'" class="chip">已结束</span>
+            <span
+              v-if="task?.agentId"
+              class="chip agent-chip"
+              title="查看关联智能体详情"
+              @click="openAgent(task.agentId)"
+            >
+              关联智能体：{{ task.agentName || task.agentId }}
+            </span>
             <span class="mono">{{ task?.id }}</span>
           </p>
         </div>
@@ -248,6 +256,11 @@ const taskId = computed(() => String(route.params.id || ''))
 const task = ref<TaskView | null>(null)
 const loading = ref(false)
 const acting = ref(false)
+
+/** 跳转关联智能体详情（T-M3-01）：任务绑定了智能体时头部 chip 可点击 */
+function openAgent(agentId: string) {
+  router.push({ name: 'agent-detail', params: { id: agentId } })
+}
 
 /** 产物大小格式化（T-M2-10）：B / KB / MB，便于用户判断产物体量 */
 function formatSize(bytes?: number | null) {
@@ -797,6 +810,8 @@ onBeforeUnmount(disconnect)
 .chip.warning { background: rgba(255, 125, 0, .12); color: #d06600; }
 .chip.primary { background: rgba(22, 93, 255, .12); color: #165dff; }
 .chip.live { animation: pulse 1.6s infinite; }
+.chip.agent-chip { cursor: pointer; background: rgba(22, 93, 255, .08); color: #165dff; }
+.chip.agent-chip:hover { background: rgba(22, 93, 255, .16); }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
 
 @media (max-width: 1200px) {

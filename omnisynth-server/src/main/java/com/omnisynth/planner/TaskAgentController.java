@@ -56,6 +56,8 @@ public class TaskAgentController {
     private final TaskRerunService rerunService;
     /** 任务分支（T-M2-12）：派生分支并继承记忆与工作空间 */
     private final TaskBranchService branchService;
+    /** 智能体绑定（T-M3-01）：创建时校验绑定资格，并承担智能体自动推荐 */
+    private final AgentBindingService bindingService;
 
     public TaskAgentController(TaskStore taskStore,
                                TaskViewAssembler assembler,
@@ -69,7 +71,8 @@ public class TaskAgentController {
                                HitlTaskRepository hitlTaskRepository,
                                TaskArtifactService artifactService,
                                TaskRerunService rerunService,
-                               TaskBranchService branchService) {
+                               TaskBranchService branchService,
+                               AgentBindingService bindingService) {
         this.taskStore = taskStore;
         this.assembler = assembler;
         this.plannerService = plannerService;
@@ -83,6 +86,7 @@ public class TaskAgentController {
         this.artifactService = artifactService;
         this.rerunService = rerunService;
         this.branchService = branchService;
+        this.bindingService = bindingService;
     }
 
     /**
@@ -117,15 +121,40 @@ public class TaskAgentController {
             }
         }
 
+        // 绑定智能体（T-M3-01）：仅已上线/灰度中的智能体可绑定；规划与执行会注入其角色/知识库/工具
+        com.omnisynth.agent.AgentEntity agent = bindingService.requireBindable(request.agentId());
+
+        // 模型偏好：任务未指定模型时，用智能体配置的模型兜底
+        String modelRef = request.modelRef();
+        if ((modelRef == null || modelRef.isBlank()) && agent != null
+                && agent.getModelId() != null && !agent.getModelId().isBlank()) {
+            modelRef = agent.getModelId();
+        }
+
         ExecutionEntity task = taskStore.create(request.goal().strip(), budget, workspaceId,
-                request.modelRef(), outputFormat);
+                modelRef, outputFormat, agent == null ? null : agent.getId());
         auditService.success("创建任务", task.getId(), "任务",
                 "目标：" + TaskStore.titleOf(request.goal()) + " · 控制闸："
                         + budget.maxSteps() + " 步 / " + budget.tokenBudget() + " token / "
-                        + budget.timeoutSeconds() + " 秒");
+                        + budget.timeoutSeconds() + " 秒"
+                        + (agent == null ? "" : " · 绑定智能体：" + agent.getName()));
         // 立即规划：用户创建后马上能看到计划预览（规划失败会抛错，任务骨架保留可重试）
-        plannerService.plan(task, request.modelRef());
+        plannerService.plan(task, modelRef);
         return ApiResult.ok(assembler.toView(taskStore.require(task.getId())));
+    }
+
+    /**
+     * 智能体自动推荐（T-M3-01）：根据任务目标从已上线/灰度中智能体里挑最匹配的一个。
+     *
+     * <p>前端在新建任务弹窗里防抖调用并预填（用户可清除或改选）；
+     * 没有合适的智能体时返回 null，不阻塞创建流程。</p>
+     */
+    @GetMapping("/recommend-agent")
+    public ApiResult<TaskDtos.AgentRecommendView> recommendAgent(@RequestParam("goal") String goal) {
+        if (goal == null || goal.isBlank()) {
+            return ApiResult.ok(null);
+        }
+        return ApiResult.ok(bindingService.recommend(goal.strip()).orElse(null));
     }
 
     /** 任务详情：主记录 + 计划 + 步骤执行态 */

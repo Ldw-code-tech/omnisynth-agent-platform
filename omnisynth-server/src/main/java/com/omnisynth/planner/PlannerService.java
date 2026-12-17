@@ -3,6 +3,7 @@ package com.omnisynth.planner;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.omnisynth.agent.AgentEntity;
 import com.omnisynth.audit.AuditService;
 import com.omnisynth.common.BizException;
 import com.omnisynth.engine.ExecutionEntity;
@@ -71,16 +72,21 @@ public class PlannerService {
     /** 知识库清单来源：规划 knowledge 步骤时必须能给出真实可用的知识库 ID */
     private final KnowledgeService knowledgeService;
 
+    /** 智能体绑定服务：解析任务绑定的智能体配置（角色/知识库/MCP 工具）注入规划（T-M3-01） */
+    private final AgentBindingService bindingService;
+
     public PlannerService(TaskStore taskStore,
                           ModelRouterService modelRouterService,
                           ObjectMapper objectMapper,
                           AuditService auditService,
-                          KnowledgeService knowledgeService) {
+                          KnowledgeService knowledgeService,
+                          AgentBindingService bindingService) {
         this.taskStore = taskStore;
         this.modelRouterService = modelRouterService;
         this.objectMapper = objectMapper;
         this.auditService = auditService;
         this.knowledgeService = knowledgeService;
+        this.bindingService = bindingService;
     }
 
     /**
@@ -101,14 +107,33 @@ public class PlannerService {
         // 规划步数上限 = min(控制闸最大步数, 规划器硬上限)，保证计划不会一出生就越界
         int stepLimit = Math.min(budget.maxSteps(), MAX_PLAN_STEPS);
 
-        // 知识库清单：knowledge 步骤必须带上真实知识库 ID，否则执行期必然失败降级
+        // 绑定智能体（T-M3-01）：注入角色定位、绑定知识库与已上架 MCP 工具，让规划贴合智能体定位
+        AgentEntity agent = bindingService.loadAgent(task.getAgentId());
+        Map<String, String> mcpTools = bindingService.toToolMap(bindingService.mcpToolsFor(agent));
+
+        // 知识库清单：knowledge 步骤必须带上真实知识库 ID，否则执行期必然失败降级。
+        // 智能体绑定了知识库时收窄到绑定清单（绑定库在库里已下线的条目自动剔除）
         List<KnowledgeDtos.KbView> kbs = knowledgeService.list();
+        List<String> boundKbs = bindingService.knowledgeIds(agent);
+        if (!boundKbs.isEmpty()) {
+            List<KnowledgeDtos.KbView> filtered = kbs.stream()
+                    .filter(kb -> boundKbs.contains(kb.id()))
+                    .toList();
+            if (!filtered.isEmpty()) {
+                kbs = filtered;
+            }
+        }
+
+        // 模型偏好：任务未指定模型时，用智能体配置的模型兜底
+        String effectiveModel = (modelRef == null || modelRef.isBlank())
+                && agent != null && agent.getModelId() != null && !agent.getModelId().isBlank()
+                ? agent.getModelId() : modelRef;
 
         // 输出预算要覆盖推理模型的思考链：思考内容同样计入 max_tokens，
         // 预算不足会让 JSON 计划被截断，表现为「模型未输出可执行的结构化步骤计划」
         ModelDtos.ChatResult result = modelRouterService.chat(
-                modelRef,
-                systemPrompt(stepLimit, kbs, taskStore.outputFormat(task)),
+                effectiveModel,
+                systemPrompt(stepLimit, kbs, taskStore.outputFormat(task), agent, mcpTools),
                 userPrompt(task.getGoal(), taskStore.outputFormat(task)),
                 List.of(), 0, 0.2, 8000);
 
@@ -116,7 +141,8 @@ public class PlannerService {
         long tokens = result.usage() == null ? 0 : result.usage().totalTokens();
         taskStore.addTokens(task, tokens);
 
-        TaskPlan plan = parsePlan(task.getGoal(), result.content(), stepLimit);
+        TaskPlan plan = parsePlan(task.getGoal(), result.content(), stepLimit,
+                mcpTools.keySet(), kbs.stream().map(KnowledgeDtos.KbView::id).toList());
         if (plan == null) {
             // 验收口径：非结构化输出不降级入库，直接报错并把模型原文摘要回给用户
             String raw = result.content() == null ? "" : result.content().strip();
@@ -140,8 +166,9 @@ public class PlannerService {
      * 提示词
      * ============================================================ */
 
-    /** 系统提示词：约束输出 JSON 结构、工具白名单、依赖规则与风险标记 */
-    private String systemPrompt(int stepLimit, List<KnowledgeDtos.KbView> kbs, String outputFormat) {
+    /** 系统提示词：约束输出 JSON 结构、工具白名单、依赖规则与风险标记；绑定智能体时追加角色定位与 MCP 工具 */
+    private String systemPrompt(int stepLimit, List<KnowledgeDtos.KbView> kbs, String outputFormat,
+                                AgentEntity agent, Map<String, String> mcpTools) {
         String formatRule = "";
         if (outputFormat != null && !outputFormat.isBlank()) {
             String ext = com.omnisynth.document.DocumentExporter.extensionOf(outputFormat);
@@ -153,6 +180,8 @@ public class PlannerService {
         }
         StringBuilder tools = new StringBuilder();
         BUILTIN_TOOLS.forEach((name, desc) -> tools.append("- ").append(name).append("：").append(desc).append('\n'));
+        mcpTools.forEach((ref, desc) -> tools.append("- ").append(ref).append("（智能体绑定的外部工具）：")
+                .append(desc == null || desc.isEmpty() ? "按工具名理解用途" : desc).append('\n'));
         StringBuilder knowledge = new StringBuilder();
         if (kbs == null || kbs.isEmpty()) {
             knowledge.append("（当前没有可用知识库，禁止规划 knowledge 步骤，改用 model 步骤）");
@@ -160,6 +189,36 @@ public class PlannerService {
             for (KnowledgeDtos.KbView kb : kbs) {
                 knowledge.append("- ").append(kb.id()).append("：").append(kb.name()).append('\n');
             }
+        }
+        // 绑定智能体注入段（T-M3-01）：角色定位 + 绑定知识库范围 + 偏好模型 + 高风险确认规则
+        String agentRule = "";
+        if (agent != null) {
+            StringBuilder block = new StringBuilder("\n本任务绑定了平台智能体，计划要围绕它的定位来拆解：\n")
+                    .append("名称：").append(agent.getName())
+                    .append("（形态：").append(agent.getForm() == null ? "" : agent.getForm()).append("）\n");
+            if (agent.getDescription() != null && !agent.getDescription().isBlank()) {
+                block.append("简介：").append(agent.getDescription().strip()).append('\n');
+            }
+            List<String> caps = bindingService.capabilities(agent);
+            if (!caps.isEmpty()) {
+                block.append("能力清单：").append(String.join("、", caps)).append('\n');
+            }
+            String snippet = bindingService.promptSnippet(agent);
+            if (!snippet.isEmpty()) {
+                block.append("角色提示词要点：").append(snippet).append('\n');
+            }
+            block.append("拆解步骤时优先利用上述定位与能力；");
+            if (!bindingService.knowledgeIds(agent).isEmpty() && kbs != null && !kbs.isEmpty()) {
+                block.append("知识检索优先使用下面列出的知识库（即智能体绑定的范围）；");
+            }
+            if (agent.getModelId() != null && !agent.getModelId().isBlank()) {
+                block.append("model 步骤的 modelRef 统一填「").append(agent.getModelId()).append("」；");
+            }
+            if (agent.isHitl()) {
+                block.append("该智能体要求人工确认：凡对外发送消息、写入文件、调用带点的 MCP 外部工具的步骤 risky 必须为 true；");
+            }
+            block.append("工具步骤引用带点的 MCP 工具时，toolArgs 直接给该工具的真实入参对象。");
+            agentRule = block.toString();
         }
         return """
                 你是任务规划器。请把用户的目标拆解为可执行的步骤计划，严格只输出 JSON，不要任何解释文字。
@@ -204,8 +263,8 @@ public class PlannerService {
                    与原步骤类型不同、且能产出等效成果；确定不需要降级时可省略 fallback。
                 9. stepType=knowledge 时，必须把下面可用知识库中的真实 ID 填进 toolArgs.knowledgeIds，
                    禁止编造 ID；列出的是唯一可用清单：
-                %s%s
-                """.formatted(stepLimit, tools.toString().strip(), knowledge.toString().strip(), formatRule);
+                %s%s%s
+                """.formatted(stepLimit, tools.toString().strip(), knowledge.toString().strip(), formatRule, agentRule);
     }
 
     /** 用户提示词：目标 + 产物输出格式约束 */
@@ -227,7 +286,8 @@ public class PlannerService {
      *
      * @return 合规计划；无法解析或校验不通过返回 null（由调用方按失败处理，不入库）
      */
-    TaskPlan parsePlan(String goal, String content, int stepLimit) {
+    TaskPlan parsePlan(String goal, String content, int stepLimit,
+                       Set<String> mcpToolRefs, List<String> allowedKbIds) {
         if (content == null || content.isBlank()) {
             return null;
         }
@@ -269,14 +329,16 @@ public class PlannerService {
             String toolName = node.path("toolName").asText("").strip();
             Map<String, Object> toolArgs = toArgs(node.path("toolArgs"));
             if (TaskPlan.PlanStep.TYPE_TOOL.equals(stepType)) {
-                // 工具白名单：模型编造的工具名一律不认，降级为模型生成，避免执行期必然失败
-                if (!BUILTIN_TOOLS.containsKey(toolName)) {
+                // 工具白名单：内置工具 + 智能体绑定的 MCP 引用（带点），其余一律不认并降级为模型生成
+                boolean mcpTool = mcpToolRefs != null && mcpToolRefs.contains(toolName);
+                if (!BUILTIN_TOOLS.containsKey(toolName) && !mcpTool) {
                     log.debug("规划步骤引用了未注册工具 {}，已降级为模型生成步骤：stepId={}", toolName, stepId);
                     stepType = TaskPlan.PlanStep.TYPE_MODEL;
                     toolName = null;
-                } else if (!hasUsableToolArgs(toolName, toolArgs)) {
+                } else if (!mcpTool && !hasUsableToolArgs(toolName, toolArgs)) {
                     // 模型只给出「自然语言描述」而非可执行入参时，工具调用必然失败；
-                    // 与其执行期报错并把任务拖进人工介入，不如提前降级为模型生成步骤
+                    // 与其执行期报错并把任务拖进人工介入，不如提前降级为模型生成步骤。
+                    // MCP 工具入参结构由外部服务定义，这里不做白名单校验，直接放行
                     log.info("规划步骤 {} 的工具入参不可执行（工具 {}），已降级为模型生成步骤", stepId, toolName);
                     stepType = TaskPlan.PlanStep.TYPE_MODEL;
                     toolName = null;
@@ -303,9 +365,9 @@ public class PlannerService {
                 knowledgeIds = argsStringList(toolArgs.get("knowledgeIds"));
             }
             if (TaskPlan.PlanStep.TYPE_KNOWLEDGE.equals(stepType)) {
-                // 知识库 ID 兜底：模型给出的 ID 必须真实存在，否则执行期检索必然失败；
-                // 缺省或伪造时退回当前可用知识库的第一个，保证这一步真的能检索到内容
-                knowledgeIds = usableKnowledgeIds(knowledgeIds);
+                // 知识库 ID 兜底：模型给出的 ID 必须真实存在且在允许清单内，否则执行期检索必然失败；
+                // 缺省或伪造时退回允许清单的第一个，保证这一步真的能检索到内容
+                knowledgeIds = usableKnowledgeIds(knowledgeIds, allowedKbIds);
                 if (knowledgeIds.isEmpty()) {
                     log.info("规划步骤 {} 需要知识库但当前无可用知识库，已降级为模型生成步骤", stepId);
                     stepType = TaskPlan.PlanStep.TYPE_MODEL;
@@ -335,7 +397,7 @@ public class PlannerService {
                     node.path("phase").asText(""),
                     node.path("risky").asBoolean(false) || isDeliverRisky(stepType),
                     clampRetries(node.path("retries").asInt(2)),
-                    parseFallback(node.path("fallback"), stepType)));
+                    parseFallback(node.path("fallback"), stepType, mcpToolRefs)));
         }
         if (steps.isEmpty()) {
             return null;
@@ -353,7 +415,7 @@ public class PlannerService {
      * <p>刻意不为工具步骤自动生成降级：自动降级容易产出语义不符的结果，
      * 宁可让执行器走「转人工介入」这条更安全的路径。</p>
      */
-    private TaskPlan.Fallback parseFallback(JsonNode node, String stepType) {
+    private TaskPlan.Fallback parseFallback(JsonNode node, String stepType, Set<String> mcpToolRefs) {
         if (node == null || node.isMissingNode() || node.isNull() || !node.isObject()) {
             return null;
         }
@@ -366,7 +428,9 @@ public class PlannerService {
             return null;
         }
         String toolName = TaskPlan.PlanStep.TYPE_TOOL.equals(type) ? node.path("toolName").asText("").strip() : null;
-        if (TaskPlan.PlanStep.TYPE_TOOL.equals(type) && !BUILTIN_TOOLS.containsKey(toolName)) {
+        if (TaskPlan.PlanStep.TYPE_TOOL.equals(type)
+                && !BUILTIN_TOOLS.containsKey(toolName)
+                && (mcpToolRefs == null || !mcpToolRefs.contains(toolName))) {
             return null;
         }
         List<String> kbIds = TaskPlan.PlanStep.TYPE_KNOWLEDGE.equals(type) ? toStringList(node.path("knowledgeIds")) : List.of();
@@ -454,12 +518,19 @@ public class PlannerService {
      * <p>knowledge 步骤没有知识库 ID 时执行期只会报「未配置 knowledgeIds」并降级，
      * 静默丢掉整条检索链路，因此这里必须保证落库的计划一定带可用 ID。</p>
      */
-    private List<String> usableKnowledgeIds(List<String> candidate) {
+    /** 知识库 ID 校验：必须真实存在且在允许清单内（绑定智能体时允许清单即绑定范围） */
+    private List<String> usableKnowledgeIds(List<String> candidate, List<String> allowed) {
         List<KnowledgeDtos.KbView> all = knowledgeService.list();
         if (all == null || all.isEmpty()) {
             return List.of();
         }
         List<String> existing = all.stream().map(KnowledgeDtos.KbView::id).toList();
+        if (allowed != null && !allowed.isEmpty()) {
+            existing = allowed.stream().filter(existing::contains).toList();
+        }
+        if (existing.isEmpty()) {
+            return List.of();
+        }
         List<String> hits = candidate == null ? List.of()
                 : candidate.stream().filter(existing::contains).toList();
         return hits.isEmpty() ? List.of(existing.get(0)) : hits;

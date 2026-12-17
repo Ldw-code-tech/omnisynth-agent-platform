@@ -65,6 +65,9 @@
           <a-button @click="router.push(`/create/workbench/${agent.id}`)">
             <template #icon><icon-experiment /></template>进入工作台
           </a-button>
+          <a-button :disabled="!bindable" @click="startTask">
+            <template #icon><icon-command /></template>以此智能体发起任务
+          </a-button>
           <a-button type="primary" @click="focusTrial">
             <template #icon><icon-play-arrow /></template>在线试用
           </a-button>
@@ -279,7 +282,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import {
-  IconArrowLeft, IconCheckCircle, IconExperiment, IconLock, IconMessage,
+  IconArrowLeft, IconCheckCircle, IconCommand, IconExperiment, IconLock, IconMessage,
   IconPlayArrow, IconRobot, IconSafe, IconSend, IconSettings, IconStar, IconStarFill, IconUser
 } from '@arco-design/web-vue/es/icon'
 import type { Agent, AgentForm } from '@/types'
@@ -302,6 +305,19 @@ const tab = ref('overview')
 
 /** 订阅态由本地收藏库驱动，与广场页共用同一份数据 */
 const favorite = computed(() => !!agent.value && favorites.value.includes(agent.value.id))
+
+/** 仅已上线/灰度中的智能体可绑定任务（与后端校验口径一致） */
+const bindable = computed(() => {
+  const s = agent.value?.status
+  return s === '已上线' || s === '灰度中'
+})
+
+/** 以此智能体发起任务：带智能体 ID 跳转单智能体执行页，自动预填并打开新建弹窗 */
+function startTask() {
+  const a = agent.value
+  if (!a || !bindable.value) return
+  router.push({ path: '/tasks', query: { agentId: a.id } })
+}
 
 /** 右侧试用卡片根节点：用于「在线试用」按钮滚动定位与聚焦 */
 const trialPanel = ref<HTMLElement | null>(null)

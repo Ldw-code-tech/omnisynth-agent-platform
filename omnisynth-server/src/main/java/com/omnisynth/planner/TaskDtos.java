@@ -28,6 +28,7 @@ public final class TaskDtos {
      * @param tokenBudget  Token 预算（控制闸，为空取默认 200000）
      * @param timeoutSeconds 超时秒数（控制闸，为空取默认 1800）
      * @param outputFormat   产物输出格式（md/txt/json/html/docx/xlsx/pptx/pdf，为空由工具默认 Markdown）
+     * @param agentId        绑定的智能体 ID（为空表示平台通用规划；仅已上线/灰度中可绑定）
      */
     public record CreateTaskRequest(String goal,
                                     String workspaceId,
@@ -35,7 +36,12 @@ public final class TaskDtos {
                                     Integer maxSteps,
                                     Long tokenBudget,
                                     Integer timeoutSeconds,
-                                    String outputFormat) {
+                                    String outputFormat,
+                                    String agentId) {
+    }
+
+    /** 智能体自动推荐结果（agentId 为空表示没有匹配到合适的智能体） */
+    public record AgentRecommendView(String agentId, String agentName, String reason) {
     }
 
     /**
@@ -141,6 +147,8 @@ public final class TaskDtos {
                            boolean taskMode,
                            String workspaceId,
                            String outputFormat,
+                           String agentId,
+                           String agentName,
                            String parentExecutionId,
                            int branchFromSeq,
                            long usedTokens,
