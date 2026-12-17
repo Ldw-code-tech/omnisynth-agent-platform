@@ -1274,7 +1274,7 @@ export default { name: 'AgentChatPanel' }
                     <PlusOutlined />
                   </button>
                   <template #content>
-                    <a-menu class="attach-menu" @select="(key: string | number) => onAttachMenu(String(key))">
+                    <a-menu class="attach-menu" @menu-item-click="(key: string) => onAttachMenu(key)">
                       <a-menu-item key="file">
                         <PaperClipOutlined /> 上传文件
                       </a-menu-item>
@@ -1307,8 +1307,8 @@ export default { name: 'AgentChatPanel' }
                   <DownOutlined class="model-pick-caret" />
                 </button>
                 <template #content>
-                  <!-- a-menu 的选中事件是 @select，参数即菜单项 key -->
-                  <a-menu class="model-menu" @select="(key: string | number) => onModelSelect(String(key))">
+                  <!-- Arco Menu 的选中事件为 menu-item-click，首参即菜单项 key -->
+                  <a-menu class="model-menu" @menu-item-click="(key: string) => onModelSelect(key)">
                     <a-menu-item key="">
                       <span class="model-opt">默认模型</span>
                       <span v-if="!selectedModel" class="model-opt-cur">✓</span>
