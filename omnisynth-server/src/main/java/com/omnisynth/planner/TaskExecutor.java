@@ -3,6 +3,7 @@ package com.omnisynth.planner;
 import com.omnisynth.audit.AuditService;
 import com.omnisynth.common.ActorContext;
 import com.omnisynth.common.BizException;
+import com.omnisynth.document.DocumentExporter;
 import com.omnisynth.engine.ExecutionEntity;
 import com.omnisynth.engine.ExecutionNodeEntity;
 import com.omnisynth.engine.ExecutionRepository;
@@ -268,7 +269,8 @@ public class TaskExecutor {
         // 执行上下文簿：步骤输出按 stepId 存档，供依赖引用与占位符替换
         Map<String, String> outputs = new LinkedHashMap<>();
         // 工具运行上下文：沙箱按需分配，只分配一次
-        MutableContext ctx = new MutableContext(taskId, task.getWorkspaceId(), outputs);
+        MutableContext ctx = new MutableContext(taskId, task.getWorkspaceId(), outputs,
+                DocumentExporter.normalize(taskStore.outputFormat(task)));
         String failReason = null;
 
         // 恢复历史输出：断点续跑时下游步骤仍能引用已成功步骤的结果
@@ -778,13 +780,21 @@ public class TaskExecutor {
             return ToolResult.text("交付步骤没有可归档的内容，已跳过落盘");
         }
         ExecutionEntity task = taskStore.require(ctx.taskId);
+        String contentFormat = step.toolArgs() == null ? ""
+                : String.valueOf(step.toolArgs().getOrDefault("contentFormat", ""));
+        // 未显式指定交付格式时沿用任务选定的产物格式
+        if (contentFormat == null || contentFormat.isBlank()) {
+            contentFormat = ctx.outputFormat;
+        }
         TaskDtos.DeliverRequest request = new TaskDtos.DeliverRequest(
                 step.toolArgs() == null ? null : String.valueOf(step.toolArgs().getOrDefault("fileName", "")),
                 content,
-                step.toolArgs() == null ? null : String.valueOf(step.toolArgs().getOrDefault("contentFormat", "")));
+                contentFormat);
         TaskDtos.ArtifactView artifact = artifactService.deliver(task, request);
+        String normalized = DocumentExporter.normalize(contentFormat);
+        String mime = normalized.isEmpty() ? "text/markdown" : DocumentExporter.mimeOf(normalized);
         return new ToolResult("已交付产物：" + artifact.fileName() + "（" + content.length() + " 字）",
-                List.of(new ToolResult.Artifact(artifact.fileName(), artifact.path(), artifact.size(), "text/markdown")),
+                List.of(new ToolResult.Artifact(artifact.fileName(), artifact.path(), artifact.size(), mime)),
                 Map.of("delivered", artifact.path()));
     }
 
@@ -962,17 +972,21 @@ public class TaskExecutor {
         private final Map<String, String> outputs;
         /** 沙箱 ID：按需分配后回填 */
         private String sandboxId;
+        /** 任务选定的产物输出格式（已规范化，空表示未指定） */
+        private final String outputFormat;
 
-        MutableContext(String taskId, String workspaceId, Map<String, String> outputs) {
+        MutableContext(String taskId, String workspaceId, Map<String, String> outputs, String outputFormat) {
             this.taskId = taskId;
             this.workspaceId = workspaceId;
             this.outputs = outputs;
+            this.outputFormat = outputFormat == null ? "" : outputFormat;
         }
 
-        /** 转成工具契约上下文：变量表只放「上一步结果」，工具可按需取用 */
+        /** 转成工具契约上下文：变量表放「上一步结果」与任务产物格式，工具可按需取用 */
         ToolContext toToolContext(String stepId) {
             Map<String, Object> variables = new LinkedHashMap<>();
             variables.put("prevOutput", lastValue());
+            variables.put("outputFormat", outputFormat);
             return new ToolContext(taskId, workspaceId, sandboxId, stepId, variables);
         }
 

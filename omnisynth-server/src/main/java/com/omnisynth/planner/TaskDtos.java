@@ -27,13 +27,15 @@ public final class TaskDtos {
      * @param maxSteps     最大步数（控制闸，为空取默认 20）
      * @param tokenBudget  Token 预算（控制闸，为空取默认 200000）
      * @param timeoutSeconds 超时秒数（控制闸，为空取默认 1800）
+     * @param outputFormat   产物输出格式（md/txt/json/html/docx/xlsx/pptx/pdf，为空由工具默认 Markdown）
      */
     public record CreateTaskRequest(String goal,
                                     String workspaceId,
                                     String modelRef,
                                     Integer maxSteps,
                                     Long tokenBudget,
-                                    Integer timeoutSeconds) {
+                                    Integer timeoutSeconds,
+                                    String outputFormat) {
     }
 
     /**
@@ -138,6 +140,7 @@ public final class TaskDtos {
                            int finishedSteps,
                            boolean taskMode,
                            String workspaceId,
+                           String outputFormat,
                            String parentExecutionId,
                            int branchFromSeq,
                            long usedTokens,

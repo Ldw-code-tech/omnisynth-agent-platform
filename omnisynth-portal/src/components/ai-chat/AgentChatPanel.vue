@@ -444,9 +444,14 @@ function allowedByServer(file: File): boolean {
   return !blocked && (image || audio || doc)
 }
 
-/** 纯文本类文件可在前端直接读取，避免为一次上传多走一趟网络 */
+/** 可直接抽取正文的文件：文本类前端读取，Office / PDF 由服务端解析 */
 function isPlainText(file: File): boolean {
   return /\.(txt|md|markdown|csv|tsv|json|yml|yaml|log|xml|html?|sql|properties|ini|conf)$/i.test(file.name)
+}
+
+/** 服务端可解析正文的文档（pdf / docx / xlsx / pptx），与文本类走同一抽取通道 */
+function isExtractableDoc(file: File): boolean {
+  return isPlainText(file) || /\.(pdf|docx|xlsx|pptx)$/i.test(file.name)
 }
 
 /** 文件转内容片段：图片走视觉通道，音频走语音识别，其余走文件抽取 */
@@ -698,12 +703,12 @@ async function sendExternal(question: string, files: File[]) {
 /** 平台会话模式：附件先入上下文，再走 SSE 流式对话 */
 async function sendToSession(question: string, rawText: string, files: File[]) {
   const sid = await ensureSession(rawText || files[0]?.name || '附件对话')
-  // 文本类文件仍走「抽取全文作为独立消息」的通道（便于模型引用原文）；
+  // 文本类与 pdf/docx/xlsx/pptx 走「抽取全文作为独立消息」的通道（便于模型引用原文）；
   // 图片与语音走多模态 parts 通道
   const parts: ChatContentPart[] = []
   for (const file of files) {
     const part = fileToPart(file)
-    if (part.type === 'file' && isPlainText(file)) {
+    if (part.type === 'file' && isExtractableDoc(file)) {
       try {
         const entity = await api.uploadChatAttachment(sid, file)
         messages.value.push(entity)

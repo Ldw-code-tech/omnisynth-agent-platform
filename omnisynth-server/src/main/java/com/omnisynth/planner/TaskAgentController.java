@@ -107,7 +107,18 @@ public class TaskAgentController {
             workspaceService.detail(workspaceId);
         }
 
-        ExecutionEntity task = taskStore.create(request.goal().strip(), budget, workspaceId, request.modelRef());
+        // 产物输出格式：为空表示由工具自行决定（默认 Markdown），非法格式直接拒绝
+        String outputFormat = "";
+        if (request.outputFormat() != null && !request.outputFormat().isBlank()) {
+            outputFormat = com.omnisynth.document.DocumentExporter.normalize(request.outputFormat());
+            if (outputFormat.isEmpty()) {
+                throw BizException.badRequest("不支持的产物格式：" + request.outputFormat()
+                        + "（支持 md / txt / json / html / docx / xlsx / pptx / pdf）");
+            }
+        }
+
+        ExecutionEntity task = taskStore.create(request.goal().strip(), budget, workspaceId,
+                request.modelRef(), outputFormat);
         auditService.success("创建任务", task.getId(), "任务",
                 "目标：" + TaskStore.titleOf(request.goal()) + " · 控制闸："
                         + budget.maxSteps() + " 步 / " + budget.tokenBudget() + " token / "

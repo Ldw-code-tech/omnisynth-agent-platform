@@ -3,6 +3,7 @@ package com.omnisynth.planner;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.omnisynth.audit.AuditService;
 import com.omnisynth.common.BizException;
+import com.omnisynth.document.DocumentExporter;
 import com.omnisynth.engine.ExecutionEntity;
 import com.omnisynth.engine.ExecutionNodeEntity;
 import com.omnisynth.planner.tools.ToolResult;
@@ -139,7 +140,19 @@ public class TaskArtifactService {
             throw BizException.conflict("没有可交付的内容：请先执行任务，或显式提供交付内容");
         }
         String requested = request == null || request.fileName() == null ? "" : request.fileName().strip();
-        String fileName = standardName(task, requested, request == null ? null : request.contentFormat());
+        // 目标格式：显式 contentFormat 优先，其次沿用新建任务时选定的产物格式；
+        // 两者都未指定时保持原行为（沿用请求后缀，默认 .md，按纯文本落盘）
+        String explicit = request == null || request.contentFormat() == null ? "" : request.contentFormat().strip();
+        String format;
+        if (!explicit.isEmpty()) {
+            format = DocumentExporter.normalize(explicit);
+            if (format.isEmpty()) {
+                format = DocumentExporter.FMT_MD;
+            }
+        } else {
+            format = DocumentExporter.normalize(taskStore.outputFormat(task));
+        }
+        String fileName = standardName(task, requested, format);
         String workspaceId = task.getWorkspaceId();
         if (workspaceId == null || workspaceId.isBlank()) {
             throw BizException.conflict("任务未绑定工作空间，无法交付产物");
@@ -147,13 +160,16 @@ public class TaskArtifactService {
         // 交付目录按需创建：首次交付无需用户先手动建目录
         workspaceService.ensureDir(workspaceId, DELIVER_DIR);
 
+        byte[] bytes = format.isEmpty()
+                ? content.getBytes(StandardCharsets.UTF_8)
+                : DocumentExporter.export(content, format);
         // 来源标记为 TASK_OUTPUT 并带上任务 ID：交付物必须能追溯到产生它的任务，
         // 否则工作空间里自动产物与用户手动上传无法区分，审计链断裂
         WorkspaceDtos.FileView file = workspaceService.upload(workspaceId, DELIVER_DIR, fileName,
-                content.getBytes(StandardCharsets.UTF_8), "TASK_OUTPUT", task.getId());
+                bytes, "TASK_OUTPUT", task.getId());
         auditService.success("交付任务产物", task.getId(), "任务",
                 "产物 " + file.path() + "（" + file.sizeBytes() + " 字节）");
-        log.info("任务产物已交付：taskId={} path={}", task.getId(), file.path());
+        log.info("任务产物已交付：taskId={} path={} format={}", task.getId(), file.path(), format);
         return new TaskDtos.ArtifactView(null, "任务交付", file.name(), file.path(),
                 file.sizeBytes(), downloadUrl(task.getId(), file.path()));
     }
@@ -185,16 +201,11 @@ public class TaskArtifactService {
         return composed.length() > MAX_NAME_CHARS ? composed.substring(0, MAX_NAME_CHARS) + extension : composed;
     }
 
-    /** 扩展名推断：显式格式优先（markdown/text/json），其次沿用请求文件名，最后默认 .md */
+    /** 扩展名推断：目标格式优先（含 docx/xlsx/pptx/pdf），未指定时沿用请求文件名，最后默认 .md */
     private String extensionOf(String requested, String format) {
         if (format != null && !format.isBlank()) {
-            return switch (format.strip().toLowerCase()) {
-                case "markdown", "md" -> ".md";
-                case "text", "txt" -> ".txt";
-                case "json" -> ".json";
-                case "html" -> ".html";
-                default -> ".md";
-            };
+            String ext = DocumentExporter.extensionOf(format);
+            return ext.isEmpty() ? ".md" : ext;
         }
         String ext = requested == null ? "" : rawExtension(requested);
         return ext.isBlank() ? ".md" : ext;

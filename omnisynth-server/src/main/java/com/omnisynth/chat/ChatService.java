@@ -58,6 +58,8 @@ public class ChatService {
     private final MultimodalComposer composer;
     /** 附件读取与转写（T-M5-02 / T-M5-04） */
     private final ChatAttachmentService attachmentService;
+    /** 附件文本抽取（支持文本类与 pdf/docx/xlsx/pptx） */
+    private final AttachmentTextExtractor attachmentTextExtractor;
 
     public ChatService(ChatSessionRepository sessionRepository, ChatMessageRepository messageRepository,
                        ModelRouterService modelRouterService, AgentRepository agentRepository,
@@ -68,7 +70,8 @@ public class ChatService {
                        com.omnisynth.governance.SensitiveWordFilter sensitiveWordFilter,
                        com.omnisynth.governance.PromptInjectionDetector promptInjectionDetector,
                        MultimodalComposer composer,
-                       ChatAttachmentService attachmentService) {
+                       ChatAttachmentService attachmentService,
+                       AttachmentTextExtractor attachmentTextExtractor) {
         this.sessionRepository = sessionRepository;
         this.messageRepository = messageRepository;
         this.modelRouterService = modelRouterService;
@@ -82,6 +85,7 @@ public class ChatService {
         this.promptInjectionDetector = promptInjectionDetector;
         this.composer = composer;
         this.attachmentService = attachmentService;
+        this.attachmentTextExtractor = attachmentTextExtractor;
     }
 
     /**
@@ -284,12 +288,12 @@ public class ChatService {
         }
         String text;
         try {
-            text = AttachmentTextExtractor.extract(name, file.getBytes());
+            text = attachmentTextExtractor.extract(name, file.getBytes());
         } catch (Exception e) {
             throw BizException.badRequest("附件解析失败：" + e.getMessage());
         }
         if (text.isBlank()) {
-            throw BizException.badRequest("未能从附件中提取到文本内容，请上传文本类文件");
+            throw BizException.badRequest("未能从附件中提取到文本内容，请上传文本类或 PDF / Word / Excel / PPT 文件");
         }
         // 附件内容同样过安全闸，避免通过文件绕过输入侧检测
         enforceInputGuards("对话附件", text, session.getId());

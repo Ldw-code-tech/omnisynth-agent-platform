@@ -58,7 +58,7 @@ public class PlannerService {
             "code_run", "在沙箱内执行一段代码或命令，参数 language（python/shell）、code",
             "web_fetch", "抓取指定网页并转为纯文本，参数 url",
             "chart_gen", "根据数据生成图表（SVG），参数 title、chartType（bar/line/pie）、data",
-            "doc_gen", "生成结构化文档（Markdown），参数 title、sections"
+            "doc_gen", "生成结构化文档并输出为指定格式（md/txt/json/html/docx/xlsx/pptx/pdf），参数 title、sections、format"
     );
 
     /** 单个任务的步数硬上限：即使控制闸配得更大，规划阶段也不允许超长计划 */
@@ -108,8 +108,8 @@ public class PlannerService {
         // 预算不足会让 JSON 计划被截断，表现为「模型未输出可执行的结构化步骤计划」
         ModelDtos.ChatResult result = modelRouterService.chat(
                 modelRef,
-                systemPrompt(stepLimit, kbs),
-                userPrompt(task.getGoal()),
+                systemPrompt(stepLimit, kbs, taskStore.outputFormat(task)),
+                userPrompt(task.getGoal(), taskStore.outputFormat(task)),
                 List.of(), 0, 0.2, 8000);
 
         // Token 计量：规划消耗同样计入任务预算（T-M2-07 口径：任务全链路的模型消耗都算）
@@ -141,7 +141,16 @@ public class PlannerService {
      * ============================================================ */
 
     /** 系统提示词：约束输出 JSON 结构、工具白名单、依赖规则与风险标记 */
-    private String systemPrompt(int stepLimit, List<KnowledgeDtos.KbView> kbs) {
+    private String systemPrompt(int stepLimit, List<KnowledgeDtos.KbView> kbs, String outputFormat) {
+        String formatRule = "";
+        if (outputFormat != null && !outputFormat.isBlank()) {
+            String ext = com.omnisynth.document.DocumentExporter.extensionOf(outputFormat);
+            String label = com.omnisynth.document.DocumentExporter.label(outputFormat);
+            formatRule = "\n10. 本任务要求产物输出为「" + label + "」格式（" + outputFormat + "）："
+                    + "doc_gen 步骤的 toolArgs 必须带 \"format\": \"" + outputFormat + "\"，"
+                    + "deliver 步骤的 toolArgs 必须带 \"contentFormat\": \"" + outputFormat + "\"，"
+                    + "产物 fileName 扩展名使用 " + ext + "。";
+        }
         StringBuilder tools = new StringBuilder();
         BUILTIN_TOOLS.forEach((name, desc) -> tools.append("- ").append(name).append("：").append(desc).append('\n'));
         StringBuilder knowledge = new StringBuilder();
@@ -195,13 +204,18 @@ public class PlannerService {
                    与原步骤类型不同、且能产出等效成果；确定不需要降级时可省略 fallback。
                 9. stepType=knowledge 时，必须把下面可用知识库中的真实 ID 填进 toolArgs.knowledgeIds，
                    禁止编造 ID；列出的是唯一可用清单：
-                %s
-                """.formatted(stepLimit, tools.toString().strip(), knowledge.toString().strip());
+                %s%s
+                """.formatted(stepLimit, tools.toString().strip(), knowledge.toString().strip(), formatRule);
     }
 
-    /** 用户提示词：只放目标本身，保持上下文简洁 */
-    private String userPrompt(String goal) {
-        return "任务目标：" + goal + "\n请输出 JSON 计划。";
+    /** 用户提示词：目标 + 产物输出格式约束 */
+    private String userPrompt(String goal, String outputFormat) {
+        String base = "任务目标：" + goal + "\n请输出 JSON 计划。";
+        if (outputFormat == null || outputFormat.isBlank()) {
+            return base;
+        }
+        return base + "\n产物输出格式：" + outputFormat
+                + "（" + com.omnisynth.document.DocumentExporter.label(outputFormat) + "）";
     }
 
     /* ============================================================

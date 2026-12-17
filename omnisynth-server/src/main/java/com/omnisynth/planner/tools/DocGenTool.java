@@ -1,11 +1,11 @@
 package com.omnisynth.planner.tools;
 
 import com.omnisynth.common.BizException;
+import com.omnisynth.document.DocumentExporter;
 import com.omnisynth.workspace.WorkspaceDtos;
 import com.omnisynth.workspace.WorkspaceService;
 import org.springframework.stereotype.Component;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
@@ -25,7 +25,9 @@ import java.util.Map;
  *     </ul>
  *     为空时退化为「单章节」，正文取执行器注入的 {@code prevOutput}，
  *     这样「把上一步结果整理成文档」不必让模型重复一遍正文。</li>
- *   <li>{@code fileName}：可选，指定落盘文件名（自动补 {@code .md}）。</li>
+ *   <li>{@code fileName}：可选，指定落盘文件名（按输出格式自动补扩展名）；</li>
+ *   <li>{@code format}：可选，产物格式（md/txt/json/html/docx/xlsx/pptx/pdf），
+ *     缺省取任务选定的产物格式，仍未指定时输出 Markdown。</li>
  * </ul>
  */
 @Component
@@ -59,21 +61,31 @@ public class DocGenTool implements BuiltinTool {
         if (title.isBlank()) {
             title = "任务报告";
         }
+        // 输出格式：显式参数 → 任务选定的产物格式 → 默认 Markdown
+        String format = DocumentExporter.normalize(FileTools.str(args, "format"));
+        if (format.isEmpty()) {
+            format = DocumentExporter.normalize(ctx.variable("outputFormat"));
+        }
+        if (format.isEmpty()) {
+            format = DocumentExporter.FMT_MD;
+        }
         String markdown = renderMarkdown(title, args, ctx);
-        String fileName = resolveFileName(args, ctx);
+        String fileName = resolveFileName(args, ctx, format);
         // 拆目录与文件名：模型可能给「reports/final.md」这种带目录的写法
         String normalized = fileName.replace('\\', '/');
         int slash = normalized.lastIndexOf('/');
         String dir = slash <= 0 ? "/" : normalized.substring(0, slash);
         String plainName = slash < 0 ? normalized : normalized.substring(slash + 1);
         try {
-            WorkspaceDtos.FileView file = workspaceService.upload(ctx.workspaceId(), dir, plainName,
-                    markdown.getBytes(StandardCharsets.UTF_8));
+            byte[] bytes = DocumentExporter.export(markdown, format);
+            WorkspaceDtos.FileView file = workspaceService.upload(ctx.workspaceId(), dir, plainName, bytes);
             ToolResult.Artifact artifact = new ToolResult.Artifact(
-                    file.name(), file.path(), file.sizeBytes(), "text/markdown");
-            return ToolResult.of("已生成文档 " + file.path() + "（" + file.sizeBytes() + " 字节）",
+                    file.name(), file.path(), file.sizeBytes(), DocumentExporter.mimeOf(format));
+            return ToolResult.of("已生成" + DocumentExporter.label(format) + " " + file.path()
+                            + "（" + file.sizeBytes() + " 字节）",
                     List.of(artifact),
-                    Map.of("path", file.path(), "size", file.sizeBytes(), "chars", markdown.length()));
+                    Map.of("path", file.path(), "size", file.sizeBytes(),
+                            "chars", markdown.length(), "format", format));
         } catch (BizException e) {
             throw ToolException.fatal("生成文档失败：" + e.getMessage());
         }
@@ -244,8 +256,8 @@ public class DocGenTool implements BuiltinTool {
                 : text;
     }
 
-    /** 文件名：优先用参数 fileName，其次按步骤 ID 生成，统一补 .md */
-    private String resolveFileName(Map<String, Object> args, ToolContext ctx) {
+    /** 文件名：优先用参数 fileName，其次按步骤 ID 生成，按目标格式统一补扩展名 */
+    private String resolveFileName(Map<String, Object> args, ToolContext ctx, String format) {
         String given = FileTools.str(args, "fileName");
         if (given.isBlank()) {
             // 缺省直接用文档标题命名：产物清单里「s3-25b63ecdaddbe.md」这类名字对用户毫无意义，
@@ -261,6 +273,19 @@ public class DocGenTool implements BuiltinTool {
                 given = title + "-" + base;
             }
         }
-        return given.toLowerCase().endsWith(".md") ? given : given + ".md";
+        String ext = DocumentExporter.extensionOf(format);
+        if (ext.isEmpty()) {
+            ext = ".md";
+        }
+        // 去掉模型自带的后缀（可能是 .md 或与目标格式不一致），避免出现「报告.md.docx」
+        String lower = given.toLowerCase();
+        for (String known : new String[]{".md", ".markdown", ".txt", ".json", ".html", ".htm",
+                ".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt", ".pdf"}) {
+            if (lower.endsWith(known)) {
+                given = given.substring(0, given.length() - known.length());
+                break;
+            }
+        }
+        return given + ext;
     }
 }

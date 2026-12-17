@@ -30,9 +30,12 @@ public class ChatAttachmentService {
     private static final int MAX_CHARS = 60_000;
 
     private final WorkspaceService workspaceService;
+    private final AttachmentTextExtractor attachmentTextExtractor;
 
-    public ChatAttachmentService(WorkspaceService workspaceService) {
+    public ChatAttachmentService(WorkspaceService workspaceService,
+                                 AttachmentTextExtractor attachmentTextExtractor) {
         this.workspaceService = workspaceService;
+        this.attachmentTextExtractor = attachmentTextExtractor;
     }
 
     /**
@@ -59,7 +62,7 @@ public class ChatAttachmentService {
         String name = displayName(part);
         try {
             byte[] bytes = readBytes(part);
-            return AttachmentTextExtractor.extract(name, bytes);
+            return attachmentTextExtractor.extract(name, bytes);
         } catch (BizException e) {
             throw e;
         } catch (IllegalArgumentException e) {

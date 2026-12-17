@@ -195,7 +195,11 @@
                   <icon-file class="artifact-icon" />
                   <span class="artifact-name">{{ file.fileName }}</span>
                   <span class="artifact-size">{{ formatSize(file.size) }}</span>
-                  <a-link :href="taskApi.artifactContentUrl(taskId, file.path)" target="_blank">预览</a-link>
+                  <a-link
+                    v-if="canPreview(file.fileName)"
+                    :href="taskApi.artifactContentUrl(taskId, file.path)"
+                    target="_blank"
+                  >预览</a-link>
                   <a-link :href="taskApi.artifactDownloadUrl(taskId, file.path)">下载</a-link>
                 </div>
               </div>
@@ -287,6 +291,12 @@ function formatSize(bytes?: number | null) {
   if (size < 1024) return `${size} B`
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
   return `${(size / 1024 / 1024).toFixed(2)} MB`
+}
+
+/** 是否支持浏览器内联预览：Office 二进制（docx/xlsx/pptx）仅提供下载 */
+function canPreview(fileName?: string | null) {
+  const name = (fileName || '').toLowerCase()
+  return !/\.(docx?|xlsx?|pptx?)$/.test(name)
 }
 
 /** 确认意见草稿（T-M2-08） */

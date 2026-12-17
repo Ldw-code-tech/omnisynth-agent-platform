@@ -76,6 +76,15 @@ public class TaskStore {
      */
     @Transactional
     public ExecutionEntity create(String goal, TaskBudget budget, String workspaceId, String modelRef) {
+        return create(goal, budget, workspaceId, modelRef, null);
+    }
+
+    /**
+     * 创建任务并记录产物输出格式（空表示由模型/工具自行决定，默认 Markdown）。
+     */
+    @Transactional
+    public ExecutionEntity create(String goal, TaskBudget budget, String workspaceId,
+                                  String modelRef, String outputFormat) {
         ExecutionEntity task = new ExecutionEntity();
         task.setId(Ids.next("task"));
         // workflowId 承载任务来源标识：任务没有工作流，用 task 前缀避免与一期 workflow-xxx 冲突
@@ -87,7 +96,11 @@ public class TaskStore {
         task.setStatus(TaskStatus.WAITING_HITL.name());
         task.setTriggerType("手动");
         task.setInitiator(ActorContext.get());
-        task.setInputJson(toJson(Map.of("goal", goal, "modelRef", modelRef == null ? "" : modelRef)));
+        Map<String, Object> input = new java.util.LinkedHashMap<>();
+        input.put("goal", goal);
+        input.put("modelRef", modelRef == null ? "" : modelRef);
+        input.put("outputFormat", outputFormat == null ? "" : outputFormat);
+        task.setInputJson(toJson(input));
         task.setBudgetJson(toJson(budget));
         task.setTotalNodes(0);
         task.setFinishedNodes(0);
@@ -355,6 +368,18 @@ public class TaskStore {
     /* ============================================================
      * 工具方法
      * ============================================================ */
+
+    /** 任务的产物输出格式（新建任务时选定，未指定返回空字符串） */
+    public String outputFormat(ExecutionEntity task) {
+        if (task == null) {
+            return "";
+        }
+        JsonNode input = parse(task.getInputJson());
+        if (input == null) {
+            return "";
+        }
+        return input.path("outputFormat").asText("").strip();
+    }
 
     /** 任务标题：取目标前 40 字，空目标给默认名 */
     public static String titleOf(String goal) {

@@ -2361,6 +2361,8 @@ export interface TaskView {
   finishedSteps: number
   taskMode: boolean
   workspaceId?: string | null
+  /** 新建任务时选定的产物输出格式（md/txt/json/html/docx/xlsx/pptx/pdf，空为默认 Markdown） */
+  outputFormat?: string | null
   parentExecutionId?: string | null
   branchFromSeq: number
   usedTokens: number
@@ -2385,6 +2387,8 @@ export interface CreateTaskRequest {
   maxSteps?: number | null
   tokenBudget?: number | null
   timeoutSeconds?: number | null
+  /** 产物输出格式（md/txt/json/html/docx/xlsx/pptx/pdf，为空由工具默认 Markdown） */
+  outputFormat?: string | null
 }
 
 /** 计划干预请求：UPDATE 改步骤 / REORDER 调顺序 / CONFIRM 确认 */

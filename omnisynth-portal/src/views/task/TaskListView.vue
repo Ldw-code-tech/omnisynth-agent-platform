@@ -170,6 +170,18 @@
             </a-form-item>
           </a-col>
         </a-row>
+        <a-form-item label="产物格式">
+          <a-select
+            v-model="form.outputFormat"
+            placeholder="自动（默认 Markdown）"
+            allow-clear
+          >
+            <a-option v-for="opt in outputFormatOptions" :key="opt.value" :value="opt.value">
+              {{ opt.label }}
+            </a-option>
+          </a-select>
+          <div class="format-tip">任务会产生文件产物时按所选格式输出；选择「自动」则由执行步骤决定</div>
+        </a-form-item>
       </a-form>
     </a-modal>
   </div>
@@ -203,8 +215,21 @@ const form = reactive({
   goal: '',
   maxSteps: 20,
   tokenBudget: 200000,
-  timeoutSeconds: 1800
+  timeoutSeconds: 1800,
+  outputFormat: ''
 })
+
+/** 可选产物格式：与后端 DocumentExporter 支持的格式一致 */
+const outputFormatOptions = [
+  { value: 'docx', label: 'Word 文档（.docx）' },
+  { value: 'xlsx', label: 'Excel 表格（.xlsx）' },
+  { value: 'pptx', label: 'PPT 演示文稿（.pptx）' },
+  { value: 'pdf', label: 'PDF 文档（.pdf）' },
+  { value: 'md', label: 'Markdown（.md）' },
+  { value: 'txt', label: '纯文本（.txt）' },
+  { value: 'json', label: 'JSON（.json）' },
+  { value: 'html', label: 'HTML（.html）' }
+]
 
 const runningCount = computed(() => tasks.value.filter(t => t.status === 'RUNNING').length)
 const waitingCount = computed(() =>
@@ -322,7 +347,8 @@ async function submitCreate() {
       goal: form.goal.trim(),
       maxSteps: form.maxSteps,
       tokenBudget: form.tokenBudget,
-      timeoutSeconds: form.timeoutSeconds
+      timeoutSeconds: form.timeoutSeconds,
+      outputFormat: form.outputFormat || null
     })
     Message.success('计划已生成，请确认后执行')
     createVisible.value = false
@@ -379,6 +405,7 @@ onMounted(load)
 .stat-icon { color: var(--ink-3); }
 
 .panel { background: #fff; border: 1px solid #e8edf4; border-radius: 12px; padding: 16px; box-shadow: 0 2px 10px rgba(31, 56, 88, .04); }
+.format-tip { margin-top: 4px; font-size: 12px; color: var(--ink-3); }
 .panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .tbl-sub { font-size: 12px; color: var(--ink-3); margin-top: 2px; word-break: break-all; }
 .empty-box { padding: 40px 16px; text-align: center; color: var(--ink-3); font-size: 13px; }

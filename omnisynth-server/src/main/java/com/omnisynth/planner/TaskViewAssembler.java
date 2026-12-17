@@ -83,6 +83,7 @@ public class TaskViewAssembler {
                 finished,
                 task.isTaskMode(),
                 task.getWorkspaceId(),
+                taskStore.outputFormat(task),
                 task.getParentExecutionId(),
                 task.getBranchFromSeq(),
                 task.getUsedTokens(),

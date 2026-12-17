@@ -18,7 +18,8 @@ import java.util.zip.InflaterInputStream;
 /**
  * PDF 解析器（T-M17-04）。
  *
- * <p>内网离线部署优先，不引入 PDFBox：直接解析 PDF 内容流中的文本绘制指令：</p>
+ * <p>优先使用 PDFBox 的 {@code PDFTextStripper} 抽取文本（支持 CID 字体中文、ToUnicode 映射与多页）；</p>
+ * <p>PDFBox 无法打开时回退到内容流正则兜底：</p>
  * <ol>
  *   <li>按 {@code stream ... endstream} 切片，Flate 压缩流先解压；</li>
  *   <li>提取 {@code Tj} / {@code TJ} 指令里的字符串字面量；</li>
@@ -61,6 +62,26 @@ public class PdfParser implements DocumentParser {
         if (content == null || content.length == 0) {
             throw BizException.badRequest("PDF 文件内容为空");
         }
+        // 优先用 PDFBox 解析：能正确处理 CID 字体（中文常见）、ToUnicode 映射与多页排版
+        try (org.apache.pdfbox.pdmodel.PDDocument doc =
+                     org.apache.pdfbox.pdmodel.PDDocument.load(content)) {
+            org.apache.pdfbox.text.PDFTextStripper stripper = new org.apache.pdfbox.text.PDFTextStripper();
+            String body = stripper.getText(doc).replace("\u0000", "").trim();
+            int pages = Math.max(1, doc.getNumberOfPages());
+            List<String> warnings = new ArrayList<>();
+            if (body.isBlank()) {
+                warnings.add("PDF 未解析出文本，可能是扫描件或加密文档");
+            }
+            List<KnowledgeDtos.PageSpan> spans = LinePageSpans.of(body, pages);
+            return new KnowledgeDtos.ParsedContent(body, pages, spans, List.of(), warnings, stripSuffix(fileName));
+        } catch (Exception e) {
+            log.warn("PDFBox 解析 {} 失败，回退到内容流正则抽取：{}", fileName, e.getMessage());
+        }
+        return legacyParse(fileName, content);
+    }
+
+    /** 旧版兜底：内容流正则抽取（PDFBox 无法打开时使用） */
+    private KnowledgeDtos.ParsedContent legacyParse(String fileName, byte[] content) {
         String raw = new String(content, StandardCharsets.ISO_8859_1);
         StringBuilder text = new StringBuilder();
         int cursor = 0;
