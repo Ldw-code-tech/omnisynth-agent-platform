@@ -30,9 +30,6 @@
       <!-- 头部：身份信息 + 一键动作 -->
       <div class="page-head">
         <div class="head-left">
-          <a-button type="primary" size="small" class="back-btn" @click="router.push('/square')">
-            <template #icon><icon-arrow-left /></template>返回广场
-          </a-button>
           <div class="row mt8 head-main">
             <div v-if="agent.avatar" class="agent-logo agent-logo-img">
               <img :src="agent.avatar" alt="智能体头像" />
@@ -53,8 +50,11 @@
             </div>
           </div>
         </div>
-        <!-- 一键动作：订阅 / 进入工作台 / 在线试用 -->
+        <!-- 一键动作：返回广场 / 订阅 / 进入工作台 / 在线试用 -->
         <div class="acts">
+          <a-button class="back-btn" @click="router.push('/square')">
+            <template #icon><icon-arrow-left /></template>返回广场
+          </a-button>
           <a-button @click="toggleFav">
             <template #icon>
               <icon-star-fill v-if="favorite" style="color: #ffb400" />
@@ -432,7 +432,6 @@ onMounted(load)
 .loading-box { display: flex; align-items: center; justify-content: center; padding: 80px 0; }
 .head-left { flex: 1; min-width: 0; }
 /* 返回按钮改为蓝色实心：灰色文字按钮不够显眼 */
-.back-btn { margin-left: -8px; }
 .head-main { align-items: flex-start; /* 覆盖全局 gap12：用户反馈图标与名称间距过大 */ gap: 6px; }
 /* 标题行显式清零水平内边距：实测存在外部样式叠加 24px，导致图标与名称之间出现额外空隙 */
 .head-main .head-title { padding: 0 !important; margin: 0; }
