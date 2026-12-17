@@ -80,6 +80,22 @@ public class AgentService {
         return toView(entity, favoriteRepository.existsByOwnerAndAgentId(ActorContext.get(), id));
     }
 
+    /**
+     * 仅更新头像。
+     *
+     * <p>头像属于展示层的个性化配置，不进入版本链、不影响提示词/模型等业务配置，
+     * 因此不受「已上线 / 待审核禁止编辑」的生命周期状态限制，系统设置中可随时更换。</p>
+     */
+    @Transactional
+    public AgentDtos.AgentView updateAvatar(String id, String avatar) {
+        AgentEntity entity = require(id);
+        // 空串或 null 一律视为清除头像，前端回退到按形态渲染的默认图标
+        entity.setAvatar(avatar == null || avatar.isBlank() ? null : avatar);
+        entity.setUpdatedAt(LocalDateTime.now());
+        agentRepository.save(entity);
+        return toView(entity, favoriteRepository.existsByOwnerAndAgentId(ActorContext.get(), id));
+    }
+
     @Transactional(readOnly = true)
     public AgentDtos.StatsView stats() {
         // 与列表接口使用同一租户口径，保证控制台与门户展示的「已上线」数量始终一致

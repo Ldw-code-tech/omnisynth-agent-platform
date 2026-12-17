@@ -1276,6 +1276,15 @@ export const api = {
     return toAgent(row)
   },
 
+  /** 仅更新智能体头像：走独立端点，不受生命周期状态（已上线/待审核）限制；空串表示清除 */
+  async updateAgentAvatar(id: string, avatar: string): Promise<Agent> {
+    const row = await request<BackendAgent>(`/v1/agents/${encodeURIComponent(id)}/avatar`, {
+      method: 'PUT',
+      body: { avatar }
+    })
+    return toAgent(row)
+  },
+
   /** 生命周期流转：submit / publish / offline（审批通过由审批中心驱动，不再直接灰度） */
   async changeAgentStatus(id: string, action: 'submit' | 'publish' | 'offline'): Promise<Agent> {
     const row = await request<BackendAgent>(`/v1/agents/${encodeURIComponent(id)}/${action}`, { method: 'POST' })

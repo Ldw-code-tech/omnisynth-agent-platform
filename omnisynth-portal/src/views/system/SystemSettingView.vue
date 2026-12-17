@@ -217,7 +217,7 @@ async function clearAvatar(agent: Agent) {
   uploadingId.value = agent.id
   try {
     agents.value = agents.value.map(a => a.id === agent.id ? { ...a, avatar: '' } : a)
-    await api.updateAgent(agent.id, { avatar: '' })
+    await api.updateAgentAvatar(agent.id, '')
     Message.success(`已移除「${agent.name}」的头像`)
   } catch (e) {
     agents.value = agents.value.map(a => a.id === agent.id ? { ...a, avatar: agent.avatar } : a)
@@ -288,7 +288,7 @@ function onAvatarChange(e: Event) {
   readCompressedImage(e, async (dataUri) => {
     try {
       agents.value = agents.value.map(a => a.id === target.id ? { ...a, avatar: dataUri } : a)
-      await api.updateAgent(target.id, { avatar: dataUri })
+      await api.updateAgentAvatar(target.id, dataUri)
       Message.success(`「${target.name}」头像已保存并全站生效`)
     } catch (err) {
       agents.value = agents.value.map(a => a.id === target.id ? { ...a, avatar: target.avatar } : a)

@@ -82,6 +82,16 @@ public class AgentController {
         return ApiResult.ok(agentService.update(id, request));
     }
 
+    /**
+     * 仅更新头像：头像为展示层个性化配置，走独立端点，
+     * 不受「已上线 / 待审核禁止编辑」的生命周期状态限制。
+     */
+    @PutMapping("/{id}/avatar")
+    public ApiResult<AgentDtos.AgentView> updateAvatar(@PathVariable String id,
+                                                       @Valid @RequestBody AgentDtos.AvatarRequest request) {
+        return ApiResult.ok(agentService.updateAvatar(id, request.avatar()));
+    }
+
     @DeleteMapping("/{id}")
     public ApiResult<Void> delete(@PathVariable String id) {
         agentService.delete(id);

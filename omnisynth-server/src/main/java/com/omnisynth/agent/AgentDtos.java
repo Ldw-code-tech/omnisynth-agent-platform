@@ -76,6 +76,10 @@ public final class AgentDtos {
     ) {
     }
 
+    /** 仅更新头像请求；空串表示清除头像 */
+    public record AvatarRequest(@Size(max = 300000) String avatar) {
+    }
+
     /** 对话创建：一条消息 */
     public record DialogueMessage(String role, String content) {
     }
