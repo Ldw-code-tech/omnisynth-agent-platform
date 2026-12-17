@@ -45,10 +45,15 @@
     <div class="panel">
       <div class="panel-head">
         <b>任务列表</b>
-        <a-switch v-model="onlyMine" size="small" @change="load">
-          <template #checked>只看我的</template>
-          <template #unchecked>全部</template>
-        </a-switch>
+        <div class="head-tools">
+          <a-switch v-model="onlyMine" size="small" @change="load">
+            <template #checked>只看我的</template>
+            <template #unchecked>全部</template>
+          </a-switch>
+          <a-button status="danger" :disabled="!selectedRunCount" @click="onBatchDelete">
+            批量删除{{ selectedRunCount ? `（${selectedRunCount}）` : '' }}
+          </a-button>
+        </div>
       </div>
       <div v-if="!tasks.length && !loading" class="empty-box">
         还没有任务。点击右上角「新建任务」，输入你想完成的目标，平台会自动生成可干预的执行计划。
@@ -60,6 +65,8 @@
         row-key="key"
         :loading="loading"
         :expandable="expandable"
+        :row-selection="rowSelection"
+        @selection-change="onSelectionChange"
       >
         <template #expand-row="{ record }">
           <!-- 展开区：该任务目标的各次执行，每次执行再列出阶段执行情况 -->
@@ -73,6 +80,7 @@
                 <span class="run-meta">{{ run.usedTokens }} / {{ run.tokenBudget }} Token</span>
                 <span class="run-meta">{{ run.startedAt || '—' }}</span>
                 <a-link @click.stop="open(run.id)">进入详情</a-link>
+                <a-link status="danger" @click.stop="confirmDeleteRuns([run], `第 ${run.runNo} 次执行`)">删除</a-link>
               </div>
               <div v-if="!run.steps?.length" class="run-empty">该次执行尚无步骤。</div>
               <div v-else class="phases">
@@ -126,9 +134,12 @@
               <span class="tbl-sub">{{ record.startedAt || '—' }}</span>
             </template>
           </a-table-column>
-          <a-table-column title="操作" :width="100">
+          <a-table-column title="操作" :width="130">
             <template #cell="{ record }">
-              <a-link @click.stop="open(record.id)">查看</a-link>
+              <a-space :size="12">
+                <a-link @click.stop="open(record.id)">查看</a-link>
+                <a-link status="danger" @click.stop="confirmDeleteRuns(record.runs, record.goal)">删除</a-link>
+              </a-space>
             </template>
           </a-table-column>
         </template>
@@ -207,7 +218,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Message } from '@arco-design/web-vue'
+import { Message, Modal } from '@arco-design/web-vue'
 import { IconRefresh, IconPlus, IconCommand, IconThunderbolt, IconClockCircle, IconCheckCircle } from '@arco-design/web-vue/es/icon'
 import { api, taskApi } from '@/api'
 import type { TaskView } from '@/api'
@@ -391,6 +402,64 @@ const expandable = {
   width: 40
 }
 
+/* ============ 任务删除（单个 / 批量） ============ */
+
+/** 行选择：按「目标组」勾选，批量删除会删掉勾选组的全部执行记录 */
+const selectedKeys = ref<(string | number)[]>([])
+const rowSelection = { type: 'checkbox' as const, showCheckedAll: true, onlyCurrent: false }
+
+function onSelectionChange(keys: (string | number)[]) {
+  selectedKeys.value = keys
+}
+
+/** 勾选组内的全部执行记录（含执行中，后端会跳过并回告） */
+const selectedRuns = computed(() =>
+  taskGroups.value
+    .filter((g) => selectedKeys.value.map(String).includes(g.key))
+    .flatMap((g) => g.runs)
+)
+const selectedRunCount = computed(() => selectedRuns.value.length)
+
+/** 勾选行 / 展开区单次执行的删除入口：同一组执行记录合并为一次批量删除请求 */
+function confirmDeleteRuns(runs: Array<TaskView & { runNo?: number }>, scopeLabel: string) {
+  const ids = runs.map((r) => r.id)
+  if (!ids.length) return
+  const running = runs.filter((r) => r.status === 'RUNNING').length
+  Modal.confirm({
+    title: '删除任务',
+    content: `将删除「${scopeLabel}」的 ${ids.length} 次执行记录`
+      + (running ? `，其中 ${running} 次执行中的任务将自动跳过` : '')
+      + '，删除后不可恢复，确定继续吗？',
+    okText: '删除',
+    cancelText: '取消',
+    okButtonProps: { status: 'danger' },
+    onOk: () => doDeleteRuns(ids)
+  })
+}
+
+/** 顶部「批量删除」按钮：删除勾选组的全部执行记录 */
+function onBatchDelete() {
+  if (!selectedRuns.value.length) {
+    Message.warning('请先勾选要删除的任务')
+    return
+  }
+  const goals = new Set(selectedRuns.value.map((r) => (r.goal || '').trim()))
+  confirmDeleteRuns(selectedRuns.value, `${goals.size} 个任务目标`)
+}
+
+async function doDeleteRuns(ids: string[]) {
+  try {
+    const res = await taskApi.batchRemove(ids)
+    if (res.deletedCount) Message.success(`已删除 ${res.deletedCount} 条执行记录`)
+    if (res.skippedIds.length) Message.warning(`${res.skippedIds.length} 条执行中的任务已跳过，请先取消后再删除`)
+    if (!res.deletedCount && !res.skippedIds.length) Message.info('没有可删除的任务')
+    selectedKeys.value = []
+    await load()
+  } catch (e) {
+    Message.error((e as Error).message || '删除失败')
+  }
+}
+
 /** 步骤状态 → 标签配色（与任务状态同一套色板） */
 function stepChip(status: string) {
   if (status === 'SUCCESS') return 'success'
@@ -518,6 +587,7 @@ onBeforeUnmount(() => window.clearTimeout(recommendTimer))
 .creating-box { padding: 32px 16px 20px; text-align: center; }
 .creating-hint { margin-top: 14px; font-size: 13px; color: var(--ink-3); }
 .panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.head-tools { display: flex; align-items: center; gap: 12px; }
 .tbl-sub { font-size: 12px; color: var(--ink-3); margin-top: 2px; word-break: break-all; }
 .empty-box { padding: 40px 16px; text-align: center; color: var(--ink-3); font-size: 13px; }
 

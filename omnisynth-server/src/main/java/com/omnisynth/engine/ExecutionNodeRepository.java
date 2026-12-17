@@ -13,4 +13,7 @@ public interface ExecutionNodeRepository extends JpaRepository<ExecutionNodeEnti
     List<ExecutionNodeEntity> findByExecutionIdOrderBySeqAsc(String executionId);
 
     Optional<ExecutionNodeEntity> findByExecutionIdAndNodeId(String executionId, String nodeId);
+
+    /** 任务删除时级联清理步骤明细 */
+    void deleteByExecutionId(String executionId);
 }

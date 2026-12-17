@@ -81,6 +81,14 @@ public final class TaskDtos {
     public record BranchTaskRequest(Integer fromSeq, String title) {
     }
 
+    /** 批量删除任务入参 */
+    public record BatchDeleteRequest(List<String> ids) {
+    }
+
+    /** 批量删除结果：deletedIds 实际删除的任务，skippedIds 因执行中/不可见被跳过的任务 */
+    public record BatchDeleteResult(int deletedCount, List<String> deletedIds, List<String> skippedIds) {
+    }
+
     /**
      * 分支血缘视图（T-M2-12）。
      *

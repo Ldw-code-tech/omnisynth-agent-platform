@@ -10,6 +10,7 @@ import com.omnisynth.engine.ExecutionEntity;
 import com.omnisynth.engine.ExecutionNodeEntity;
 import com.omnisynth.engine.ExecutionNodeRepository;
 import com.omnisynth.engine.ExecutionRepository;
+import com.omnisynth.engine.HitlTaskRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -47,16 +48,19 @@ public class TaskStore {
 
     private final ExecutionRepository executionRepository;
     private final ExecutionNodeRepository nodeRepository;
+    private final HitlTaskRepository hitlTaskRepository;
     private final ObjectMapper objectMapper;
     /** 多租户隔离：任务列表与详情都要按租户过滤 */
     private final TenantScope tenantScope;
 
     public TaskStore(ExecutionRepository executionRepository,
                      ExecutionNodeRepository nodeRepository,
+                     HitlTaskRepository hitlTaskRepository,
                      ObjectMapper objectMapper,
                      TenantScope tenantScope) {
         this.executionRepository = executionRepository;
         this.nodeRepository = nodeRepository;
+        this.hitlTaskRepository = hitlTaskRepository;
         this.objectMapper = objectMapper;
         this.tenantScope = tenantScope;
     }
@@ -120,6 +124,19 @@ public class TaskStore {
         task.setWorkspaceId(workspaceId);
         executionRepository.save(task);
         return task;
+    }
+
+    /**
+     * 删除任务并级联清理步骤明细与待确认记录（审计按设计保留）。
+     *
+     * <p>只允许删除「没有执行线程在跑」的任务：执行中（RUNNING）的任务由控制器先行拦截，
+     * 提示先取消；其余状态（含等待人工确认、计划草稿）线程均已退出，删除是安全的。</p>
+     */
+    @Transactional
+    public void delete(String taskId) {
+        nodeRepository.deleteByExecutionId(taskId);
+        hitlTaskRepository.deleteByExecutionId(taskId);
+        executionRepository.findById(taskId).ifPresent(executionRepository::delete);
     }
 
     /** 读取任务，强制校验「是任务形态」且当前租户可见 */

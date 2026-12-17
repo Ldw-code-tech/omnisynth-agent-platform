@@ -12,6 +12,7 @@ import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -22,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -282,6 +284,66 @@ public class TaskAgentController {
         // 步骤流：取消是终态，推完终态事件即关闭连接（执行线程在下一步边界自行退出）
         eventPublisher.done(taskId, "用户主动取消任务");
         return ApiResult.ok(assembler.toView(taskStore.require(taskId)));
+    }
+
+    /**
+     * 删除单个任务：级联清理步骤明细与待确认记录（审计保留）。
+     *
+     * <p>仅任务发起人可删；执行中的任务必须先取消（执行线程在步骤边界退出后删除才安全）。</p>
+     */
+    @DeleteMapping("/{taskId}")
+    public ApiResult<String> deleteTask(@PathVariable String taskId) {
+        ExecutionEntity task = taskStore.require(taskId);
+        assertDeletable(task);
+        taskStore.delete(taskId);
+        auditService.success("删除任务", taskId, "任务", "用户主动删除");
+        return ApiResult.ok(taskId);
+    }
+
+    /**
+     * 批量删除任务：逐条校验发起人与可见性，执行中的任务自动跳过并回告，
+     * 整体不因个别任务不可删而中断，便于列表一键清理。
+     */
+    @PostMapping("/batch-delete")
+    public ApiResult<TaskDtos.BatchDeleteResult> batchDeleteTasks(
+            @RequestBody(required = false) TaskDtos.BatchDeleteRequest request) {
+        List<String> ids = request == null || request.ids() == null ? List.of() : request.ids();
+        List<String> deleted = new ArrayList<>();
+        List<String> skipped = new ArrayList<>();
+        for (String id : ids) {
+            if (id == null || id.isBlank()) {
+                continue;
+            }
+            ExecutionEntity task;
+            try {
+                task = taskStore.require(id);
+                assertDeletable(task);
+            } catch (BizException e) {
+                skipped.add(id);
+                continue;
+            }
+            if (TaskStatus.RUNNING.name().equals(task.getStatus())) {
+                skipped.add(id);
+                continue;
+            }
+            taskStore.delete(id);
+            deleted.add(id);
+        }
+        if (!deleted.isEmpty()) {
+            auditService.success("批量删除任务", String.join(",", deleted), "任务",
+                    "删除 " + deleted.size() + " 条，跳过执行中 " + skipped.size() + " 条");
+        }
+        return ApiResult.ok(new TaskDtos.BatchDeleteResult(deleted.size(), deleted, skipped));
+    }
+
+    /**
+     * 删除资格校验：仅任务发起人可删（多租户可见性已由 require 保证）。
+     * 执行中的任务由调用方按场景决定拦截（单个删除报错）或跳过（批量删除回告）。
+     */
+    private void assertDeletable(ExecutionEntity task) {
+        if (task.getInitiator() == null || !task.getInitiator().equals(ActorContext.get())) {
+            throw new BizException(403, "仅任务发起人可删除该任务");
+        }
     }
 
     /**

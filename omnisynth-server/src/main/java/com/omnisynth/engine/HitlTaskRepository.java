@@ -15,4 +15,7 @@ public interface HitlTaskRepository extends JpaRepository<HitlTaskEntity, String
     List<HitlTaskEntity> findTop50ByOrderByCreatedAtDesc();
 
     Optional<HitlTaskEntity> findByExecutionIdAndNodeIdAndStatus(String executionId, String nodeId, String status);
+
+    /** 任务删除时级联清理待确认记录（含历史已处理记录） */
+    void deleteByExecutionId(String executionId);
 }

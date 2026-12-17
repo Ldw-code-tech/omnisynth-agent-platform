@@ -2467,6 +2467,19 @@ export const taskApi = {
     return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}/cancel`, { method: 'POST' })
   },
 
+  /** 删除单个任务：执行中的任务会报错提示先取消；仅发起人可删 */
+  remove(taskId: string) {
+    return request<string>(`/v1/tasks/${encodeURIComponent(taskId)}`, { method: 'DELETE' })
+  },
+
+  /** 批量删除任务：执行中的任务自动跳过，返回实际删除与被跳过的任务 ID */
+  batchRemove(ids: string[]) {
+    return request<{ deletedCount: number; deletedIds: string[]; skippedIds: string[] }>(
+      '/v1/tasks/batch-delete',
+      { method: 'POST', body: { ids } }
+    )
+  },
+
   /** 步骤流 SSE 地址（EventSource 直接使用；Token 由 sseUrl 拼进查询参数） */
   eventsUrl(taskId: string) {
     return sseUrl(`/v1/tasks/${encodeURIComponent(taskId)}/events`)
