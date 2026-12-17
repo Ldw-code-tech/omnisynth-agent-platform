@@ -13,25 +13,32 @@
  * 一期边界：仅支持 option 与 height 两个属性，不封装图表导出与事件透传；主题随全局深浅色切换。
  */
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import * as echarts from 'echarts'
+import type { ECharts, EChartsOption } from 'echarts'
 import { isDark } from '@/composables/useTheme'
 
 // 组件入参：option 为必填图表配置，height 默认 240px，页面可按版式覆盖
 const props = withDefaults(defineProps<{
-  option: echarts.EChartsOption
+  option: EChartsOption
   height?: string
 }>(), { height: '240px' })
 
 // 图表挂载节点引用，ECharts 初始化与尺寸观察都依赖它
 const el = ref<HTMLDivElement>()
+// ECharts 运行时按需加载：只在图表真正挂载时才拉取 echarts 分包，避免拖慢路由首屏
+type EChartsModule = typeof import('echarts')
+let echarts: EChartsModule | null = null
 // ECharts 实例延迟到挂载后创建；用普通变量而非 ref，避免把实例误做成响应式代理
-let chart: echarts.ECharts | null = null
+let chart: ECharts | null = null
 // 尺寸观察器：容器宽度变化时触发 chart.resize()，卸载时需断开
 let observer: ResizeObserver | null = null
+// 组件是否已卸载：异步加载 echarts 期间可能发生路由切换，需丢弃过期的渲染
+let unmounted = false
 
 /** 渲染图表：首次 init，之后用 notMerge=true 整体替换配置，防止旧系列残留；深色下使用 ECharts dark 主题 */
-function render() {
+async function render() {
   if (!el.value) return
+  if (!echarts) echarts = await import('echarts')
+  if (unmounted || !el.value) return
   if (!chart) chart = echarts.init(el.value, isDark.value ? 'dark' : undefined)
   chart.setOption({ backgroundColor: 'transparent', ...props.option }, true)
 }
@@ -40,12 +47,12 @@ function render() {
 watch(isDark, () => {
   chart?.dispose()
   chart = null
-  render()
+  void render()
 })
 
 // 挂载后立即渲染，并监听容器尺寸变化：侧栏折叠、窗口缩放时图表需要重新计算布局
 onMounted(() => {
-  render()
+  void render()
   if (el.value) {
     observer = new ResizeObserver(() => chart?.resize())
     observer.observe(el.value)
@@ -53,10 +60,11 @@ onMounted(() => {
 })
 
 // 父组件指标变化时深度监听 option，保证图表随筛选或数据刷新同步更新
-watch(() => props.option, render, { deep: true })
+watch(() => props.option, () => { void render() }, { deep: true })
 
 // 卸载前断开观察并销毁实例，避免路由切换后 ResizeObserver 与 ECharts 实例泄漏
 onBeforeUnmount(() => {
+  unmounted = true
   observer?.disconnect()
   chart?.dispose()
   chart = null

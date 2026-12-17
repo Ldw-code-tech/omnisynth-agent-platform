@@ -243,4 +243,25 @@ onBeforeUnmount(stopTick)
   border-radius: 8px;
   overflow-x: auto;
 }
+
+.omni-mermaid :deep(.omni-mermaid-graph svg) {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+
+.omni-mermaid :deep(.omni-mermaid-raw) {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.omni-mermaid :deep(.omni-mermaid-err) {
+  margin-top: 6px;
+  color: var(--danger);
+  font-size: 12px;
+}
 </style>

@@ -1322,7 +1322,7 @@ export default { name: 'AgentChatPanel' }
                       <span class="model-opt">默认模型</span>
                       <span v-if="!selectedModel" class="model-opt-cur">✓</span>
                     </a-menu-item>
-                    <a-menu-divider />
+                    <a-divider :margin="4" />
                     <a-menu-item v-for="m in modelOptions" :key="m.key">
                       <span class="model-opt">{{ m.label }}</span>
                       <span v-if="selectedModel === m.key" class="model-opt-cur">✓</span>

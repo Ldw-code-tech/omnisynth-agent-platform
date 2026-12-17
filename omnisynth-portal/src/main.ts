@@ -1,11 +1,8 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import ArcoVue from '@arco-design/web-vue'
-import ArcoVueIcon from '@arco-design/web-vue/es/icon'
-// 注意：ant-design-vue 不能 app.use() 全量注册——其组件前缀同为 a-，
-// 注册在 Arco 之后会把 a-dropdown / a-popover / a-input 等全部覆盖成 antd 组件，
-// 而 Arco 风格的 #content 插槽在 antd 组件上不存在，表现为「下拉菜单点了没反应」。
-// antd 相关组件（含 Ant Design X）在 ai-chat 系列里均为显式 import，无需全局注册。
+// Arco 组件与图标改为按需自动引入（见 vite.config.ts 的 ArcoResolver），入口不再全量注册；
+// ant-design-vue 同样不做全局注册——其组件前缀同为 a-，会覆盖 Arco 的 a-dropdown 等组件。
+// 仅保留两份全局样式：Arco 全量样式与 antd 重置样式。
 import '@arco-design/web-vue/dist/arco.css'
 import 'ant-design-vue/dist/reset.css'
 import '@vue-flow/core/dist/style.css'
@@ -24,7 +21,7 @@ import './styles/ai-chat.scss'
 import './views/portal/portal-shared.scss'
 
 // 应用入口（基于 create-vue 脚手架结构）
-// 注册顺序：Pinia → Router → Arco 组件库/图标 → 挂载。
+// 注册顺序：Pinia → Router → 挂载。
 // 业务数据由 src/api 统一提供，全部经由 HTTP 适配层访问后端 /api/v1。
 const app = createApp(App)
 
@@ -35,7 +32,5 @@ initTheme()
 
 app.use(createPinia())
 app.use(router)
-app.use(ArcoVue)
-app.use(ArcoVueIcon)
 
 app.mount('#app')

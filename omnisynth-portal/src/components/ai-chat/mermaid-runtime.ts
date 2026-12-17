@@ -1,12 +1,14 @@
+import { defineAsyncComponent, type Component } from 'vue'
+
 /**
- * mermaid 运行时入口
- * ------------------------------------------------------------------
- * 由对话 Markdown 渲染器在首次遇到 ```mermaid 代码块时按需 import，
- * 避免图表运行时（约 1MB）拖慢对话首屏。
+ * mermaid 运行时入口（独立构建产物 mermaid-runtime.js，固定文件名）。
+ * 入口本身保持极薄，真正依赖 mermaid 的图表组件通过动态 import 拆成独立分包：
+ * 1. 固定文件名的入口不随图表库升级而失效缓存；
+ * 2. 只有消息里出现 mermaid 代码块时才按需拉取图表分包。
  */
-import { Mermaid } from '@ant-design-x-vue/x-markdown'
+const MermaidAsync = defineAsyncComponent(() => import('./MermaidDiagram'))
 
-// 显式挂到全局：该入口以纯“副作用”方式单独产出，供对话渲染器运行时动态加载
-;(window as unknown as Record<string, unknown>).__omniMermaid = Mermaid
+// MarkdownRenderer 在运行时从该全局变量取组件
+;(window as unknown as Record<string, unknown>).__omniMermaid = MermaidAsync as Component
 
-export const mermaidComponent = Mermaid
+export const mermaidComponent = MermaidAsync

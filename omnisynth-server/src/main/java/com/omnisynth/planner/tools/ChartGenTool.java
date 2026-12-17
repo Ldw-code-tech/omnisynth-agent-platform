@@ -107,7 +107,7 @@ public class ChartGenTool implements BuiltinTool {
             svg.append(String.format("<text x=\"%.1f\" y=\"%.1f\" font-size=\"11\" fill=\"#4E5969\" text-anchor=\"middle\">%s</text>%n",
                     x + barW / 2, y - 6, esc(fmt(p.value()))));
             svg.append(String.format("<text x=\"%.1f\" y=\"%.1f\" font-size=\"11\" fill=\"#86909C\" text-anchor=\"middle\">%s</text>%n",
-                    x + barW / 2, PAD_TOP + plotH + 18, esc(shorten(p.label()))));
+                    x + barW / 2, (double) (PAD_TOP + plotH + 18), esc(shorten(p.label()))));
         }
         return svg.append("</svg>").toString();
     }
@@ -130,7 +130,7 @@ public class ChartGenTool implements BuiltinTool {
             svg.append(String.format("<circle cx=\"%.1f\" cy=\"%.1f\" r=\"3.5\" fill=\"%s\"/>%n",
                     x, y, COLORS[i % COLORS.length]));
             svg.append(String.format("<text x=\"%.1f\" y=\"%.1f\" font-size=\"11\" fill=\"#86909C\" text-anchor=\"middle\">%s</text>%n",
-                    x, PAD_TOP + plotH + 18, esc(shorten(p.label()))));
+                    x, (double) (PAD_TOP + plotH + 18), esc(shorten(p.label()))));
         }
         svg.append(String.format("<path d=\"%s\" fill=\"none\" stroke=\"#165DFF\" stroke-width=\"2\"/>%n", path));
         return svg.append("</svg>").toString();
@@ -162,9 +162,9 @@ public class ChartGenTool implements BuiltinTool {
             // 图例
             double ly = PAD_TOP + 30 + i * 22;
             svg.append(String.format("<rect x=\"%.1f\" y=\"%.1f\" width=\"12\" height=\"12\" fill=\"%s\"/>%n",
-                    WIDTH - 260, ly, COLORS[i % COLORS.length]));
+                    (double) (WIDTH - 260), ly, COLORS[i % COLORS.length]));
             svg.append(String.format("<text x=\"%.1f\" y=\"%.1f\" font-size=\"12\" fill=\"#4E5969\">%s：%s（%s%%）</text>%n",
-                    WIDTH - 240, ly + 11, esc(shorten(p.label())), esc(fmt(p.value())), Math.round(ratio * 100)));
+                    (double) (WIDTH - 240), ly + 11, esc(shorten(p.label())), esc(fmt(p.value())), Math.round(ratio * 100)));
             angle += delta;
         }
         return svg.append("</svg>").toString();
