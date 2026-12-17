@@ -21,12 +21,12 @@ import {
   MenuFoldOutlined, MenuUnfoldOutlined, PaperClipOutlined, PictureOutlined,
   PlusOutlined, ReloadOutlined, RobotOutlined, StopOutlined, UserOutlined,
   ReadOutlined, FileTextOutlined, ArrowUpOutlined, EditOutlined, ShareAltOutlined,
-  UndoOutlined
+  UndoOutlined, DownOutlined
 } from '@ant-design/icons-vue'
 import { api } from '@/api'
 import { openStream } from '@/api/http'
 import type {
-  Agent, AgentPromptView, ChatContentPart, ChatMessage, ChatSession, ChatSource
+  Agent, AgentPromptView, ChatContentPart, ChatMessage, ChatSession, ChatSource, ModelItem
 } from '@/types'
 import MarkdownRenderer from './MarkdownRenderer.vue'
 import { writeClipboard } from './clipboard'
@@ -217,6 +217,8 @@ function notifySessionsChanged() {
 
 onMounted(() => {
   if (props.showSessions) void refreshSessions()
+  // 列表实例只负责会话列表，不需要模型下拉
+  if (!props.listOnly) void loadModels()
 })
 
 // 外部要求同步：重新拉取列表，并保留当前选中的会话
@@ -345,6 +347,45 @@ function onPromptClick(info: { data: { label?: unknown } }) {
 /* ---------------- 附件 ---------------- */
 /** 加号下拉菜单状态：打开时按钮高亮 */
 const menuOpen = ref(false)
+
+/* ---------------- 模型选择 ---------------- */
+/** 可选模型列表：只取启用状态的模型，避免选到维护中的不可用模型 */
+const modelList = ref<ModelItem[]>([])
+/** 当前选中的模型 id：空串表示跟随智能体默认配置 */
+const selectedModel = ref('')
+const modelLoading = ref(false)
+
+const modelOptions = computed(() => modelList.value
+  .filter(m => m.status === '启用')
+  .map(m => ({ key: m.id, label: m.name })))
+
+/** 模型名展示：未选择时显示「默认模型」 */
+const modelLabel = computed(() => {
+  if (!selectedModel.value) return '默认模型'
+  const hit = modelList.value.find(m => m.id === selectedModel.value)
+  return hit?.name || selectedModel.value
+})
+
+/**
+ * 加载可用模型：失败时静默降级为「默认模型」，
+ * 不能因为模型列表拉取失败而阻断对话输入。
+ */
+async function loadModels() {
+  if (modelLoading.value || modelList.value.length) return
+  modelLoading.value = true
+  try {
+    modelList.value = await api.listModels()
+  } catch {
+    modelList.value = []
+  } finally {
+    modelLoading.value = false
+  }
+}
+
+function onModelSelect(key: string) {
+  selectedModel.value = key
+}
+
 /** 隐藏的原生文件选择器：分别承接「上传文件」与「上传图片」 */
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const imageInputRef = ref<HTMLInputElement | null>(null)
@@ -723,7 +764,8 @@ async function sendToSession(question: string, rawText: string, files: File[]) {
       sessionId: sid,
       agentId: current?.id,
       agentName: agentName.value,
-      modelId: current?.modelId,
+      // 用户在输入框选定的模型优先，未选则跟随智能体默认配置
+      modelId: selectedModel.value || current?.modelId,
       content: question,
       // 多模态片段：仅携带可序列化字段（本地预览 URL 不带出去）
       parts: parts.map(p => ({
@@ -1258,6 +1300,29 @@ export default { name: 'AgentChatPanel' }
               </div>
             </template>
             <template #suffix>
+              <!-- 模型选择：与发送按钮同处右下角，未选时跟随智能体默认模型 -->
+              <a-dropdown placement="topRight" trigger="click" :hide-on-select="true">
+                <button class="model-pick" :title="`当前模型：${modelLabel}`">
+                  <span class="model-pick-name">{{ modelLabel }}</span>
+                  <DownOutlined class="model-pick-caret" />
+                </button>
+                <template #content>
+                  <a-menu class="model-menu" @click="(key: string) => onModelSelect(String(key))">
+                    <a-menu-item key="">
+                      <span class="model-opt">默认模型</span>
+                      <span v-if="!selectedModel" class="model-opt-cur">✓</span>
+                    </a-menu-item>
+                    <a-menu-divider />
+                    <a-menu-item v-for="m in modelOptions" :key="m.key">
+                      <span class="model-opt">{{ m.label }}</span>
+                      <span v-if="selectedModel === m.key" class="model-opt-cur">✓</span>
+                    </a-menu-item>
+                    <a-menu-item v-if="!modelOptions.length" key="__empty" disabled>
+                      暂无可选模型
+                    </a-menu-item>
+                  </a-menu>
+                </template>
+              </a-dropdown>
               <button
                 v-if="sending"
                 class="sender-stop"
@@ -1279,10 +1344,6 @@ export default { name: 'AgentChatPanel' }
           </Sender>
 
           <!-- 附件区：点击「+」下拉选择上传文件/图片后，所选文件以标签形式展示在输入框下方 -->
-        </div>
-        <div class="chat-foot">
-          <span>内容由 AI 生成，无法确保真实准确，仅供参考。</span>
-          <span v-if="sending" class="foot-stop" @click="stopGenerating"><StopOutlined /> 停止生成</span>
         </div>
       </div>
     </section>
@@ -1664,18 +1725,106 @@ export default { name: 'AgentChatPanel' }
   padding-top: 4px;
 }
 
+/*
+ * 输入卡片：参考 Trae 的悬浮输入框
+ * 输入区在上、工具栏在下，整体用柔和阴影代替重边框，
+ * 聚焦时仅加深一点边框与阴影，避免抢视线。
+ */
 .sender-card {
-  padding: 8px 10px 6px;
+  padding: 10px 12px 8px;
   background: var(--panel-bg);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: 0 2px 10px rgb(15 23 42 / 4%);
+  border: 1px solid var(--line-2);
+  border-radius: 16px;
+  box-shadow: 0 4px 16px rgb(15 23 42 / 6%), 0 1px 3px rgb(15 23 42 / 4%);
   transition: border-color 0.2s, box-shadow 0.2s;
 }
 
 .sender-card:focus-within {
-  border-color: var(--brand);
-  box-shadow: 0 2px 14px rgb(77 107 254 / 12%);
+  border-color: var(--line);
+  box-shadow: 0 6px 20px rgb(15 23 42 / 9%), 0 1px 3px rgb(15 23 42 / 5%);
+}
+
+/* 输入框本体：去掉 Sender 自带边框，让整张卡片成为输入框 */
+.sender-plain :deep(textarea) {
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.sender-plain :deep(.ant-sender-input),
+.sender-plain :deep(.ant-sender-content) {
+  background: transparent;
+}
+
+/* 底部工具行：左侧工具、右侧模型与发送，整体留一点与输入文字的间距 */
+.sender-card :deep(.ant-sender-footer) {
+  margin-top: 6px;
+  align-items: center;
+}
+
+/* 模型选择：胶囊按钮，hover 加深，与发送按钮同高 */
+.model-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  max-width: 168px;
+  margin-right: 6px;
+  padding: 0 8px 0 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.model-pick:hover {
+  background: var(--fill-1);
+  color: var(--ink);
+}
+
+.model-pick-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.model-pick-caret {
+  flex: none;
+  font-size: 10px;
+  color: var(--ink-3);
+}
+
+/* 模型下拉：选项右侧显示当前勾选 */
+.model-menu {
+  min-width: 200px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 10px;
+}
+
+.model-menu :deep(.arco-menu-item) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 34px;
+  font-size: 13px;
+  border-radius: 7px;
+}
+
+.model-opt {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.model-opt-cur {
+  flex: none;
+  margin-left: 12px;
+  color: var(--brand);
+  font-weight: 600;
 }
 
 .sender-tools {
@@ -1823,23 +1972,6 @@ export default { name: 'AgentChatPanel' }
 }
 
 .pending-file button:hover { color: var(--danger, #f53f3f); }
-
-.chat-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-top: 6px;
-  color: var(--ink-3);
-  font-size: 12px;
-}
-
-.foot-stop {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--brand);
-  cursor: pointer;
-}
 
 /* 让 Sender 内部容器铺满卡片，工具栏与发送按钮靠下对齐 */
 :deep(.omni-ai-sender .ant-sender),
