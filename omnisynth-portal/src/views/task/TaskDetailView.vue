@@ -2,9 +2,6 @@
   <div class="task-detail">
     <div class="page-head">
       <div class="head-left">
-        <a-button size="small" @click="back">
-          <template #icon><icon-arrow-left /></template>返回
-        </a-button>
         <div>
           <h1>{{ task?.goal || '任务详情' }}</h1>
           <p class="sub">
@@ -19,7 +16,10 @@
         </div>
       </div>
       <div class="acts">
-        <a-button :loading="loading" @click="reload">
+        <a-button @click="back">
+          <template #icon><icon-arrow-left /></template>返回
+        </a-button>
+        <a-button :loading="loading" @click="reload()">
           <template #icon><icon-refresh /></template>刷新
         </a-button>
         <a-button v-if="canConfirm" type="primary" :loading="acting" @click="confirmPlan">确认计划</a-button>
@@ -445,9 +445,9 @@ async function reloadBudget() {
 }
 
 /** 拉取详情（SSE 之外的兜底路径，也是首屏数据来源） */
-async function reload() {
+async function reload(silent = false) {
   if (!taskId.value) return
-  loading.value = true
+  if (!silent) loading.value = true
   try {
     task.value = await taskApi.detail(taskId.value)
     if (isTerminal(task.value.status)) {
@@ -456,9 +456,9 @@ async function reload() {
     // 详情与预算一起刷新，保证 Token / 步数 / 耗时口径一致
     await reloadBudget()
   } catch (e) {
-    Message.error((e as Error).message || '加载任务详情失败')
+    if (!silent) Message.error((e as Error).message || '加载任务详情失败')
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
 }
 
@@ -547,6 +547,9 @@ function applyTaskEvent(raw: string) {
       errorMessage: (payload.errorMessage as string) ?? task.value.errorMessage
     }
     pushEvent('task', '任务', String(payload.reason ?? '状态更新'))
+    // 任务状态切换到终态时兜底静默刷新一次，保证最终字段（耗时 / 原因 / 产物）完整
+    const status = String(payload.status ?? '')
+    if (isTerminal(status)) reload(true)
   } catch {
     // 单条事件解析失败不影响整体，下一条会继续
   }
@@ -563,6 +566,7 @@ function applyStepEvent(raw: string) {
     }
     const step = payload.step
     if (!task.value || !step) return
+    const prev = task.value.steps.find(s => s.stepId === step.stepId)
     const steps = task.value.steps.map(s => (s.stepId === step.stepId ? step : s))
     task.value = {
       ...task.value,
@@ -572,11 +576,37 @@ function applyStepEvent(raw: string) {
       totalSteps: Number(payload.totalSteps ?? task.value.totalSteps)
     }
     pushEvent('step', '步骤', `「${step.title}」${step.statusText}`)
+    // 步骤收尾（成功 / 跳过 / 失败）时提示用户并整页静默刷新，日志与产物随详情接口同步
+    notifyStepFinished(step, prev?.status)
     // 步骤推进可能伴随 Token 消耗与耗时增长，顺带刷新一次控制闸快照
     reloadBudget()
   } catch {
     // 解析失败忽略
   }
+}
+
+/** 已提示过收尾结果的步骤（stepId + status），避免重连补发重复弹提示 */
+const notifiedSteps = new Set<string>()
+
+/**
+ * 步骤收尾提示 + 静默刷新：
+ * 步骤从进行中变为 SUCCESS / SKIPPED / FAILED 时，向用户弹出结果提示，
+ * 并静默拉取一次详情，让执行日志、产物面板与统计卡保持最新。
+ */
+function notifyStepFinished(step: TaskStepView, prevStatus?: string) {
+  const terminal = ['SUCCESS', 'SKIPPED', 'FAILED']
+  if (!terminal.includes(step.status) || prevStatus === step.status) return
+  const key = `${step.stepId}:${step.status}`
+  if (notifiedSteps.has(key)) return
+  notifiedSteps.add(key)
+  const label = `第 ${step.seq} 步「${step.title}」`
+  if (step.status === 'FAILED') {
+    Message.error(`${label}执行失败`)
+  } else {
+    Message.success(`${label}${step.status === 'SKIPPED' ? '已跳过' : '已完成'}，进入下一步`)
+  }
+  // 静默刷新：不触发刷新按钮 loading，避免连续步骤时按钮闪烁
+  reload(true)
 }
 
 function pushEvent(type: string, typeText: string, reason: string) {
