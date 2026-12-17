@@ -18,7 +18,7 @@
         <div class="kv"><span>累计调用</span><b>{{ formatCalls(agent.calls) }} 次</b></div>
         <div class="kv"><span>责任人</span><b>{{ agent.owner }}</b></div>
         <div class="kv"><span>能力标签</span><b>{{ agent.capabilities.slice(0, 3).join(' / ') }}</b></div>
-        <div class="kv"><span>人工确认</span><b>{{ agent.hitl ? '强制 HITL' : '无需人工确认' }}</b></div>
+        <div class="kv"><span>人工确认</span><b>{{ agent.hitl ? '强制人工确认' : '无需人工确认' }}</b></div>
       </div>
       <div class="dlg-foot">
         <button class="pbtn ghost" @click="emit('close')">取消</button>

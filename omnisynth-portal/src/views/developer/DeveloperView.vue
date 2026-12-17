@@ -188,7 +188,7 @@
                   <template v-else-if="record.status === '灰度中'">
                     <a-button
                       size="mini" type="primary" style="margin-left: 6px"
-                      title="前置条件：审批通过进入灰度、灰度试运行无阻断问题、HITL 待确认事项已处理；与工作台「全量发布」等价"
+                      title="前置条件：审批通过进入灰度、灰度试运行无阻断问题、人工确认待办事项已处理；与工作台「全量发布」等价"
                       @click="changeAgentStatus(record, 'publish')"
                     >全量上线</a-button>
                     <a-button size="mini" status="warning" style="margin-left: 6px" @click="changeAgentStatus(record, 'offline')">下线</a-button>
@@ -1283,7 +1283,7 @@ async function changeAgentStatus(agent: Agent, action: 'submit' | 'publish' | 'o
   if (action === 'publish') {
     Modal.confirm({
       title: '全量上线',
-      content: `确认将「${agent.name}」从灰度中转为已上线？前置条件：审批已通过并进入灰度；灰度试运行无阻断问题；HITL 待确认事项已处理。发布后门户与控制台上线数量同步更新。`,
+      content: `确认将「${agent.name}」从灰度中转为已上线？前置条件：审批已通过并进入灰度；灰度试运行无阻断问题；人工确认待办事项已处理。发布后门户与控制台上线数量同步更新。`,
       okText: '全量上线',
       cancelText: '取消',
       onOk: () => applyAgentStatus(agent, action)

@@ -76,7 +76,7 @@
             class="todo-item"
             @click="router.push('/work')"
           >
-            <span class="chip danger"><span class="dot"></span>HITL</span>
+            <span class="chip danger"><span class="dot"></span>人工确认</span>
             <div class="todo-main">
               <b>{{ item.title }}</b>
               <span>{{ item.agentName }} · 申请人 {{ item.applicant }} · 截止 {{ item.deadline }}</span>

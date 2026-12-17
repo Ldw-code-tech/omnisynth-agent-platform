@@ -422,7 +422,7 @@
   <!-- 人工确认弹窗：真实执行到 HITL 节点时强制弹出，未确认不推进下游 -->
   <a-modal
     v-model:visible="hitlVisible"
-    title="人工确认（HITL）"
+    title="人工确认"
     :width="540"
     :closable="false"
     :mask-closable="false"
@@ -540,7 +540,7 @@ const NODE_META: Record<FlowNodeKind, NodeMeta> = {
   tool: { kind: 'tool', label: '工具', desc: 'MCP 服务 / 内部 API 调用', color: '#FF7D00', bg: '#fff7e8', icon: IconSettings, defaultLabel: '工具节点', defaultConfig: { service: 'meeting.getReceiptStatus' } },
   knowledge: { kind: 'knowledge', label: '知识检索', desc: '检索知识库并拼接引用上下文', color: '#7CB305', bg: '#f0fbe6', icon: IconBook, defaultLabel: '知识检索', defaultConfig: { knowledgeBaseIds: '', query: '', topK: 3 } },
   control: { kind: 'control', label: '控制', desc: '条件分支 / 循环 / 变量映射', color: '#00B42A', bg: '#e8ffea', icon: IconBranch, defaultLabel: '条件分支', defaultConfig: { expression: '未回执人数 > 0' } },
-  hitl: { kind: 'hitl', label: '人工确认', desc: '高风险动作强制 HITL 停点', color: '#F53F3F', bg: '#ffece8', icon: IconUser, defaultLabel: '人工确认', defaultConfig: { confirmRole: '会议发起人', timeout: 15, escalateTo: '团队负责人' } },
+  hitl: { kind: 'hitl', label: '人工确认', desc: '高风险动作强制人工确认停点', color: '#F53F3F', bg: '#ffece8', icon: IconUser, defaultLabel: '人工确认', defaultConfig: { confirmRole: '会议发起人', timeout: 15, escalateTo: '团队负责人' } },
   output: { kind: 'output', label: '输出', desc: '消息推送 / 结果回写', color: '#13C2C2', bg: '#e8fffb', icon: IconSend, defaultLabel: '结果输出', defaultConfig: { channel: '企业微信' } }
 }
 

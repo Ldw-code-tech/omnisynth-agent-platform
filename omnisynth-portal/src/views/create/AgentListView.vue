@@ -86,7 +86,7 @@
           <span class="chip primary">{{ a.form }}</span>
           <span class="chip success">{{ a.agentType }}</span>
           <span class="chip" :class="a.priority === 'P0' ? 'danger' : ''">{{ a.priority }}</span>
-          <span v-if="a.hitl" class="chip danger">强制 HITL</span>
+          <span v-if="a.hitl" class="chip danger">强制人工确认</span>
           <span class="chip">{{ a.version }}</span>
         </div>
         <div class="card-foot">
@@ -209,7 +209,7 @@
             <a-form-item label="简介">
               <a-textarea v-model="form.description" :rows="3" placeholder="一句话说明智能体解决什么问题" />
             </a-form-item>
-            <a-form-item label="高风险动作（HITL）">
+            <a-form-item label="高风险动作（人工确认）">
               <a-space direction="vertical" size="small">
                 <a-switch v-model="form.hitl" />
                 <span class="small muted">开启后，涉及用印 / 派单 / 发布 / 资金 / 合规初筛的动作必须人工确认</span>
@@ -254,7 +254,7 @@
               <div class="draft-grid">
                 <div><span class="muted">名称</span><b>{{ draft.name }}</b></div>
                 <div><span class="muted">业务域 / 场景组</span><b>{{ draft.domain }} · {{ draft.group }}</b></div>
-                <div><span class="muted">人工确认</span><b>{{ draft.hitl ? '强制 HITL' : '无需强制' }}</b></div>
+                <div><span class="muted">人工确认</span><b>{{ draft.hitl ? '强制人工确认' : '无需强制' }}</b></div>
                 <div><span class="muted">能力</span><b>{{ draft.capabilities.join('、') || '—' }}</b></div>
               </div>
               <p v-if="draft.description" class="draft-desc">{{ draft.description }}</p>

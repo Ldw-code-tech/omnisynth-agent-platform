@@ -94,7 +94,7 @@
               <p class="ad">{{ a.description }}</p>
               <div class="tags">
                 <span class="g">{{ isPro(a) ? '按用量开通' : '即点即用' }}</span>
-                <span v-if="a.hitl" class="w">HITL</span>
+                <span v-if="a.hitl" class="w">人工确认</span>
                 <span>{{ a.successRate }}% 成功率</span>
               </div>
               <div class="afoot">

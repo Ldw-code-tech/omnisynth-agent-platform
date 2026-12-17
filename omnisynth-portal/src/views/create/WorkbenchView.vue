@@ -282,7 +282,7 @@
               </div>
               <div v-else class="notice info">
                 <icon-info-circle />
-                当前未开启 HITL。若智能体涉及对外发送、名单生成、超期转人工等动作，建议开启强制人工确认。
+                当前未开启人工确认。若智能体涉及对外发送、名单生成、超期转人工等动作，建议开启强制人工确认。
               </div>
 
               <div class="field">
@@ -417,7 +417,7 @@ const SECTIONS: SectionItem[] = [
   { key: 'tools', label: '工具挂载', icon: IconTool },
   { key: 'knowledge', label: '知识库绑定', icon: IconBook },
   { key: 'workflow', label: '工作流引用', icon: IconBranch },
-  { key: 'hitl', label: 'HITL 节点', icon: IconSafe }
+  { key: 'hitl', label: '人工确认节点', icon: IconSafe }
 ]
 
 const activeSection = ref<SectionKey>('prompt')
@@ -614,7 +614,7 @@ function publishAgent() {
     content: () =>
       h('div', { style: 'line-height:1.8' }, [
         h('div', `确认将「${current.name}」从灰度中转为已上线？`),
-        h('div', '前置条件：①审批中心已审核通过并进入灰度；②灰度试运行无阻断问题；③HITL 待确认事项已处理。'),
+        h('div', '前置条件：①审批中心已审核通过并进入灰度；②灰度试运行无阻断问题；③人工确认待办事项已处理。'),
         h('div', '发布后门户与控制台的上线数量将同步更新，后续可在工作台下线。')
       ]),
     okText: '全量发布',

@@ -257,7 +257,7 @@
         <a-form-item label="简介">
           <a-textarea v-model="form.description" :rows="3" placeholder="一句话说明智能体解决什么问题" />
         </a-form-item>
-        <a-checkbox v-model="form.hitl">包含高风险动作，强制插入人工确认节点（HITL）</a-checkbox>
+        <a-checkbox v-model="form.hitl">包含高风险动作，强制插入人工确认节点</a-checkbox>
       </a-form>
     </a-modal>
   </div>
