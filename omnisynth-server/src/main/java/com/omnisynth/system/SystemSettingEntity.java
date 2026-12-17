@@ -39,6 +39,10 @@ public class SystemSettingEntity {
     @Column(columnDefinition = "text")
     private String logo;
 
+    /** 登录页视觉图片：图片 data URI（前端上传前已压缩），为空时回退默认 CSS 插画 */
+    @Column(columnDefinition = "text")
+    private String loginVisual;
+
     /** 登录页欢迎语（品牌介绍区副文案） */
     @Column(length = 200)
     private String loginSlogan;

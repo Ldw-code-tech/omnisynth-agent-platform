@@ -131,6 +131,7 @@ public final class SystemDtos {
             String platformName,
             String platformSubtitle,
             String logo,
+            String loginVisual,
             String loginSlogan,
             String footerText,
             String beianNo,
@@ -139,11 +140,12 @@ public final class SystemDtos {
     ) {
     }
 
-    /** 系统设置更新请求：logo 为 data URI（前端已压缩），置空表示清除 */
+    /** 系统设置更新请求：logo 与 loginVisual 为 data URI（前端已压缩），置空表示清除 */
     public record SettingRequest(
             @NotBlank @Size(max = 40) String platformName,
             @Size(max = 60) String platformSubtitle,
             String logo,
+            String loginVisual,
             @Size(max = 200) String loginSlogan,
             @Size(max = 120) String footerText,
             @Size(max = 60) String beianNo,

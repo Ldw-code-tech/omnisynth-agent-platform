@@ -439,6 +439,7 @@ public class SystemService {
         entity.setPlatformName(name);
         entity.setPlatformSubtitle(trimToNull(request.platformSubtitle()));
         entity.setLogo(trimToNull(request.logo()));
+        entity.setLoginVisual(trimToNull(request.loginVisual()));
         entity.setLoginSlogan(trimToNull(request.loginSlogan()));
         entity.setFooterText(trimToNull(request.footerText()));
         entity.setBeianNo(trimToNull(request.beianNo()));
@@ -592,7 +593,7 @@ public class SystemService {
 
     private SystemDtos.SettingView toSettingView(SystemSettingEntity entity) {
         return new SystemDtos.SettingView(entity.getPlatformName(), entity.getPlatformSubtitle(),
-                entity.getLogo(), entity.getLoginSlogan(), entity.getFooterText(),
+                entity.getLogo(), entity.getLoginVisual(), entity.getLoginSlogan(), entity.getFooterText(),
                 entity.getBeianNo(), entity.getContactEmail(),
                 entity.getUpdatedAt() == null ? "" : entity.getUpdatedAt().format(TIME_FMT));
     }

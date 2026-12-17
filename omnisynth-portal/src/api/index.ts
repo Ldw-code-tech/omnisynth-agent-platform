@@ -920,6 +920,8 @@ export interface SystemSettings {
   platformName: string
   platformSubtitle: string
   logo: string
+  /** 登录页左侧视觉图片（data URI），为空时登录页使用内置 CSS 插画 */
+  loginVisual: string
   loginSlogan: string
   footerText: string
   beianNo: string
@@ -1065,6 +1067,7 @@ export const api = {
       platformName: row.platformName || '万象智合',
       platformSubtitle: row.platformSubtitle || 'OmniSynth',
       logo: row.logo || '',
+      loginVisual: row.loginVisual || '',
       loginSlogan: row.loginSlogan || '',
       footerText: row.footerText || '',
       beianNo: row.beianNo || '',

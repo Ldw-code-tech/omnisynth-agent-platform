@@ -12,6 +12,7 @@ const DEFAULTS: SystemSettings = {
   platformName: '万象智合',
   platformSubtitle: 'OmniSynth',
   logo: '',
+  loginVisual: '',
   loginSlogan: '',
   footerText: '',
   beianNo: '',

@@ -61,6 +61,29 @@
           </div>
         </div>
         <div class="frow">
+          <label>登录页视觉图片</label>
+          <div class="visual-row">
+            <div class="visual-preview">
+              <img v-if="visual" :src="visual" alt="登录页视觉图片" />
+              <span v-else class="small muted">未设置，使用默认插画</span>
+            </div>
+            <div class="logo-ops">
+              <div class="row gap6">
+                <a-button size="small" @click="visualInput?.click()">{{ visual ? '更换图片' : '上传图片' }}</a-button>
+                <a-button v-if="visual" size="small" status="danger" @click="visual = ''">移除</a-button>
+              </div>
+              <span class="small muted">应用于登录页左侧视觉区，自动压缩到最长边 1400px；未上传时显示默认插画</span>
+            </div>
+            <input
+              ref="visualInput"
+              type="file"
+              accept="image/*"
+              style="display: none"
+              @change="onVisualChange"
+            />
+          </div>
+        </div>
+        <div class="frow">
           <label>登录欢迎语</label>
           <a-textarea
             v-model="form.loginSlogan"
@@ -154,6 +177,9 @@ const settings = useSettingsStore()
 const saving = ref(false)
 const logo = ref('')
 const logoInput = ref<HTMLInputElement>()
+/** 登录页左侧视觉图片（data URI），与表单一起点击「保存设置」提交 */
+const visual = ref('')
+const visualInput = ref<HTMLInputElement>()
 
 const form = reactive({
   platformName: '',
@@ -183,6 +209,7 @@ onMounted(async () => {
   form.beianNo = settings.data.beianNo
   form.contactEmail = settings.data.contactEmail
   logo.value = settings.data.logo
+  visual.value = settings.data.loginVisual
   // 头像配置卡：拉取智能体列表（含已保存的 avatar）
   agentsLoading.value = true
   try {
@@ -228,10 +255,10 @@ async function clearAvatar(agent: Agent) {
 }
 
 /**
- * 选图统一入口：校验类型与大小后压缩到最长边 128px 转 data URI。
- * callback 返回目标语义由调用方决定（平台 LOGO / 智能体头像）。
+ * 选图统一入口：校验类型与大小后压缩到指定最长边转 data URI。
+ * callback 返回目标语义由调用方决定（平台 LOGO / 智能体头像 / 登录页视觉图片）。
  */
-function readCompressedImage(e: Event, onSuccess: (dataUri: string) => void) {
+function readCompressedImage(e: Event, maxSize: number, onSuccess: (dataUri: string) => void) {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
@@ -248,7 +275,7 @@ function readCompressedImage(e: Event, onSuccess: (dataUri: string) => void) {
   reader.onload = () => {
     const img = new Image()
     img.onload = () => {
-      const scale = 128 / Math.max(img.width, img.height)
+      const scale = Math.min(1, maxSize / Math.max(img.width, img.height))
       const w = Math.max(1, Math.round(img.width * scale))
       const h = Math.max(1, Math.round(img.height * scale))
       const canvas = document.createElement('canvas')
@@ -269,9 +296,16 @@ function readCompressedImage(e: Event, onSuccess: (dataUri: string) => void) {
 }
 
 function onLogoChange(e: Event) {
-  readCompressedImage(e, (dataUri) => {
+  readCompressedImage(e, 128, (dataUri) => {
     logo.value = dataUri
     Message.success('LOGO 已就绪，点击右上角「保存设置」生效')
+  })
+}
+
+function onVisualChange(e: Event) {
+  readCompressedImage(e, 1400, (dataUri) => {
+    visual.value = dataUri
+    Message.success('登录页视觉图片已就绪，点击右上角「保存设置」生效')
   })
 }
 
@@ -285,7 +319,7 @@ function onAvatarChange(e: Event) {
   const target = avatarTarget
   if (!target) return
   uploadingId.value = target.id
-  readCompressedImage(e, async (dataUri) => {
+  readCompressedImage(e, 128, async (dataUri) => {
     try {
       agents.value = agents.value.map(a => a.id === target.id ? { ...a, avatar: dataUri } : a)
       await api.updateAgentAvatar(target.id, dataUri)
@@ -310,7 +344,7 @@ async function save() {
   }
   saving.value = true
   try {
-    await settings.update({ ...form, logo: logo.value })
+    await settings.update({ ...form, logo: logo.value, loginVisual: visual.value })
     Message.success('设置已保存并全站生效')
   } catch (e) {
     Message.error(e instanceof Error ? e.message : '保存失败，请稍后重试')
@@ -386,6 +420,33 @@ async function save() {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.visual-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.visual-preview {
+  width: 160px;
+  height: 100px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--fill-1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  text-align: center;
+  padding: 4px;
+}
+
+.visual-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .preview-box {

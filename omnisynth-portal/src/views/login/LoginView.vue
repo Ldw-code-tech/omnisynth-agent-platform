@@ -16,7 +16,9 @@
         <b>{{ settings.data.platformName }}</b>
       </div>
 
-      <div class="art">
+      <!-- 系统设置中配置的登录页视觉图片：优先展示，未配置时回退默认 CSS 插画 -->
+      <img v-if="settings.data.loginVisual" class="login-visual" :src="settings.data.loginVisual" alt="登录页视觉图片" />
+      <div v-else class="art">
         <div class="art-bubble"><i></i><i></i><i></i></div>
         <div class="art-badge"></div>
         <div class="art-card art-code">
@@ -306,6 +308,11 @@ async function doLogin() {
 .brand-row b { font-size: 16px; color: #1d2129; letter-spacing: 0.5px; }
 
 .art { position: absolute; inset: 0; z-index: 1; }
+/* 自定义登录页视觉图片：铺满左侧区域并保持比例裁切 */
+.login-visual {
+  position: absolute; inset: 0; z-index: 1;
+  width: 100%; height: 100%; object-fit: cover;
+}
 /* 想法气泡：三个圆点代替文字 */
 .art-bubble {
   position: absolute; left: 15%; top: 17%;
@@ -366,14 +373,14 @@ async function doLogin() {
 /* ---------------- 右侧表单区 ---------------- */
 .login-right {
   position: relative;
-  display: flex; flex-direction: column; align-items: center;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
   padding: 0 32px; background: #fff;
 }
-.top-bar { width: 100%; display: flex; justify-content: flex-end; padding: 20px 6px 0; }
+.top-bar { position: absolute; top: 20px; right: 38px; display: flex; justify-content: flex-end; }
 .top-bar a { font-size: 13px; color: #7b5cff; cursor: pointer; text-decoration: none; }
 .top-bar a:hover { opacity: 0.8; }
 
-.login-card { width: 100%; max-width: 360px; margin-top: 9vh; }
+.login-card { width: 100%; max-width: 360px; }
 .login-card h2 {
   font-size: 24px; font-weight: 600; color: #1d2129;
   letter-spacing: 0.3px; line-height: 1.4;
