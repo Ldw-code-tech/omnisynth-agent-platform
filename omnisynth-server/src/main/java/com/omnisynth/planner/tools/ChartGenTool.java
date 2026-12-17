@@ -71,8 +71,11 @@ public class ChartGenTool implements BuiltinTool {
             default -> renderBar(title, points);
         };
         String fileName = safeName(ctx.stepId(), "chart", ".svg");
-        WorkspaceDtos.FileView file = workspaceService.upload(ctx.workspaceId(), "/", fileName,
-                svg.getBytes(StandardCharsets.UTF_8));
+        // 落盘到任务产物目录 /产物/<任务名>/：产物按任务名称分类，不散落根目录
+        String dir = FileTools.taskOutputDir(ctx);
+        workspaceService.ensureDir(ctx.workspaceId(), dir, "TASK_OUTPUT", ctx.taskId());
+        WorkspaceDtos.FileView file = workspaceService.upload(ctx.workspaceId(), dir, fileName,
+                svg.getBytes(StandardCharsets.UTF_8), "TASK_OUTPUT", ctx.taskId());
         ToolResult.Artifact artifact = new ToolResult.Artifact(
                 file.name(), file.path(), file.sizeBytes(), "image/svg+xml");
         return ToolResult.of("已生成" + typeText(chartType) + "图表 " + file.path()

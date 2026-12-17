@@ -151,8 +151,10 @@ public class WorkspaceService {
         List<WorkspaceFileEntity> entries =
                 fileRepository.findByWorkspaceIdAndParentPathAndDeletedFalse(workspace.getId(), path);
         List<WorkspaceDtos.FileView> views = entries.stream()
-                // 目录在前、文件在后；同类按名称升序，前端体验一致
+                // 目录在前、文件在后；组内按更新时间倒序（最新任务产物在上），时间相同按名称稳定排序
                 .sorted(Comparator.comparing((WorkspaceFileEntity e) -> !e.directory())
+                        .thenComparing(e -> e.getUpdatedAt() == null ? LocalDateTime.MIN : e.getUpdatedAt(),
+                                Comparator.reverseOrder())
                         .thenComparing(WorkspaceFileEntity::getName))
                 .map(WorkspaceDtos.FileView::of).toList();
         return new WorkspaceDtos.DirectoryView(workspace.getId(), path, breadcrumbs(path), views, views.size());
@@ -212,6 +214,16 @@ public class WorkspaceService {
         entity.setSource(source == null || source.isBlank() ? "UPLOAD" : source);
         entity.setSourceRef(sourceRef);
         fileRepository.save(entity);
+        // 刷新父目录更新时间：文件中心按时间倒序展示时，最近有写入的任务目录排在最前
+        if (!dir.equals("/")) {
+            fileRepository.findByWorkspaceIdAndPathAndDeletedFalse(workspace.getId(), dir)
+                    .ifPresent(parentDir -> {
+                        if (parentDir.directory()) {
+                            parentDir.setUpdatedAt(LocalDateTime.now());
+                            fileRepository.save(parentDir);
+                        }
+                    });
+        }
         touch(workspace, (int) Math.min(sizeMb, Integer.MAX_VALUE), 1, storage.name());
         // 文件写入代表用户活跃：刷新挂载该空间的沙箱心跳，避免被空闲回收
         sandboxLauncher.touchWorkspaceSandbox(workspace.getId());
@@ -253,6 +265,15 @@ public class WorkspaceService {
      */
     @Transactional
     public WorkspaceDtos.FileView ensureDir(String workspaceId, String rawDirPath) {
+        return ensureDir(workspaceId, rawDirPath, null, null);
+    }
+
+    /**
+     * 确保目录存在并指定来源（任务产物目录用）：来源标记使目录在文件中心
+     * 显示「产物」标签并可通过 sourceRef 追溯到任务。
+     */
+    @Transactional
+    public WorkspaceDtos.FileView ensureDir(String workspaceId, String rawDirPath, String source, String sourceRef) {
         WorkspaceEntity workspace = requireWorkspace(workspaceId);
         String fullPath = paths.normalize(rawDirPath);
         if (fullPath.equals("/")) {
@@ -280,7 +301,8 @@ public class WorkspaceService {
         entity.setName(name);
         entity.setPath(fullPath);
         entity.setEntryType("DIR");
-        entity.setSource("SYSTEM");
+        entity.setSource(source == null || source.isBlank() ? "SYSTEM" : source);
+        entity.setSourceRef(sourceRef);
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
         fileRepository.save(entity);

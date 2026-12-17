@@ -6,6 +6,7 @@ import com.omnisynth.common.BizException;
 import com.omnisynth.document.DocumentExporter;
 import com.omnisynth.engine.ExecutionEntity;
 import com.omnisynth.engine.ExecutionNodeEntity;
+import com.omnisynth.planner.tools.FileTools;
 import com.omnisynth.planner.tools.ToolResult;
 import com.omnisynth.workspace.WorkspaceDtos;
 import com.omnisynth.workspace.WorkspaceService;
@@ -157,15 +158,17 @@ public class TaskArtifactService {
         if (workspaceId == null || workspaceId.isBlank()) {
             throw BizException.conflict("任务未绑定工作空间，无法交付产物");
         }
-        // 交付目录按需创建：首次交付无需用户先手动建目录
-        workspaceService.ensureDir(workspaceId, DELIVER_DIR);
+        // 交付目录按任务名称归档：/交付物/<任务名>/，文件中心里不同任务的交付物分组展示；
+        // 目录按需创建并标记来源任务（首次交付无需用户先手动建目录）
+        String deliverDir = FileTools.taskDirUnder(DELIVER_DIR, TaskStore.titleOf(task.getGoal()), task.getId());
+        workspaceService.ensureDir(workspaceId, deliverDir, "TASK_OUTPUT", task.getId());
 
         byte[] bytes = format.isEmpty()
                 ? content.getBytes(StandardCharsets.UTF_8)
                 : DocumentExporter.export(content, format);
         // 来源标记为 TASK_OUTPUT 并带上任务 ID：交付物必须能追溯到产生它的任务，
         // 否则工作空间里自动产物与用户手动上传无法区分，审计链断裂
-        WorkspaceDtos.FileView file = workspaceService.upload(workspaceId, DELIVER_DIR, fileName,
+        WorkspaceDtos.FileView file = workspaceService.upload(workspaceId, deliverDir, fileName,
                 bytes, "TASK_OUTPUT", task.getId());
         auditService.success("交付任务产物", task.getId(), "任务",
                 "产物 " + file.path() + "（" + file.sizeBytes() + " 字节）");

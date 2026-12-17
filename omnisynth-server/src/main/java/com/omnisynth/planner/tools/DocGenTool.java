@@ -76,9 +76,15 @@ public class DocGenTool implements BuiltinTool {
         int slash = normalized.lastIndexOf('/');
         String dir = slash <= 0 ? "/" : normalized.substring(0, slash);
         String plainName = slash < 0 ? normalized : normalized.substring(slash + 1);
+        // 根级落盘重定向到任务产物目录 /产物/<任务名>/：产物按任务名称分类，不散落根目录
+        if (dir.equals("/")) {
+            dir = FileTools.taskOutputDir(ctx);
+        }
         try {
             byte[] bytes = DocumentExporter.export(markdown, format);
-            WorkspaceDtos.FileView file = workspaceService.upload(ctx.workspaceId(), dir, plainName, bytes);
+            workspaceService.ensureDir(ctx.workspaceId(), dir, "TASK_OUTPUT", ctx.taskId());
+            WorkspaceDtos.FileView file = workspaceService.upload(ctx.workspaceId(), dir, plainName,
+                    bytes, "TASK_OUTPUT", ctx.taskId());
             ToolResult.Artifact artifact = new ToolResult.Artifact(
                     file.name(), file.path(), file.sizeBytes(), DocumentExporter.mimeOf(format));
             return ToolResult.of("已生成" + DocumentExporter.label(format) + " " + file.path()

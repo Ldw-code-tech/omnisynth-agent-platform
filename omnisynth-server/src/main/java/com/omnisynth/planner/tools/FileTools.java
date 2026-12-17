@@ -32,6 +32,52 @@ public final class FileTools {
     /** 读取结果的头部摘要格式：路径与字节数，正文在其后 */
     private static final String READ_HEADER_PREFIX = "已读取 ";
 
+    /** 任务产物根目录：中间产物统一按任务名称归档，避免散落在工作空间根目录 */
+    public static final String OUTPUT_ROOT = "/产物";
+
+    /**
+     * 任务产物目录：{@code /产物/<任务名>}。
+     *
+     * <p>工具写入根级路径时重定向到这里，实现「文件中心产物按任务名称分类」。</p>
+     */
+    public static String taskOutputDir(ToolContext ctx) {
+        return taskDirUnder(OUTPUT_ROOT, ctx == null ? "" : ctx.taskTitle(),
+                ctx == null ? null : ctx.taskId());
+    }
+
+    /** 任务专属子目录：{@code <root>/<净化任务名>}，标题为空时退回任务 ID */
+    public static String taskDirUnder(String root, String taskTitle, String taskId) {
+        String name = sanitizeDirName(taskTitle);
+        if (name.isBlank()) {
+            name = taskId == null || taskId.isBlank() ? "未命名任务" : taskId;
+        }
+        return root + "/" + name;
+    }
+
+    /** 目录名净化：替换文件系统非法字符与空白，超长截断 */
+    public static String sanitizeDirName(String title) {
+        String cleaned = title == null ? "" : title.replaceAll("[\\\\/:*?\"<>|\\r\\n\\t\\s]", "_").strip();
+        return cleaned.length() > 50 ? cleaned.substring(0, 50) : cleaned;
+    }
+
+    /**
+     * 根级读取路径重定向：{@code /s3-x.md → /产物/<任务名>/s3-x.md}。
+     *
+     * <p>写入端把根级产物落到了任务目录，模型若沿用根路径来读，这里做一次映射。
+     * 仅对「根目录下的单段文件路径」生效；带子目录的显式路径原样返回 null。</p>
+     */
+    public static String redirectedRootRead(ToolContext ctx, String path) {
+        if (ctx == null || ctx.taskId() == null || ctx.taskId().isBlank()) {
+            return null;
+        }
+        String normalized = path.replace('\\', '/');
+        String p = normalized.startsWith("/") ? normalized : "/" + normalized;
+        if (p.equals("/") || p.indexOf('/', 1) >= 0) {
+            return null;
+        }
+        return taskOutputDir(ctx) + p;
+    }
+
     /** 读文件工具 */
     @Component
     public static class FileReadTool implements BuiltinTool {
@@ -62,18 +108,33 @@ public final class FileTools {
                 throw ToolException.fatal("任务未绑定工作空间，无法读取文件");
             }
             try {
-                WorkspaceDtos.FileContent content = workspaceService.read(ctx.workspaceId(), path);
-                String text = new String(content.data(), StandardCharsets.UTF_8);
-                boolean truncated = text.length() > MAX_READ_CHARS;
-                String body = truncated ? text.substring(0, MAX_READ_CHARS) : text;
-                String summary = READ_HEADER_PREFIX + content.path() + "（" + content.sizeBytes() + " 字节"
-                        + (truncated ? "，超过 " + MAX_READ_CHARS + " 字符已截断" : "") + "）\n" + body;
-                return ToolResult.of(summary, java.util.List.of(),
-                        Map.of("path", content.path(), "size", content.sizeBytes(), "truncated", truncated));
-            } catch (BizException e) {
+                return readText(ctx, path);
+            } catch (BizException first) {
+                // 根级路径读不到时按任务产物目录兜底：写入端把根级产物重定向到了 /产物/<任务名>/，
+                // 模型沿用旧习惯按根路径读取时在这里映射一次，避免确定性失败
+                String redirected = redirectedRootRead(ctx, path);
+                if (redirected != null) {
+                    try {
+                        return readText(ctx, redirected);
+                    } catch (BizException ignored) {
+                        // 兜底也失败：按原始错误返回
+                    }
+                }
                 // 文件不存在属确定性失败，重试无意义
-                throw ToolException.fatal("读取文件失败：" + e.getMessage());
+                throw ToolException.fatal("读取文件失败：" + first.getMessage());
             }
+        }
+
+        /** 读取指定路径并组装摘要结果 */
+        private ToolResult readText(ToolContext ctx, String path) throws BizException {
+            WorkspaceDtos.FileContent content = workspaceService.read(ctx.workspaceId(), path);
+            String text = new String(content.data(), StandardCharsets.UTF_8);
+            boolean truncated = text.length() > MAX_READ_CHARS;
+            String body = truncated ? text.substring(0, MAX_READ_CHARS) : text;
+            String summary = READ_HEADER_PREFIX + content.path() + "（" + content.sizeBytes() + " 字节"
+                    + (truncated ? "，超过 " + MAX_READ_CHARS + " 字符已截断" : "") + "）\n" + body;
+            return ToolResult.of(summary, java.util.List.of(),
+                    Map.of("path", content.path(), "size", content.sizeBytes(), "truncated", truncated));
         }
     }
 
@@ -141,15 +202,23 @@ public final class FileTools {
             if (fileName.isBlank()) {
                 throw ToolException.fatal("file_write 的 path 缺少文件名：" + path);
             }
+            // 根级写入重定向到任务产物目录 /产物/<任务名>/：中间产物按任务名称分类，
+            // 不再散落在工作空间根目录；模型给定的路径保持不变，实际落盘位置由这里决定
+            if (dir.equals("/")) {
+                dir = taskOutputDir(ctx);
+            }
             try {
-                WorkspaceDtos.FileView existing = workspaceService.stat(ctx.workspaceId(), normalized);
+                String fullPath = dir + "/" + fileName;
+                WorkspaceDtos.FileView existing = workspaceService.stat(ctx.workspaceId(), fullPath);
                 if (existing != null) {
                     // 任务重跑、同名产物再次归档都属于正常场景，不应因为同名文件存在就整体失败
                     // （失败还会连带触发降级，把一次正常覆盖变成一次「写入不可用」）。
                     workspaceService.delete(ctx.workspaceId(), existing.path());
                 }
+                // 任务产物目录按需创建，并标记来源任务（目录带「产物」标签、可追溯到任务）
+                workspaceService.ensureDir(ctx.workspaceId(), dir, "TASK_OUTPUT", ctx.taskId());
                 WorkspaceDtos.FileView file = workspaceService.upload(ctx.workspaceId(), dir, fileName,
-                        content.getBytes(StandardCharsets.UTF_8));
+                        content.getBytes(StandardCharsets.UTF_8), "TASK_OUTPUT", ctx.taskId());
                 boolean wasCreated = existing == null;
                 ToolResult.Artifact artifact = new ToolResult.Artifact(
                         file.name(), file.path(), file.sizeBytes(), file.mimeType());

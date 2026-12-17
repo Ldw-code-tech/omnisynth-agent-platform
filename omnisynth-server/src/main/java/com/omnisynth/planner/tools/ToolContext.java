@@ -12,12 +12,14 @@ import java.util.Map;
  * @param workspaceId 任务工作空间 ID（文件读写的根）
  * @param sandboxId   沙箱 ID（代码执行用；null 表示当前未分配沙箱）
  * @param stepId      当前步骤 ID（产物命名的前缀，便于追溯到步骤）
+ * @param taskTitle   任务标题（产物按任务名称归目录：/产物/<任务名>/）
  * @param variables   执行器维护的上下文变量（前序步骤输出摘要，供工具引用）
  */
 public record ToolContext(String taskId,
                           String workspaceId,
                           String sandboxId,
                           String stepId,
+                          String taskTitle,
                           Map<String, Object> variables) {
 
     /** 变量取值：不存在返回空字符串，避免工具里到处判空 */
@@ -31,6 +33,6 @@ public record ToolContext(String taskId,
 
     /** 派生上下文（切到某一步时替换 stepId） */
     public ToolContext forStep(String newStepId) {
-        return new ToolContext(taskId, workspaceId, sandboxId, newStepId, variables);
+        return new ToolContext(taskId, workspaceId, sandboxId, newStepId, taskTitle, variables);
     }
 }

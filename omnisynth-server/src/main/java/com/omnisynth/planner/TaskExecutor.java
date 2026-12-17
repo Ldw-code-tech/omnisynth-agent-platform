@@ -276,7 +276,7 @@ public class TaskExecutor {
         Map<String, String> outputs = new LinkedHashMap<>();
         // 工具运行上下文：沙箱按需分配，只分配一次
         MutableContext ctx = new MutableContext(taskId, task.getWorkspaceId(), outputs,
-                DocumentExporter.normalize(taskStore.outputFormat(task)));
+                DocumentExporter.normalize(taskStore.outputFormat(task)), TaskStore.titleOf(task.getGoal()));
         String failReason = null;
 
         // 恢复历史输出：断点续跑时下游步骤仍能引用已成功步骤的结果
@@ -1032,12 +1032,16 @@ public class TaskExecutor {
         private String sandboxId;
         /** 任务选定的产物输出格式（已规范化，空表示未指定） */
         private final String outputFormat;
+        /** 任务标题：产物按任务名称归目录用 */
+        private final String taskTitle;
 
-        MutableContext(String taskId, String workspaceId, Map<String, String> outputs, String outputFormat) {
+        MutableContext(String taskId, String workspaceId, Map<String, String> outputs,
+                       String outputFormat, String taskTitle) {
             this.taskId = taskId;
             this.workspaceId = workspaceId;
             this.outputs = outputs;
             this.outputFormat = outputFormat == null ? "" : outputFormat;
+            this.taskTitle = taskTitle == null ? "" : taskTitle;
         }
 
         /** 转成工具契约上下文：变量表放「上一步结果」与任务产物格式，工具可按需取用 */
@@ -1045,7 +1049,7 @@ public class TaskExecutor {
             Map<String, Object> variables = new LinkedHashMap<>();
             variables.put("prevOutput", lastValue());
             variables.put("outputFormat", outputFormat);
-            return new ToolContext(taskId, workspaceId, sandboxId, stepId, variables);
+            return new ToolContext(taskId, workspaceId, sandboxId, stepId, taskTitle, variables);
         }
 
         /**
