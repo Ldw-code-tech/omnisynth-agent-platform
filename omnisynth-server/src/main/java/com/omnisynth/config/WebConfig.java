@@ -28,6 +28,8 @@ public class WebConfig implements WebMvcConfigurer {
         registry.addInterceptor(authInterceptor)
                 .addPathPatterns("/api/**")
                 // 登录接口必须匿名可访问，否则无法取得 Token
-                .excludePathPatterns("/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/auth/health");
+                .excludePathPatterns("/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/auth/health")
+                // 渠道嵌入接口供外部站点匿名调用（T-M11-03）：鉴权由渠道状态 + AppKey + 域名白名单负责
+                .excludePathPatterns("/api/v1/public/**");
     }
 }

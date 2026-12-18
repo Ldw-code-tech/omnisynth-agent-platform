@@ -246,6 +246,15 @@ public class DeveloperService {
     }
 
     /**
+     * 渠道调用计量（T-M11-03）：复用月度账期表，keyId 用 {@code channel:<渠道 ID>}，
+     * 与 AppKey 调用、调度计量共用同一张表，账单直接按应用汇总即可看到渠道用量。
+     */
+    @Transactional
+    public void recordChannelUsage(String appId, String channelKeyId, long tokens) {
+        recordUsage(appId, channelKeyId, tokens);
+    }
+
+    /**
      * 调度执行计量（T-M7-10）：定时调度既不是 AppKey 调用也没有密钥，
      * 直接写入同一个月度账期表（appId = dispatch-center，keyId = 租户 ID），
      * 与外部调用共用同一张 DevUsageEntity，不新建并发表。
@@ -459,6 +468,17 @@ public class DeveloperService {
         return userRepository.findFirstByName(ActorContext.get())
                 .map(UserEntity::getRole).map("admin"::equals).orElse(false);
     }
+
+    /** 供渠道等扩展模块复用「只能操作自己的应用」判定 */
+    public void assertOwnedApp(String appId) {
+        requireOwnedApp(appId);
+    }
+
+    /** 供渠道等扩展模块复用管理员判定 */
+    public boolean isAdminUser() {
+        return isAdmin();
+    }
+
 
     private String normalizeEnvironment(String value) {
         return "生产".equals(value) ? "生产" : "沙箱";

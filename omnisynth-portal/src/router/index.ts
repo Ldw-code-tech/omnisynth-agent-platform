@@ -83,6 +83,8 @@ const routes: RouteRecordRaw[] = [
       { path: 'developer/mcp', name: 'mcp', component: () => import('@/views/developer/McpView.vue'), meta: { title: 'MCP 服务网关', module: 'developer' } },
       { path: 'developer/mcp-import', name: 'mcp-import', component: () => import('@/views/developer/ToolImportView.vue'), meta: { title: '工具导入', module: 'developer' } },
       { path: 'developer/mcp-builder', name: 'mcp-builder', component: () => import('@/views/developer/McpServerBuilderView.vue'), meta: { title: 'MCP Server 构建器', module: 'developer' } },
+      // 发布渠道（T-M11-05）：渠道配置、嵌入代码与调用量
+      { path: 'developer/channels', name: 'channels', component: () => import('@/views/developer/ChannelView.vue'), meta: { title: '发布渠道', module: 'developer' } },
 
       // 系统管理：仅超级管理员（admin）可见，路由守卫按 meta.module 拦截
       // 系统管理分组首页：总览页，承载运行状态监控与管理入口，不再直接跳到租户管理

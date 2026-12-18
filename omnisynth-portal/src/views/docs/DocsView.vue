@@ -455,11 +455,98 @@ docker push registry.omnisynth.local/demo/agent-api:1.0.0`
         ]
       }
     ]
+  },
+  {
+    id: 'channel',
+    title: '渠道接入文档',
+    category: '接入与开发',
+    summary: '把智能体以悬浮挂件、内嵌面板或 API 方式发布到官网、公众号菜单与第三方系统。',
+    updated: '2026-12-18',
+    icon: IconLink,
+    sections: [
+      {
+        h: '渠道类型',
+        list: [
+          '内嵌面板（embed）：iframe 嵌入页面指定位置，随页面滚动，适合产品介绍页、帮助中心',
+          '悬浮挂件（widget）：JS SDK 在右下角生成悬浮按钮与对话框，改造成本最低',
+          '接口对接：直接调用渠道问答接口，由业务侧自行实现对话界面'
+        ]
+      },
+      {
+        h: '创建渠道',
+        p: ['在「开发者平台 → 发布渠道」中选择已创建的应用与要发布的智能体，填写渠道名称、主题色与欢迎语。渠道鉴权复用所属应用的 AppKey，不额外签发密钥。'],
+        list: [
+          '渠道状态为「启用」时才允许外部调用，停用后嵌入面板会提示渠道已下线',
+          '渠道必须绑定智能体，未绑定时问答接口返回 400',
+          '调用量按渠道维度累计，并计入所属应用的计量账单'
+        ]
+      },
+      {
+        h: '域名白名单',
+        p: ['为避免 AppKey 被第三方站点盗用，可在渠道中配置允许嵌入的域名。请求会按 Origin（缺失时取 Referer）校验来源主机。'],
+        list: [
+          '留空表示不限制来源，仅建议在内部系统或联调阶段使用',
+          '填写 example.com 时同时放行其子域 a.example.com，不放行 example.com.evil.com',
+          '只填写域名，不要带协议、路径与端口，例如 example.com 而不是 https://example.com/page'
+        ]
+      },
+      {
+        h: '内嵌面板',
+        p: ['把渠道详情中的 iframe 代码粘贴到目标页面，面板宽度自适应父容器，高度固定 640px。'],
+        code: {
+          lang: 'html',
+          text: `[iframe] src="https://[平台域名]/embed/[渠道ID]?appKey=[AppKey]"
+        width="100%" height="640" style="border:0"
+        sandbox="allow-scripts allow-same-origin allow-forms"
+        allow="clipboard-write" [/iframe]`
+        }
+      },
+      {
+        h: '悬浮挂件',
+        p: ['在页面底部引入 SDK 脚本，data-channel 与 data-appkey 为必填项，其余可选。挂件默认 380×560，支持脚本加载后调用全局对象控制开合。'],
+        code: {
+          lang: 'html',
+          text: `[script] src="https://[平台域名]/sdk/omnisynth-embed.js"
+        data-channel="[渠道ID]" data-appkey="[AppKey]"
+        data-title="在线助手" data-color="#165DFF" data-mode="widget" defer [/script]
+
+[script]
+  // 需要时主动打开或关闭面板
+  window.OmniSynthEmbed?.open()
+  window.OmniSynthEmbed?.close()
+[/script]`
+        }
+      },
+      {
+        h: '渠道问答接口',
+        p: ['匿名接口，使用渠道所属应用的 AppKey 鉴权。每次调用按实际消耗的 Token 计入应用计量。'],
+        code: {
+          lang: 'bash',
+          text: `# 读取渠道配置（标题、主题色、欢迎语、是否必须携带 AppKey）
+curl https://[平台域名]/api/v1/public/channel/[渠道ID]/config
+
+# 对话问答
+curl -X POST https://[平台域名]/api/v1/public/channel/[渠道ID]/ask \\
+  -H "Content-Type: application/json" \\
+  -H "Origin: https://www.example.com" \\
+  -d '{"appKey":"[AppKey]","question":"产品支持私有化部署吗？"}'`
+        }
+      },
+      {
+        h: '常见问题',
+        list: [
+          '403 来源不在白名单：核对 Origin 与白名单域名，注意不要填写协议与端口',
+          '403 AppKey 与渠道不匹配：渠道只能使用其所属应用创建的 AppKey',
+          '404 渠道不存在：确认渠道未删除，且字段取的是渠道 ID 而非应用 ID',
+          '面板空白：目标站点若设置了 Content-Security-Policy frame-src，需把平台域名加入白名单'
+        ]
+      }
+    ]
   }
 ]
 
 const DOC_GROUPS = [
-  { title: '接入与开发', ids: ['api', 'toolchain'] },
+  { title: '接入与开发', ids: ['api', 'channel', 'toolchain'] },
   { title: '服务与合规', ids: ['sla', 'security', 'terms', 'invoice'] }
 ]
 

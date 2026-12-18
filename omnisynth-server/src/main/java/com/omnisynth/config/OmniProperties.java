@@ -22,6 +22,7 @@ public class OmniProperties {
     private final Sandbox sandbox = new Sandbox();
     private final Workspace workspace = new Workspace();
     private final Observe observe = new Observe();
+    private final Channel channel = new Channel();
 
     public Auth getAuth() {
         return auth;
@@ -69,6 +70,30 @@ public class OmniProperties {
 
     public Observe getObserve() {
         return observe;
+    }
+
+    public Channel getChannel() {
+        return channel;
+    }
+
+    /**
+     * 发布渠道配置（T-M11-02）。
+     *
+     * <p>{@code publicBaseUrl} 是嵌入代码里写死的外部访问地址：
+     * iframe 的 src 与 SDK 脚本地址都基于它拼装，因此必须填用户浏览器能访问到的地址，
+     * 而不是容器内部地址。未配置时回退当前请求的站点地址。</p>
+     */
+    public static class Channel {
+        /** 平台对外访问地址，例如 https://omni.example.com */
+        private String publicBaseUrl = "";
+
+        public String getPublicBaseUrl() {
+            return publicBaseUrl;
+        }
+
+        public void setPublicBaseUrl(String publicBaseUrl) {
+            this.publicBaseUrl = publicBaseUrl;
+        }
     }
 
     /** 鉴权相关配置 */

@@ -496,6 +496,38 @@ export interface DevBilling {
   callQuota: number
 }
 
+/** 发布渠道（T-M11-05）：鉴权复用所属应用 AppKey，计量计入应用账单 */
+export interface DevChannelView {
+  id: string
+  appId: string
+  appName: string
+  name: string
+  mode: string
+  agentId: string
+  allowedDomains: string[]
+  themeColor: string
+  title: string
+  greeting: string
+  status: string
+  calls: number
+  embedHtml: string
+  sdkScript: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DevChannelPayload {
+  appId?: string
+  name?: string
+  mode?: string
+  agentId?: string
+  allowedDomains?: string[]
+  themeColor?: string
+  title?: string
+  greeting?: string
+  status?: string
+}
+
 /** 部门树节点 */
 export interface DepartmentNode {
   id: string
@@ -1741,6 +1773,26 @@ export const api = {
   /** AppKey 校验：供网关联调验证密钥有效性，无效密钥由后端抛出 401 业务错误 */
   async verifyAppKey(appKey: string): Promise<boolean> {
     return request<boolean>('/v1/developer/verify', { method: 'POST', body: { appKey } })
+  },
+
+  /* ============ 开发者平台：发布渠道（T-M11-05） ============ */
+  async listDevChannels(scope: 'mine' | 'all' = 'mine'): Promise<DevChannelView[]> {
+    return request<DevChannelView[]>(`/v1/developer/channels?scope=${scope}`)
+  },
+
+  async createDevChannel(payload: DevChannelPayload): Promise<DevChannelView> {
+    return request<DevChannelView>('/v1/developer/channels', { method: 'POST', body: payload })
+  },
+
+  async updateDevChannel(id: string, payload: DevChannelPayload): Promise<DevChannelView> {
+    return request<DevChannelView>(`/v1/developer/channels/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: payload
+    })
+  },
+
+  async deleteDevChannel(id: string): Promise<void> {
+    await request(`/v1/developer/channels/${encodeURIComponent(id)}`, { method: 'DELETE' })
   },
 
   async listTasks(): Promise<WorkTask[]> {

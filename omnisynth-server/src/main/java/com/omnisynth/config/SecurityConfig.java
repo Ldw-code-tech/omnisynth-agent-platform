@@ -70,6 +70,15 @@ public class SecurityConfig {
                             "/api/v1/auth/login",
                             "/api/v1/auth/register",
                             "/api/v1/auth/health",
+                            // 渠道嵌入匿名接口（T-M11-02 / T-M11-03）：由 AppKey 与域名白名单兜底
+                            "/api/v1/public/**",
+                            // 嵌入外壳页与 SDK 脚本由浏览器跨站加载，不能要求平台登录态
+                            "/embed/**",
+                            "/sdk/**",
+                            // OpenAPI 文档（T-M11-04）
+                            "/v3/api-docs/**",
+                            "/swagger-ui/**",
+                            "/swagger-ui.html",
                             "/actuator/health/**",
                             "/actuator/info",
                             "/h2-console/**",

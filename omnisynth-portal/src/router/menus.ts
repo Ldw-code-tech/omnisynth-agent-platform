@@ -49,7 +49,8 @@ export const MENUS: MenuItem[] = [
       { key: 'developer-components', title: '组件管理', path: '/developer/components', icon: 'icon-apps', module: 'developer' },
       { key: 'developer-mcp', title: 'MCP 服务', path: '/developer/mcp', icon: 'icon-link', module: 'developer' },
       { key: 'developer-mcp-import', title: '工具导入', path: '/developer/mcp-import', icon: 'icon-import', module: 'developer' },
-      { key: 'developer-mcp-builder', title: 'MCP Server 构建器', path: '/developer/mcp-builder', icon: 'icon-code', module: 'developer' }
+      { key: 'developer-mcp-builder', title: 'MCP Server 构建器', path: '/developer/mcp-builder', icon: 'icon-code', module: 'developer' },
+      { key: 'developer-channels', title: '发布渠道', path: '/developer/channels', icon: 'icon-import', module: 'developer' }
     ]
   },
   { key: 'govern', title: '治理中心', path: '/govern', icon: 'icon-safe', module: 'govern' },
