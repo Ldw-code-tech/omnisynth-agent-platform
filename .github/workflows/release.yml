@@ -8,6 +8,7 @@ name: 构建并发布容器镜像
 #   2. 推送 v* tag：发布对应版本镜像，并自动通知测试服务器更新
 #   3. 手动 workflow_dispatch
 # 镜像版本号统一取自 omnisynth-server/pom.xml，发版只需改 pom
+# 注意：pom 中 <parent> 的 Spring Boot 版本先于项目版本出现，解析时必须跳过 </parent> 段
 on:
   push:
     branches: [main]
@@ -36,7 +37,6 @@ jobs:
         uses: actions/checkout@v4
 
       # 版本号以 pom.xml 为唯一事实来源，避免往年写死标签导致"CI 成功但服务器拉不到新版"
-      # 必须先跳过 <parent> 段，否则会取到 spring-boot-starter-parent 的版本号
       - name: 读取项目版本号
         id: appver
         run: |
