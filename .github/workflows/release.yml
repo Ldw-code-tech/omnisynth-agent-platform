@@ -1,5 +1,8 @@
-name: 构建并发布容器镜像
+name: 构建并发布容器镜像（备用）
 
+# 【备用方案】镜像构建首选 Gitee Go 流水线（.workflow/MasterPipeline.yml）。
+# 仅当 Gitee Go 不可用或需要 GPU/大缓存资源时，才由本流水线接管。
+#
 # 触发方式：
 #   1. 推送 main 分支：发布 latest 镜像 + 当前 pom 版本号镜像
 #   2. 推送 v* tag：发布对应版本镜像，并自动通知测试服务器更新
