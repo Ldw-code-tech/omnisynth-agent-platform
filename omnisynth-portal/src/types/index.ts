@@ -403,6 +403,26 @@ export interface DispatchTaskView {
   createdBy: string
   createdAt: string
   updatedAt: string
+  /** T-M7-03：定时调度配置，全部为空即手动任务 */
+  scheduleType?: 'CRON' | 'INTERVAL' | 'ONCE' | null
+  cronExpression?: string | null
+  intervalSeconds?: number | null
+  runAt?: string | null
+  scheduleEnabled?: boolean | null
+  nextFireAt?: string | null
+  lastFireAt?: string | null
+  retryCount?: number
+  targetType?: string | null
+  skillId?: string | null
+  workspaceId?: string | null
+  scheduleZone?: string | null
+}
+
+/** 调度执行时间预览结果 */
+export interface DispatchSchedulePreviewView {
+  fireTimes: string[]
+  nextFireAt: string | null
+  zone: string
 }
 
 /** 任务沟通/委派/流转事件 */
@@ -469,6 +489,16 @@ export interface DispatchCreateTaskRequest {
   dependsOn?: string[]
   workflowId?: string | null
   nodeId?: string | null
+  /** T-M7-03：定时调度配置，全部留空即手动任务 */
+  scheduleType?: 'CRON' | 'INTERVAL' | 'ONCE' | null
+  cronExpression?: string | null
+  intervalSeconds?: number | null
+  runAt?: string | null
+  scheduleEnabled?: boolean | null
+  targetType?: string | null
+  skillId?: string | null
+  workspaceId?: string | null
+  scheduleZone?: string | null
 }
 
 /** 任务运行返回结果 */

@@ -40,17 +40,20 @@ public class WorkflowService {
     private final ObjectMapper objectMapper;
     private final ApprovalService approvalService;
     private final com.omnisynth.common.TenantScope tenantScope;
+    private final com.omnisynth.dispatch.WorkflowScheduleSyncService scheduleTaskService;
 
     public WorkflowService(WorkflowRepository workflowRepository, WorkflowDslService dslService,
                            AuditService auditService, ObjectMapper objectMapper,
                            ApprovalService approvalService,
-                           com.omnisynth.common.TenantScope tenantScope) {
+                           com.omnisynth.common.TenantScope tenantScope,
+                           com.omnisynth.dispatch.WorkflowScheduleSyncService scheduleTaskService) {
         this.workflowRepository = workflowRepository;
         this.dslService = dslService;
         this.auditService = auditService;
         this.objectMapper = objectMapper;
         this.approvalService = approvalService;
         this.tenantScope = tenantScope;
+        this.scheduleTaskService = scheduleTaskService;
     }
 
     /** 按条件检索工作流（广场、列表共用） */
@@ -162,7 +165,54 @@ public class WorkflowService {
         }
 
         workflowRepository.save(entity);
+        // T-M7-04：触发器选「定时」时真正登记调度任务，不再只是写一个展示字段
+        syncScheduleTask(entity, request.dsl());
         return detail(entity.getId());
+    }
+
+    /**
+     * T-M7-04：工作流定时触发接线。
+     *
+     * <p>触发器节点配置 {@code triggerType=定时} 且填了 {@code schedule}（Cron）时，
+     * 在工作流所属租户下维护一条 DAG 调度任务（os_dispatch_task，mode=DAG），
+     * 由调度中心按 Cron 触发并经既有 ExecutionService 执行本工作流；输出节点上的
+     * {@code workspace} 配置作为调度产物落点，与手动执行保持同一工作空间。</p>
+     *
+     * <p>改成手动 / Webhook 时把已有调度任务停机，避免残留后台空转。</p>
+     */
+    private void syncScheduleTask(WorkflowEntity entity, WorkflowDsl dsl) {
+        ScheduleTrigger trigger = readScheduleTrigger(dsl);
+        scheduleTaskService.syncWorkflowSchedule(entity, trigger.enabled(), trigger.cron(), trigger.workspaceId());
+    }
+
+    /** 从 DSL 里读出定时触发配置（触发节点 schedule + 输出节点 workspace） */
+    private ScheduleTrigger readScheduleTrigger(WorkflowDsl dsl) {
+        String type = "手动";
+        String cron = null;
+        String workspace = null;
+        for (WorkflowDsl.DslNode node : dsl.nodes()) {
+            if (node.config() == null) {
+                continue;
+            }
+            if ("trigger".equals(node.type())) {
+                Object value = node.config().get("triggerType");
+                if (value != null && !value.toString().isBlank()) {
+                    type = value.toString();
+                }
+                Object schedule = node.config().get("schedule");
+                if (schedule != null && !schedule.toString().isBlank()) {
+                    cron = schedule.toString().trim();
+                }
+            }
+            if ("output".equals(node.type()) && node.config().get("workspace") != null) {
+                workspace = node.config().get("workspace").toString();
+            }
+        }
+        return new ScheduleTrigger("定时".equals(type) && cron != null, cron, workspace);
+    }
+
+    /** 定时触发配置快照 */
+    private record ScheduleTrigger(boolean enabled, String cron, String workspaceId) {
     }
 
     /** 提交审核：草稿 / 已下线可提交，并生成统一审批单 */

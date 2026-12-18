@@ -196,4 +196,35 @@ public class DispatchController {
     public ApiResult<DispatchDtos.RunResult> run(@PathVariable String taskId) {
         return ApiResult.ok(executionService.run(taskId));
     }
+
+    /* ---------------- T-M7：定时调度中心 ---------------- */
+
+    /** 保存前预览：返回接下来 n 次执行时间，避免 Cron 写错 */
+    @PostMapping("/schedules/preview")
+    public ApiResult<DispatchDtos.SchedulePreviewView> previewSchedule(
+            @Valid @RequestBody DispatchDtos.SchedulePreviewRequest request) {
+        return ApiResult.ok(dispatchService.previewSchedule(request));
+    }
+
+    /** 保存任务定时配置（新建时随 createTask 一并提交，此处用于后续修改） */
+    @PutMapping("/tasks/{taskId}/schedule")
+    public ApiResult<DispatchDtos.TaskView> saveSchedule(
+            @PathVariable String taskId,
+            @Valid @RequestBody DispatchDtos.CreateTaskRequest request) {
+        return ApiResult.ok(dispatchService.saveSchedule(taskId, request));
+    }
+
+    /** 启停调度：start / stop / fire */
+    @PutMapping("/tasks/{taskId}/schedule/toggle")
+    public ApiResult<DispatchDtos.TaskView> toggleSchedule(
+            @PathVariable String taskId,
+            @Valid @RequestBody DispatchDtos.ScheduleToggleRequest request) {
+        return ApiResult.ok(dispatchService.toggleSchedule(taskId, request.action()));
+    }
+
+    /** 定时任务总览：当前租户所有配置了调度的任务 */
+    @GetMapping("/schedules")
+    public ApiResult<List<DispatchDtos.TaskView>> schedules() {
+        return ApiResult.ok(dispatchService.listScheduledTasks());
+    }
 }

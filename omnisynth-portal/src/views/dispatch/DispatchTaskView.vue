@@ -14,7 +14,8 @@ import { dispatchApi } from '@/api'
 import { ensureAutoBindings } from '@/utils/dispatchAutoBind'
 import AgentAvatar from '@/components/avatar/AgentAvatar.vue'
 import type {
-  DispatchEventView, DispatchMemberView, DispatchProjectAgentView, DispatchTaskView
+  DispatchEventView, DispatchMemberView, DispatchProjectAgentView,
+  DispatchSchedulePreviewView, DispatchTaskView
 } from '@/types'
 
 const route = useRoute()
@@ -108,8 +109,12 @@ async function loadAll() {
     dispatchApi.listProjectAgents(projectId.value),
     dispatchApi.events(taskId.value)
   ])
-  if (t.status === 'fulfilled') task.value = t.value
-  else Message.error(`任务详情加载失败：${errorText(t.reason)}`)
+  if (t.status === 'fulfilled') {
+    task.value = t.value
+    // 首屏拿到详情后回填调度表单，避免用户重新录入已有配置
+    fillScheduleForm()
+    if (t.value?.scheduleType) await previewSchedule()
+  } else Message.error(`任务详情加载失败：${errorText(t.reason)}`)
   if (m.status === 'fulfilled') members.value = m.value || []
   if (a.status === 'fulfilled') projectAgents.value = a.value || []
   if (e.status === 'fulfilled') events.value = (e.value || []).slice().sort((x, y) => String(x.createdAt).localeCompare(String(y.createdAt)))
@@ -251,6 +256,111 @@ function openBinding() {
   })
 }
 
+/* ---------------- T-M7-09 定时调度 ---------------- */
+
+/** 调度配置表单：默认每天 9 点，切到间隔/一次性时按需隐藏无关字段 */
+const scheduleForm = reactive({
+  scheduleType: 'CRON' as 'CRON' | 'INTERVAL' | 'ONCE',
+  cronExpression: '0 0 9 * * ?',
+  intervalSeconds: 3600,
+  runAt: '',
+  scheduleZone: 'Asia/Shanghai',
+  scheduleEnabled: true
+})
+const previewResult = ref<DispatchSchedulePreviewView | null>(null)
+const previewing = ref(false)
+const scheduleSaving = ref(false)
+
+/** 任务是否已配置调度：scheduleType 非空即开启（null 表示手动任务） */
+const hasSchedule = computed(() => Boolean(task.value?.scheduleType))
+const scheduleRunning = computed(() => Boolean(task.value?.scheduleEnabled))
+
+function scheduleTypeLabel(type?: string | null): string {
+  if (type === 'CRON') return 'Cron 表达式'
+  if (type === 'INTERVAL') return '固定间隔'
+  if (type === 'ONCE') return '一次性'
+  return '手动任务'
+}
+
+/** 把详情接口返回的调度配置回填到表单 */
+function fillScheduleForm() {
+  const t = task.value
+  if (!t?.scheduleType) return
+  scheduleForm.scheduleType = t.scheduleType
+  scheduleForm.cronExpression = t.cronExpression || scheduleForm.cronExpression
+  scheduleForm.intervalSeconds = t.intervalSeconds || scheduleForm.intervalSeconds
+  scheduleForm.runAt = t.runAt || ''
+  scheduleForm.scheduleZone = t.scheduleZone || 'Asia/Shanghai'
+  scheduleForm.scheduleEnabled = Boolean(t.scheduleEnabled)
+}
+
+/** 执行时间预览：保存前先确认表达式是否符合预期 */
+async function previewSchedule() {
+  previewing.value = true
+  try {
+    previewResult.value = await dispatchApi.previewSchedule({
+      scheduleType: scheduleForm.scheduleType,
+      cronExpression: scheduleForm.scheduleType === 'CRON' ? scheduleForm.cronExpression.trim() : null,
+      intervalSeconds: scheduleForm.scheduleType === 'INTERVAL' ? scheduleForm.intervalSeconds : null,
+      runAt: scheduleForm.scheduleType === 'ONCE' ? scheduleForm.runAt || null : null,
+      scheduleZone: scheduleForm.scheduleZone,
+      count: 5
+    })
+  } catch (error) {
+    previewResult.value = null
+    Message.error(`预览失败：${errorText(error)}`)
+  } finally { previewing.value = false }
+}
+
+async function saveSchedule() {
+  if (scheduleForm.scheduleType === 'CRON' && !scheduleForm.cronExpression.trim()) {
+    Message.warning('请填写 Cron 表达式'); return
+  }
+  if (scheduleForm.scheduleType === 'ONCE' && !scheduleForm.runAt) {
+    Message.warning('请选择执行时间'); return
+  }
+  scheduleSaving.value = true
+  try {
+    const updated = await dispatchApi.saveSchedule(taskId.value, {
+      scheduleType: scheduleForm.scheduleType,
+      cronExpression: scheduleForm.scheduleType === 'CRON' ? scheduleForm.cronExpression.trim() : null,
+      intervalSeconds: scheduleForm.scheduleType === 'INTERVAL' ? scheduleForm.intervalSeconds : null,
+      runAt: scheduleForm.scheduleType === 'ONCE' ? scheduleForm.runAt : null,
+      scheduleEnabled: scheduleForm.scheduleEnabled,
+      scheduleZone: scheduleForm.scheduleZone
+    })
+    task.value = updated
+    Message.success('定时配置已保存')
+    await previewSchedule()
+    await refreshTask()
+  } catch (error) {
+    Message.error(`保存失败：${errorText(error)}`)
+  } finally { scheduleSaving.value = false }
+}
+
+/** 启停 / 暂停 / 恢复 / 立即触发 */
+async function toggleSchedule(action: 'start' | 'stop' | 'pause' | 'resume' | 'fire') {
+  scheduleSaving.value = true
+  try {
+    const updated = await dispatchApi.toggleSchedule(taskId.value, action)
+    task.value = updated
+    const label: Record<string, string> = {
+      start: '调度已启动', stop: '调度已停止', pause: '调度已暂停', resume: '调度已恢复', fire: '已触发一次执行'
+    }
+    Message.success(label[action] || '操作成功')
+    await refreshTask()
+  } catch (error) {
+    Message.error(`操作失败：${errorText(error)}`)
+  } finally { scheduleSaving.value = false }
+}
+
+/** 产物入口：后端每次调度/执行都会回写 executionId，存在时直达单次执行详情 */
+function openExecution() {
+  const executionId = task.value?.executionId
+  if (!executionId) { Message.warning('该任务暂无执行记录，可先点击「执行任务」或等待调度触发'); return }
+  router.push({ name: 'task-detail', params: { id: executionId } })
+}
+
 onMounted(loadAll)
 onBeforeUnmount(disconnectStream)
 </script>
@@ -318,6 +428,68 @@ onBeforeUnmount(disconnectStream)
                 <a-button size="small" :loading="saving" @click="submitTransition">确认流转</a-button>
                 <a-button v-if="task?.status === 'review'" size="small" type="primary" status="success" @click="acceptVisible = true">验收通过</a-button>
               </div>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="section-h">
+              <b>定时调度</b>
+              <span class="small">
+                <a-tag v-if="hasSchedule" size="small" :color="scheduleRunning ? 'green' : 'gray'">
+                  {{ scheduleRunning ? '已启用' : '已停止' }}
+                </a-tag>
+                <a-tag v-else size="small">手动任务</a-tag>
+              </span>
+            </div>
+            <div class="meta-grid">
+              <div><span class="muted small">调度方式</span><b>{{ scheduleTypeLabel(task?.scheduleType) }}</b></div>
+              <div><span class="muted small">下次执行</span><b>{{ task?.nextFireAt || '-' }}</b></div>
+              <div><span class="muted small">上次执行</span><b>{{ task?.lastFireAt || '-' }}</b></div>
+              <div><span class="muted small">连续重试</span><b>{{ task?.retryCount ?? 0 }} 次</b></div>
+              <div><span class="muted small">时区</span><b>{{ task?.scheduleZone || 'Asia/Shanghai' }}</b></div>
+              <div><span class="muted small">最近执行 ID</span><b>{{ task?.executionId || '-' }}</b></div>
+            </div>
+
+            <a-form layout="vertical" :model="scheduleForm" class="schedule-form">
+              <a-form-item label="调度方式">
+                <a-radio-group v-model="scheduleForm.scheduleType" size="small">
+                  <a-radio value="CRON">Cron 表达式</a-radio>
+                  <a-radio value="INTERVAL">固定间隔</a-radio>
+                  <a-radio value="ONCE">一次性</a-radio>
+                </a-radio-group>
+              </a-form-item>
+              <a-form-item v-if="scheduleForm.scheduleType === 'CRON'" label="Cron 表达式">
+                <a-input v-model="scheduleForm.cronExpression" placeholder="秒 分 时 日 月 周，例如 0 0 9 * * ?" />
+              </a-form-item>
+              <a-form-item v-else-if="scheduleForm.scheduleType === 'INTERVAL'" label="间隔秒数（最小 60 秒）">
+                <a-input-number v-model="scheduleForm.intervalSeconds" :min="60" :step="60" style="width: 100%" />
+              </a-form-item>
+              <a-form-item v-else label="执行时间">
+                <a-date-picker
+                  v-model="scheduleForm.runAt" show-time value-format="YYYY-MM-DD HH:mm:ss"
+                  placeholder="选择一次性执行时间" style="width: 100%"
+                />
+              </a-form-item>
+              <a-form-item label="时区">
+                <a-input v-model="scheduleForm.scheduleZone" placeholder="Asia/Shanghai" />
+              </a-form-item>
+              <a-form-item>
+                <a-checkbox v-model="scheduleForm.scheduleEnabled">保存后立即启用调度</a-checkbox>
+              </a-form-item>
+              <div class="schedule-bar">
+                <a-button size="small" :loading="previewing" @click="previewSchedule">预览执行时间</a-button>
+                <a-button type="primary" size="small" :loading="scheduleSaving" @click="saveSchedule">保存配置</a-button>
+                <a-button v-if="hasSchedule && !scheduleRunning" size="small" status="success" @click="toggleSchedule('start')">启动</a-button>
+                <a-button v-if="hasSchedule && scheduleRunning" size="small" @click="toggleSchedule('stop')">停止</a-button>
+                <a-button v-if="hasSchedule && scheduleRunning" size="small" @click="toggleSchedule('pause')">暂停</a-button>
+                <a-button v-if="hasSchedule" size="small" @click="toggleSchedule('resume')">恢复</a-button>
+                <a-button v-if="hasSchedule" size="small" @click="toggleSchedule('fire')">立即触发</a-button>
+                <a-button size="small" @click="openExecution">查看产物</a-button>
+              </div>
+            </a-form>
+            <div v-if="previewResult?.fireTimes?.length" class="preview-block">
+              <span class="muted small">后续 {{ previewResult.fireTimes.length }} 次执行（{{ previewResult.zone }}）</span>
+              <a-tag v-for="(t, i) in previewResult.fireTimes" :key="i" size="small" color="arcoblue">{{ t }}</a-tag>
             </div>
           </section>
 
@@ -390,6 +562,9 @@ onBeforeUnmount(disconnectStream)
 .action-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid #eef1f6; border-radius: 10px; }
 .action-card > b { font-size: 13px; }
 .comment-bar { display: flex; gap: 8px; margin-top: 10px; }
+.schedule-form { margin-top: 14px; }
+.schedule-bar { display: flex; gap: 8px; flex-wrap: wrap; }
+.preview-block { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
 .timeline-panel { position: sticky; top: 12px; max-height: calc(100vh - 40px); overflow: auto; }
 .timeline { display: flex; flex-direction: column; }
 .timeline-item { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px dashed #eef1f6; }

@@ -41,6 +41,26 @@ spring:
   h2:
     console:
       enabled: false
+  quartz:
+    # T-M7-01：生产态使用 JDBC JobStore + 集群模式，
+    # 多实例共享 QRTZ_* 表完成分片，同一任务不会被重复触发；
+    # 节点宕机后由其它实例接管（clusterCheckinInterval 内判定失联）
+    job-store-type: jdbc
+    jdbc:
+      initialize-schema: never
+    wait-for-jobs-to-complete-on-shutdown: true
+    properties:
+      org.quartz.scheduler.instanceId: ${HOSTNAME:AUTO}
+      org.quartz.scheduler.instanceName: omnisynthScheduler
+      org.quartz.scheduler.skipUpdateCheck: true
+      org.quartz.jobStore.class: org.springframework.scheduling.quartz.LocalDataSourceJobStore
+      org.quartz.jobStore.driverDelegateClass: org.quartz.impl.jdbcjobstore.StdJDBCDelegate
+      org.quartz.jobStore.tablePrefix: QRTZ_
+      org.quartz.jobStore.isClustered: true
+      org.quartz.jobStore.clusterCheckinInterval: 10000
+      org.quartz.jobStore.misfireThreshold: 60000
+      org.quartz.jobStore.useProperties: false
+      org.quartz.threadPool.threadCount: ${OMNI_SCHED_THREADS:10}
 
 # 生产态强制开启鉴权；如确需应急放行，显式设置 OMNI_AUTH_ENABLED=false
 omnisynth:

@@ -17,4 +17,13 @@ public interface DispatchTaskRepository extends JpaRepository<DispatchTaskEntity
     Optional<DispatchTaskEntity> findByExecutionIdAndTenantId(String executionId, String tenantId);
 
     long countByProjectIdAndTenantIdAndStatus(String projectId, String tenantId, String status);
+
+    /** T-M7-06：启动补偿需要按全库扫描启用调度的任务（跨租户，调度器视角） */
+    List<DispatchTaskEntity> findByScheduleEnabledTrue();
+
+    /** 列表页按租户查启用调度的任务，供「定时任务」视图使用 */
+    List<DispatchTaskEntity> findByTenantIdAndScheduleTypeIsNotNullOrderByUpdatedAtDesc(String tenantId);
+
+    /** T-M7-04：一个工作流对应一条定时调度任务，用于幂等同步 */
+    List<DispatchTaskEntity> findByTenantIdAndWorkflowId(String tenantId, String workflowId);
 }

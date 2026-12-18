@@ -18,7 +18,7 @@ import type {
   DispatchAgentOption, DispatchProjectView, DispatchMemberView, DispatchProjectAgentView,
   DispatchTaskView, DispatchEventView, DispatchNodeBindingView, DispatchNodeBindingItem,
   DispatchSaveProjectRequest, DispatchAddAgentRequest, DispatchCreateTaskRequest, DispatchRunResult,
-  DispatchParsePayloadRequest, DispatchPayloadParseResult
+  DispatchParsePayloadRequest, DispatchPayloadParseResult, DispatchSchedulePreviewView
 } from '@/types'
 import { ApiError, request, setToken, sseUrl } from './http'
 
@@ -2331,6 +2331,43 @@ export const dispatchApi = {
       `/v1/dispatch/projects/${encodeURIComponent(projectId)}/node-bindings`,
       { method: 'PUT', body: { workflowId, bindings } }
     )
+  },
+
+  /* ---------------- T-M7-09 定时调度 ---------------- */
+
+  /** 定时任务列表：跨项目汇总当前租户已配置调度的任务 */
+  listSchedules() {
+    return request<DispatchTaskView[]>('/v1/dispatch/schedules')
+  },
+  /** 执行时间预览：保存前先看后续 N 次触发时刻 */
+  previewSchedule(body: {
+    scheduleType: 'CRON' | 'INTERVAL' | 'ONCE'
+    cronExpression?: string | null
+    intervalSeconds?: number | null
+    runAt?: string | null
+    scheduleZone?: string | null
+    count?: number
+  }) {
+    return request<DispatchSchedulePreviewView>('/v1/dispatch/schedules/preview', { method: 'POST', body })
+  },
+  /** 保存任务的定时配置 */
+  saveSchedule(taskId: string, body: {
+    scheduleType: 'CRON' | 'INTERVAL' | 'ONCE'
+    cronExpression?: string | null
+    intervalSeconds?: number | null
+    runAt?: string | null
+    scheduleEnabled?: boolean
+    scheduleZone?: string | null
+  }) {
+    return request<DispatchTaskView>(`/v1/dispatch/tasks/${encodeURIComponent(taskId)}/schedule`, {
+      method: 'PUT', body
+    })
+  },
+  /** 调度开关：start / stop / pause / resume / fire */
+  toggleSchedule(taskId: string, action: 'start' | 'stop' | 'pause' | 'resume' | 'fire') {
+    return request<DispatchTaskView>(`/v1/dispatch/tasks/${encodeURIComponent(taskId)}/schedule/toggle`, {
+      method: 'PUT', body: { action }
+    })
   }
 }
 

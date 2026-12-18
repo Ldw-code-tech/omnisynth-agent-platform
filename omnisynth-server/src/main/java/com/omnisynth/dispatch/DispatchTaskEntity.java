@@ -81,6 +81,55 @@ public class DispatchTaskEntity {
     @Column(columnDefinition = "TEXT")
     private String acceptJson;
 
+    // -------------------------------------------------------------------------
+    // T-M7-03：定时调度字段。与手动任务共用同一张表，scheduleType 为 NULL 即手动任务，
+    // 存量数据天然兼容（数据一体约束，不新建并行表）
+    // -------------------------------------------------------------------------
+
+    /** CRON / INTERVAL / ONCE，NULL 表示手动任务 */
+    @Column(length = 16)
+    private String scheduleType;
+
+    /** Cron 表达式，如 0 0 9 * * ? */
+    @Column(length = 120)
+    private String cronExpression;
+
+    /** 固定间隔秒数 */
+    private Long intervalSeconds;
+
+    /** 一次性执行时间 */
+    private LocalDateTime runAt;
+
+    /** 调度开关，仅显式 true 时注册到 Quartz */
+    @Column(columnDefinition = "boolean default false")
+    private Boolean scheduleEnabled = false;
+
+    /** 下次执行时间，由 Quartz 回写 */
+    private LocalDateTime nextFireAt;
+
+    /** 最近一次触发时间 */
+    private LocalDateTime lastFireAt;
+
+    /** 连续失败次数，用于指数退避与超上限停机 */
+    @Column(nullable = false, columnDefinition = "int default 0")
+    private Integer retryCount = 0;
+
+    /** 运行时目标：WORKFLOW / SKILL / AGENT，复用既有 workflowId / skillId / assigneeId */
+    @Column(length = 16, columnDefinition = "varchar(16) default 'AGENT'")
+    private String targetType = "AGENT";
+
+    /** 绑定的技能 ID，指向 os_component */
+    @Column(length = 64)
+    private String skillId;
+
+    /** 目标工作空间，调度产物与手动执行落在同一工作空间 */
+    @Column(length = 64)
+    private String workspaceId;
+
+    /** 调度时区 */
+    @Column(length = 64, columnDefinition = "varchar(64) default 'Asia/Shanghai'")
+    private String scheduleZone = "Asia/Shanghai";
+
     @Column(nullable = false, length = 40)
     private String createdBy;
 

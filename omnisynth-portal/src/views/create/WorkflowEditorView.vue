@@ -254,8 +254,13 @@
                   <a-option value="事件">事件</a-option>
                 </a-select>
               </a-form-item>
-              <a-form-item label="调度表达式">
-                <a-input v-model="selectedConfig.schedule" placeholder="Cron，如 0 9 * * 1-5" />
+              <a-form-item v-if="selectedConfig.triggerType === '定时'" label="调度表达式">
+                <a-input v-model="selectedConfig.schedule" placeholder="Quartz Cron，如 0 0 9 ? * MON-FRI" />
+                <div class="trigger-preview">
+                  <a-button size="mini" :loading="triggerPreviewing" @click="previewTriggerCron">预览下次执行</a-button>
+                  <a-tag v-for="(t, i) in triggerPreview" :key="i" size="small" color="arcoblue">{{ t }}</a-tag>
+                </div>
+                <p class="muted small">保存后自动创建定时调度任务，按表达式准点触发工作流</p>
               </a-form-item>
             </template>
 
@@ -477,7 +482,7 @@ import {
   IconImport, IconLeft, IconMinus, IconPlayArrow, IconPlus, IconRefresh, IconRight,
   IconRobot, IconSave, IconSend, IconSettings, IconSync, IconThunderbolt, IconUser
 } from '@arco-design/web-vue/es/icon'
-import { api, type WorkflowVersionDiffView, type WorkflowVersionSnapshotView } from '@/api'
+import { api, dispatchApi, type WorkflowVersionDiffView, type WorkflowVersionSnapshotView } from '@/api'
 import { openExecutionStream, runtime, runtimeAvailable } from '@/api/runtime'
 import type {
   ExecutionStatus, ExecutionView, FlowEdge, FlowNode, FlowNodeConfig, FlowNodeKind, HitlView,
@@ -622,6 +627,24 @@ const selectedLabel = computed<string>({
 const selectedConfig = computed<Record<string, any>>(
   () => (selectedNode.value?.data.config ?? {}) as Record<string, any>
 )
+
+/* ============ T-M7-04 定时触发器预览 ============ */
+/** 定时触发器保存前的执行时间预览：与后端调度同一套 TriggerFactory，避免表达式写法不一致 */
+const triggerPreview = ref<string[]>([])
+const triggerPreviewing = ref(false)
+async function previewTriggerCron() {
+  const cron = String(selectedConfig.value.schedule || '').trim()
+  if (!cron) { triggerPreview.value = []; return }
+  triggerPreviewing.value = true
+  try {
+    const result = await dispatchApi.previewSchedule({
+      scheduleType: 'CRON', cronExpression: cron, scheduleZone: 'Asia/Shanghai', count: 3
+    })
+    triggerPreview.value = result.fireTimes || []
+  } catch {
+    triggerPreview.value = []
+  } finally { triggerPreviewing.value = false }
+}
 
 /* ============ 通用工具 ============ */
 
@@ -1467,6 +1490,7 @@ onBeforeUnmount(() => {
 }
 .wf-name { font-size: 14.5px; }
 .tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.trigger-preview { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
 
 .ed-main { flex: 1; min-height: 0; display: flex; gap: 10px; }
 .ed-notice {

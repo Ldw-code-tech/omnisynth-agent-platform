@@ -243,6 +243,49 @@ public class DeveloperService {
         usageRepository.save(usage);
     }
 
+    /**
+     * 调度执行计量（T-M7-10）：定时调度既不是 AppKey 调用也没有密钥，
+     * 直接写入同一个月度账期表（appId = dispatch-center，keyId = 租户 ID），
+     * 与外部调用共用同一张 DevUsageEntity，不新建并发表。
+     *
+     * <p>按 appId + keyId + period 唯一命中，重复触发是同一条账期记录累加，
+     * 不会产生重复计量行；超额时返回 false 由调用方拦截。</p>
+     *
+     * @return true 表示已计量；false 表示租户当月调度次数已超配额
+     */
+    @Transactional
+    public boolean recordScheduleUsage(String tenantId, long dayQuota) {
+        String period = LocalDate.now().format(PERIOD_FMT);
+        DevUsageEntity usage = usageRepository
+                .findByAppIdAndKeyIdAndPeriod(SCHEDULE_APP_ID, tenantId, period)
+                .orElseGet(() -> {
+                    DevUsageEntity entity = new DevUsageEntity();
+                    entity.setId(Ids.next("usage"));
+                    entity.setAppId(SCHEDULE_APP_ID);
+                    entity.setKeyId(tenantId);
+                    entity.setPeriod(period);
+                    return entity;
+                });
+        if (dayQuota > 0 && usage.getCalls() >= dayQuota) {
+            return false;
+        }
+        usage.setCalls(usage.getCalls() + 1);
+        usage.setUpdatedAt(LocalDateTime.now());
+        usageRepository.save(usage);
+        return true;
+    }
+
+    /** 调度中心计量专用 appId，与开发者应用列表隔离 */
+    public static final String SCHEDULE_APP_ID = "dispatch-center";
+
+    /** 读取租户当月调度执行次数（供配额拦截与对账） */
+    @Transactional(readOnly = true)
+    public long scheduleCalls(String tenantId) {
+        String period = LocalDate.now().format(PERIOD_FMT);
+        return usageRepository.findByAppIdAndKeyIdAndPeriod(SCHEDULE_APP_ID, tenantId, period)
+                .map(DevUsageEntity::getCalls).orElse(0L);
+    }
+
     /* ============================ 安全扫描 ============================ */
 
     /** 应用体检：端点协议、密钥、环境与配额，输出评分与整改建议 */

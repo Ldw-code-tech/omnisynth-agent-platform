@@ -71,7 +71,25 @@ public final class DispatchDtos {
             String roleCode,
             List<String> dependsOn,
             String workflowId,
-            String nodeId) {
+            String nodeId,
+            /* T-M7-03：定时调度配置，全部为空即手动任务 */
+            String scheduleType,
+            String cronExpression,
+            Long intervalSeconds,
+            String runAt,
+            Boolean scheduleEnabled,
+            String targetType,
+            String skillId,
+            String workspaceId,
+            String scheduleZone) {
+
+        /** 下发到执行器的目标类型：未显式指定时按任务模式推断 */
+        public String effectiveTargetType() {
+            if (targetType != null && !targetType.isBlank()) {
+                return targetType.toUpperCase();
+            }
+            return "DAG".equalsIgnoreCase(mode) ? "WORKFLOW" : "AGENT";
+        }
     }
 
     /** 任务载荷解析请求：自然语言描述 + 可选标题与模型（为空时用平台默认模型） */
@@ -85,13 +103,34 @@ public final class DispatchDtos {
     public record PayloadParseResult(String payloadJson, String modelName, String summary) {
     }
 
-    /** 任务视图 */
+    /** 任务视图（含 T-M7-03 调度字段，前端列表页据此展示启停与下次执行时间） */
     public record TaskView(
             String id, String projectId, String parentId, String title, String payloadJson,
             String mode, String assigneeType, String assigneeId, String assigneeName,
             String roleCode, List<String> dependsOn, String status, String workflowId,
             String executionId, String nodeId, String acceptJson, String createdBy,
-            String createdAt, String updatedAt) {
+            String createdAt, String updatedAt,
+            String scheduleType, String cronExpression, Long intervalSeconds, String runAt,
+            Boolean scheduleEnabled, String nextFireAt, String lastFireAt, int retryCount,
+            String targetType, String skillId, String workspaceId, String scheduleZone) {
+    }
+
+    /** 调度预览请求：保存前先看 5 次执行时间，避免表达式写错 */
+    public record SchedulePreviewRequest(
+            @NotBlank String scheduleType,
+            String cronExpression,
+            Long intervalSeconds,
+            String runAt,
+            String scheduleZone,
+            Integer count) {
+    }
+
+    /** 调度预览结果 */
+    public record SchedulePreviewView(List<String> fireTimes, String nextFireAt, String zone) {
+    }
+
+    /** 调度开关请求 */
+    public record ScheduleToggleRequest(@NotBlank String action) {
     }
 
     public record TransitionRequest(@NotBlank String status, String opinion) {

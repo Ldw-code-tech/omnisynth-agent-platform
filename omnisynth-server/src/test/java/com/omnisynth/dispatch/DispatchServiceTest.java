@@ -87,6 +87,8 @@ class DispatchServiceTest {
     private NotificationService notificationService;
     @Mock
     private ModelRouterService modelRouterService;
+    @Mock
+    private org.springframework.beans.factory.ObjectProvider<DispatchScheduleService> scheduleServiceProvider;
 
     private DispatchService service;
 
@@ -95,7 +97,8 @@ class DispatchServiceTest {
         service = new DispatchService(projectRepository, memberRepository, projectAgentRepository,
                 taskRepository, eventRepository, bindingRepository, eventPublisher, permission,
                 agentRepository, userRepository, workflowRepository, dslService, tenantScope,
-                auditService, notificationService, modelRouterService, new ObjectMapper());
+                auditService, notificationService, modelRouterService, new ObjectMapper(),
+                new TriggerFactory(), scheduleServiceProvider);
         ActorContext.set("刘董");
     }
 
@@ -181,7 +184,8 @@ class DispatchServiceTest {
         BizException error = assertThrows(BizException.class,
                 () -> service.createTask("dsp-1", new DispatchDtos.CreateTaskRequest(
                         "生成报告", "{}", "ROLE", "AGENT", "a-1", "分析员",
-                        List.of("missing-task"), null, null)));
+                        List.of("missing-task"), null, null,
+                        null, null, null, null, null, null, null, null, null)));
 
         assertEquals(400, error.getCode());
         assertTrue(error.getMessage().contains("依赖任务不存在"));

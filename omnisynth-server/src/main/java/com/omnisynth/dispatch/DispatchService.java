@@ -18,6 +18,7 @@ import com.omnisynth.workflow.WorkflowDsl;
 import com.omnisynth.workflow.WorkflowDslService;
 import com.omnisynth.workflow.WorkflowEntity;
 import com.omnisynth.workflow.WorkflowRepository;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -68,6 +69,9 @@ public class DispatchService {
     private final NotificationService notificationService;
     private final ModelRouterService modelRouterService;
     private final ObjectMapper objectMapper;
+    private final TriggerFactory triggerFactory;
+    /** 调度注册服务与本类互相引用（执行时复用本类的执行链路），用延迟代理打破构造循环 */
+    private final ObjectProvider<DispatchScheduleService> scheduleServiceProvider;
 
     public DispatchService(DispatchProjectRepository projectRepository,
                            DispatchProjectMemberRepository memberRepository,
@@ -85,7 +89,9 @@ public class DispatchService {
                            AuditService auditService,
                            NotificationService notificationService,
                            ModelRouterService modelRouterService,
-                           ObjectMapper objectMapper) {
+                           ObjectMapper objectMapper,
+                           TriggerFactory triggerFactory,
+                           ObjectProvider<DispatchScheduleService> scheduleServiceProvider) {
         this.projectRepository = projectRepository;
         this.memberRepository = memberRepository;
         this.projectAgentRepository = projectAgentRepository;
@@ -103,6 +109,8 @@ public class DispatchService {
         this.notificationService = notificationService;
         this.modelRouterService = modelRouterService;
         this.objectMapper = objectMapper;
+        this.triggerFactory = triggerFactory;
+        this.scheduleServiceProvider = scheduleServiceProvider;
     }
 
     /* ============================================================
@@ -527,7 +535,13 @@ public class DispatchService {
         LocalDateTime now = LocalDateTime.now();
         task.setCreatedAt(now);
         task.setUpdatedAt(now);
+        // T-M7-03：调度配置与任务同表落库，scheduleType 为空即普通手动任务
+        applySchedule(task, request);
         taskRepository.save(task);
+        // T-M7-01：需要调度时注册进 Quartz；手动任务在此处是空操作
+        if (task.getScheduleType() != null) {
+            scheduleService().register(task);
+        }
 
         appendEvent(task, "ASSIGN", "USER", ActorContext.get(),
                 "派发任务：" + task.getTitle() + " → " + task.getAssigneeId(), null, "GROUP");
@@ -637,6 +651,162 @@ public class DispatchService {
                 "验收通过：" + request.evidence(), write(accept), "GROUP");
         auditService.success("任务验收通过", task.getTitle(), "调度任务", taskId);
         return toTaskView(task);
+    }
+
+    /* ============================================================
+     * T-M7-03 / 09：定时调度配置、预览与启停
+     * 调度字段与任务同表，不新建并行表；状态变更统一走事件流留痕
+     * ============================================================ */
+
+    /** 把请求里的调度配置写到任务上，非法配置直接 400 */
+    private void applySchedule(DispatchTaskEntity task, DispatchDtos.CreateTaskRequest request) {
+        if (request.scheduleType() == null || request.scheduleType().isBlank()) {
+            task.setScheduleType(null);
+            task.setScheduleEnabled(false);
+            return;
+        }
+        String type = request.scheduleType().toUpperCase();
+        LocalDateTime runAt = parseTime(request.runAt());
+        triggerFactory.assertValid(type, request.cronExpression(), request.intervalSeconds(), runAt);
+        task.setScheduleType(type);
+        task.setCronExpression(TriggerFactory.TYPE_CRON.equals(type) ? request.cronExpression() : null);
+        task.setIntervalSeconds(TriggerFactory.TYPE_INTERVAL.equals(type) ? request.intervalSeconds() : null);
+        task.setRunAt(runAt);
+        task.setScheduleEnabled(Boolean.TRUE.equals(request.scheduleEnabled()));
+        task.setTargetType(request.effectiveTargetType());
+        task.setSkillId(request.skillId());
+        task.setWorkspaceId(request.workspaceId());
+        if (request.scheduleZone() != null && !request.scheduleZone().isBlank()) {
+            task.setScheduleZone(request.scheduleZone());
+        }
+    }
+
+    /** 保存现有任务的调度配置（编辑弹窗） */
+    @Transactional
+    public DispatchDtos.TaskView saveSchedule(String taskId, DispatchDtos.CreateTaskRequest request) {
+        DispatchTaskEntity task = requireTask(taskId);
+        DispatchProjectEntity project = permission.requireProjectForTask(task);
+        permission.requireManage(project);
+        applySchedule(task, request);
+        task.setUpdatedAt(LocalDateTime.now());
+        taskRepository.save(task);
+        DispatchScheduleService scheduleService = scheduleService();
+        if (task.getScheduleType() == null) {
+            scheduleService.unregister(task);
+        } else {
+            scheduleService.register(task);
+        }
+        appendEvent(task, "SCHEDULE", "USER", ActorContext.get(),
+                "更新定时配置：" + describeSchedule(task), null, "GROUP");
+        auditService.success("保存定时配置", task.getTitle(), "调度任务", taskId);
+        return toTaskView(task);
+    }
+
+    /** 启停调度：start / stop / fire / pause / resume */
+    @Transactional
+    public DispatchDtos.TaskView toggleSchedule(String taskId, String action) {
+        DispatchTaskEntity task = requireTask(taskId);
+        permission.requireManage(permission.requireProjectForTask(task));
+        if (task.getScheduleType() == null) {
+            throw BizException.badRequest("该任务未配置定时调度，请先设置触发方式");
+        }
+        DispatchScheduleService scheduleService = scheduleService();
+        String verb = action == null ? "" : action.trim().toLowerCase();
+        switch (verb) {
+            case "start" -> {
+                task.setScheduleEnabled(true);
+                task.setRetryCount(0);
+                if ("blocked".equals(task.getStatus())) {
+                    task.setStatus("active");
+                }
+                taskRepository.save(task);
+                scheduleService.register(task);
+            }
+            case "stop" -> {
+                task.setScheduleEnabled(false);
+                task.setNextFireAt(null);
+                taskRepository.save(task);
+                scheduleService.unregister(task);
+            }
+            case "fire" -> scheduleService.fireNow(task);
+            case "pause" -> {
+                scheduleService.pause(task);
+                appendEvent(task, "SCHEDULE", "USER", ActorContext.get(), "暂停定时调度", null, "GROUP");
+                return toTaskView(task);
+            }
+            case "resume" -> {
+                scheduleService.resume(task);
+                appendEvent(task, "SCHEDULE", "USER", ActorContext.get(), "恢复定时调度", null, "GROUP");
+                return toTaskView(task);
+            }
+            default -> throw BizException.badRequest("不支持的操作：" + action + "（可选 start / stop / fire）");
+        }
+        appendEvent(task, "SCHEDULE", "USER", ActorContext.get(),
+                ("stop".equals(verb) ? "停止定时调度" : "start".equals(verb) ? "启用定时调度" : "立即执行一次"),
+                null, "GROUP");
+        auditService.success("定时调度操作", task.getTitle() + " " + verb, "调度任务", taskId);
+        return toTaskView(task);
+    }
+
+    /** 保存前的执行时间预览：前端表单实时回显 */
+    public DispatchDtos.SchedulePreviewView previewSchedule(DispatchDtos.SchedulePreviewRequest request) {
+        String type = request.scheduleType().toUpperCase();
+        LocalDateTime runAt = parseTime(request.runAt());
+        int count = request.count() == null || request.count() <= 0 ? 5 : Math.min(20, request.count());
+        List<String> times = triggerFactory.preview(type, request.cronExpression(),
+                request.intervalSeconds(), runAt, count);
+        String zone = request.scheduleZone() == null || request.scheduleZone().isBlank()
+                ? "Asia/Shanghai" : request.scheduleZone();
+        return new DispatchDtos.SchedulePreviewView(times, times.isEmpty() ? null : times.get(0), zone);
+    }
+
+    /** 定时任务列表：当前租户下所有配置了调度的任务 */
+    @Transactional(readOnly = true)
+    public List<DispatchDtos.TaskView> listScheduledTasks() {
+        return taskRepository.findByTenantIdAndScheduleTypeIsNotNullOrderByUpdatedAtDesc(
+                        permission.currentTenantId())
+                .stream().map(this::toTaskView).toList();
+    }
+
+    /** 调度执行完成回写：供调度服务在成功执行后调用 */
+    @Transactional
+    public void markScheduleResult(DispatchTaskEntity task) {
+        appendEvent(task, "SCHEDULE_DONE", "SYSTEM", "scheduler",
+                "定时执行完成（上一次触发：" + time(task.getLastFireAt()) + "）", null, "GROUP");
+    }
+
+    private DispatchScheduleService scheduleService() {
+        DispatchScheduleService service = scheduleServiceProvider.getIfAvailable();
+        if (service == null) {
+            throw new BizException(503, "定时调度服务不可用");
+        }
+        return service;
+    }
+
+    private String describeSchedule(DispatchTaskEntity task) {
+        String type = task.getScheduleType();
+        if (TriggerFactory.TYPE_CRON.equals(type)) {
+            return "Cron " + task.getCronExpression() + "（" + task.getScheduleZone() + "）";
+        }
+        if (TriggerFactory.TYPE_INTERVAL.equals(type)) {
+            return "每 " + task.getIntervalSeconds() + " 秒";
+        }
+        return "一次性 " + time(task.getRunAt());
+    }
+
+    private LocalDateTime parseTime(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        String value = text.trim().replace('T', ' ');
+        try {
+            if (value.length() <= 16) {
+                return LocalDateTime.parse(value, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+            }
+            return LocalDateTime.parse(value, TIME_FMT);
+        } catch (RuntimeException e) {
+            throw BizException.badRequest("时间格式不正确：" + text + "（示例：2026-12-20 09:00:00）");
+        }
     }
 
     /* ============================================================
@@ -805,7 +975,11 @@ public class DispatchService {
                 task.getPayloadJson(), task.getMode(), task.getAssigneeType(), task.getAssigneeId(),
                 assigneeName, task.getRoleCode(), readList(task.getDependsOnJson()), task.getStatus(),
                 task.getWorkflowId(), task.getExecutionId(), task.getNodeId(), task.getAcceptJson(),
-                task.getCreatedBy(), time(task.getCreatedAt()), time(task.getUpdatedAt()));
+                task.getCreatedBy(), time(task.getCreatedAt()), time(task.getUpdatedAt()),
+                task.getScheduleType(), task.getCronExpression(), task.getIntervalSeconds(),
+                time(task.getRunAt()), task.getScheduleEnabled(), time(task.getNextFireAt()),
+                time(task.getLastFireAt()), task.getRetryCount() == null ? 0 : task.getRetryCount(),
+                task.getTargetType(), task.getSkillId(), task.getWorkspaceId(), task.getScheduleZone());
     }
 
     private void validateAssignee(String projectId, String tenant, String type, String assigneeId) {

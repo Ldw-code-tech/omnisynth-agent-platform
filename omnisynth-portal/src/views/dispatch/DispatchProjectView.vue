@@ -61,7 +61,12 @@ const stageForm = reactive({ stage: '', evidence: '', opinion: '' })
 const taskForm = reactive({
   title: '', taskDesc: '', modelId: '', mode: 'ROLE' as 'ROLE' | 'DAG',
   assigneeType: 'USER' as 'USER' | 'AGENT', assigneeId: '', roleCode: '',
-  dependsOn: [] as string[], workflowId: '', nodeId: '', autoRun: true
+  dependsOn: [] as string[], workflowId: '', nodeId: '', autoRun: true,
+  /** T-M7-09：不配置调度时为空，表示纯手动任务 */
+  scheduleType: '' as '' | 'CRON' | 'INTERVAL' | 'ONCE',
+  cronExpression: '0 0 9 * * ?',
+  intervalSeconds: 3600,
+  runAt: ''
 })
 /** 正在派发执行的任务 id（抽屉内执行按钮 loading） */
 const runningTaskId = ref('')
@@ -415,6 +420,10 @@ function openTaskModal() {
   taskForm.workflowId = ''
   taskForm.nodeId = ''
   taskForm.autoRun = true
+  taskForm.scheduleType = ''
+  taskForm.cronExpression = '0 0 9 * * ?'
+  taskForm.intervalSeconds = 3600
+  taskForm.runAt = ''
   // 打开弹窗即按负责人自动带出模式与工作流，避免用户手工选择
   applyAutoMode()
   taskVisible.value = true
@@ -429,6 +438,13 @@ async function submitTask() {
   if (!taskForm.title.trim()) { Message.warning('请填写任务标题'); return }
   if (!taskForm.assigneeId) { Message.warning('请选择任务负责人'); return }
   if (taskForm.mode === 'DAG' && !taskForm.workflowId) { Message.warning('DAG 任务必须选择工作流'); return }
+  // 定时任务：表达式/时间必须先校验，避免创建成功却调度失败
+  if (taskForm.scheduleType === 'CRON' && !taskForm.cronExpression.trim()) {
+    Message.warning('请填写 Cron 表达式'); return
+  }
+  if (taskForm.scheduleType === 'ONCE' && !taskForm.runAt) {
+    Message.warning('请选择一次性执行时间'); return
+  }
   saving.value = true
   // 自动解析：任务描述 → 已接入模型 → 结构化载荷
   let payloadJson = '{}'
@@ -456,7 +472,12 @@ async function submitTask() {
       roleCode: taskForm.roleCode.trim(),
       dependsOn: taskForm.dependsOn,
       workflowId: taskForm.mode === 'DAG' ? taskForm.workflowId : null,
-      nodeId: taskForm.mode === 'DAG' ? taskForm.nodeId : null
+      nodeId: taskForm.mode === 'DAG' ? taskForm.nodeId : null,
+      scheduleType: taskForm.scheduleType || null,
+      cronExpression: taskForm.scheduleType === 'CRON' ? taskForm.cronExpression.trim() : null,
+      intervalSeconds: taskForm.scheduleType === 'INTERVAL' ? taskForm.intervalSeconds : null,
+      runAt: taskForm.scheduleType === 'ONCE' ? taskForm.runAt : null,
+      scheduleEnabled: taskForm.scheduleType ? true : null
     })
     taskVisible.value = false
     // DAG 任务节点绑定自动补齐：避免用户被“必须绑定节点”拦截后再进绑定页逐个配置
@@ -467,6 +488,11 @@ async function submitTask() {
       } catch (error) {
         Message.warning(`节点自动绑定失败：${errorText(error)}`)
       }
+    }
+    if (taskForm.scheduleType) {
+      Message.success(`任务「${created.title}」已创建并启用定时调度，下次执行：${created.nextFireAt || '待计算'}`)
+      await reloadCore()
+      return
     }
     if (taskForm.autoRun) {
       // 派单即执行：创建成功后立即派发，结果由事件账本与画布状态推进呈现
@@ -762,6 +788,26 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
             <a-option v-for="t in tasks" :key="t.id" :value="t.id">{{ t.title }}</a-option>
           </a-select>
         </a-form-item>
+        <a-form-item label="定时调度">
+          <a-select v-model="taskForm.scheduleType" placeholder="不配置则为手动任务" allow-clear>
+            <a-option value="">手动任务（仅手动/派单执行）</a-option>
+            <a-option value="CRON">Cron 表达式</a-option>
+            <a-option value="INTERVAL">固定间隔</a-option>
+            <a-option value="ONCE">一次性</a-option>
+          </a-select>
+        </a-form-item>
+        <a-form-item v-if="taskForm.scheduleType === 'CRON'" label="Cron 表达式">
+          <a-input v-model="taskForm.cronExpression" placeholder="秒 分 时 日 月 周，例如 0 0 9 * * ?" />
+        </a-form-item>
+        <a-form-item v-else-if="taskForm.scheduleType === 'INTERVAL'" label="间隔秒数（最小 60 秒）">
+          <a-input-number v-model="taskForm.intervalSeconds" :min="60" :step="60" style="width: 100%" />
+        </a-form-item>
+        <a-form-item v-else-if="taskForm.scheduleType === 'ONCE'" label="执行时间">
+          <a-date-picker
+            v-model="taskForm.runAt" show-time value-format="YYYY-MM-DD HH:mm:ss"
+            placeholder="选择一次性执行时间" style="width: 100%"
+          />
+        </a-form-item>
         <a-form-item label="任务描述">
           <a-textarea v-model="taskForm.taskDesc" :auto-size="{ minRows: 3, maxRows: 6 }" />
         </a-form-item>
@@ -770,7 +816,7 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
             <a-option v-for="mo in models" :key="mo.id" :value="mo.id">{{ mo.name }}</a-option>
           </a-select>
         </a-form-item>
-        <a-form-item>
+        <a-form-item v-if="!taskForm.scheduleType">
           <a-checkbox v-model="taskForm.autoRun">创建后立即派发执行（智能体任务将真实执行并回写结果）</a-checkbox>
         </a-form-item>
       </a-form>
