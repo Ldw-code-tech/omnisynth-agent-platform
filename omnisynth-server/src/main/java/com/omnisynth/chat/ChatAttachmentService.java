@@ -31,11 +31,14 @@ public class ChatAttachmentService {
 
     private final WorkspaceService workspaceService;
     private final AttachmentTextExtractor attachmentTextExtractor;
+    private final AsrClient asrClient;
 
     public ChatAttachmentService(WorkspaceService workspaceService,
-                                 AttachmentTextExtractor attachmentTextExtractor) {
+                                 AttachmentTextExtractor attachmentTextExtractor,
+                                 AsrClient asrClient) {
         this.workspaceService = workspaceService;
         this.attachmentTextExtractor = attachmentTextExtractor;
+        this.asrClient = asrClient;
     }
 
     /**
@@ -77,20 +80,27 @@ public class ChatAttachmentService {
     /**
      * 语音转写（T-M5-04）。
      *
-     * <p>当前版本的服务端 ASR 通道按「可配置但未内置厂商 SDK」处理：
-     * 未配置时返回 null，由上层以结构化提示引导前端改用浏览器 Web Speech 识别，
+     * <p>走 {@link AsrClient} 调用已配置的真实识别服务；未配置识别服务时返回 null，
+     * 由上层以结构化提示引导前端改用浏览器 Web Speech 识别，
      * 从而满足「未配置降级浏览器识别」的验收口径。</p>
      *
-     * <p>音频文件名参与转写提示，便于后续接入真实 ASR 时携带格式信息。</p>
+     * <p>已配置但调用失败时不吞异常：抛 {@link AsrClient.AsrException}，
+     * 上层转成带原因的错误回执，避免用户以为「录音没声音」。</p>
      */
     public String transcribe(ChatDtos.ContentPart part) {
         String name = displayName(part);
+        if (!asrClient.available()) {
+            log.info("语音片段待转写：{}（服务端 ASR 未配置，前端将回退浏览器识别）", name);
+            return null;
+        }
         byte[] bytes = readBytes(part);
         if (bytes.length == 0) {
             return null;
         }
-        log.info("语音片段待转写：{} · {} 字节（服务端 ASR 未配置，前端将回退浏览器识别）", name, bytes.length);
-        return null;
+        String text = asrClient.transcribe(name, part.mimeType(), bytes);
+        log.info("语音片段转写完成：{} · {} 字节 · 模型 {} · {} 字",
+                name, bytes.length, asrClient.model(), text == null ? 0 : text.length());
+        return text;
     }
 
     /** 片段若未带 workspaceId，回落到当前用户默认工作空间 */

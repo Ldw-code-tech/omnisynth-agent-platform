@@ -72,6 +72,10 @@ public class KnowledgeService {
     private final SourceRegistry sourceRegistry;
     private final UrlFetcher urlFetcher;
     private final VectorStoreRouter vectorStoreRouter;
+    /** 细粒度权限裁决（T-M17-20）：集中管理可见性、机密等级与部门/角色白名单 */
+    private final KnowledgePermissionService permissionService;
+    /** 工作空间服务（T-M17-25 反向回写）：把知识库文档复制回工作空间 */
+    private final com.omnisynth.workspace.WorkspaceService workspaceService;
 
     public KnowledgeService(KnowledgeBaseRepository baseRepository,
                             KnowledgeDocRepository docRepository,
@@ -89,7 +93,9 @@ public class KnowledgeService {
                             ChunkStrategies chunkStrategies,
                             SourceRegistry sourceRegistry,
                             UrlFetcher urlFetcher,
-                            VectorStoreRouter vectorStoreRouter) {
+                            VectorStoreRouter vectorStoreRouter,
+                            KnowledgePermissionService permissionService,
+                            com.omnisynth.workspace.WorkspaceService workspaceService) {
         this.baseRepository = baseRepository;
         this.docRepository = docRepository;
         this.chunkRepository = chunkRepository;
@@ -107,6 +113,8 @@ public class KnowledgeService {
         this.sourceRegistry = sourceRegistry;
         this.urlFetcher = urlFetcher;
         this.vectorStoreRouter = vectorStoreRouter;
+        this.permissionService = permissionService;
+        this.workspaceService = workspaceService;
     }
 
     /* ============================================================
@@ -394,6 +402,152 @@ public class KnowledgeService {
     }
 
     /**
+     * 知识库文档回写工作空间（T-M17-25 反向链路）。
+     *
+     * <p>补的是「工作空间 → 知识库」只有单向的问题：入库后的资料往往要在任务里再被
+     * 引用、加工或交付，因此需要能一键复制回工作空间。</p>
+     *
+     * <p>原文来源：知识库只保留切片，不保留原始二进制，因此回写内容是
+     * 「按 seq 拼接的切片正文」，并在文件头写明来源库与文档，便于阅读时判断出处。
+     * 文件统一用 {@code .txt}，避免扩展名与内容不符导致下游解析器误判。</p>
+     *
+     * <p>逐条独立处理：单个文档失败不影响其余文档，结果按文档逐条回执。</p>
+     */
+    @Transactional
+    public KnowledgeDtos.ExportToWorkspaceResponse exportToWorkspace(
+            String kbId, KnowledgeDtos.ExportToWorkspaceRequest request) {
+        KnowledgeBaseEntity kb = require(kbId);
+        permissionService.requireRead(kb, ActorContext.get());
+        String workspaceId = request.workspaceId() == null || request.workspaceId().isBlank()
+                ? workspaceService.ensureDefaultWorkspace().id()
+                : request.workspaceId();
+        String dirPath = request.dirPath() == null || request.dirPath().isBlank()
+                ? "/知识库回写" : request.dirPath().trim();
+        boolean overwrite = Boolean.TRUE.equals(request.overwrite());
+
+        List<KnowledgeDocEntity> docs = (request.docIds() == null || request.docIds().isEmpty())
+                ? docRepository.findByKbIdOrderByUploadedAtDesc(kbId)
+                : request.docIds().stream()
+                .map(id -> docRepository.findById(id)
+                        .filter(doc -> kbId.equals(doc.getKbId()))
+                        .orElseThrow(() -> BizException.notFound("文档不属于该知识库：" + id)))
+                .toList();
+
+        workspaceService.ensureDir(workspaceId, dirPath, "KNOWLEDGE", kbId);
+
+        List<KnowledgeDtos.ExportItem> items = new ArrayList<>();
+        int exported = 0;
+        int skipped = 0;
+        int failed = 0;
+        for (KnowledgeDocEntity doc : docs) {
+            try {
+                String body = renderDocumentText(kb, doc);
+                if (body.isBlank()) {
+                    items.add(new KnowledgeDtos.ExportItem(doc.getId(), doc.getFileName(), null,
+                            "skipped", "文档没有可回写的切片内容"));
+                    skipped++;
+                    continue;
+                }
+                String fileName = exportFileName(doc);
+                try {
+                    workspacesUpload(workspaceId, dirPath, fileName, body, kbId, overwrite);
+                    items.add(new KnowledgeDtos.ExportItem(doc.getId(), fileName, joinPath(dirPath, fileName),
+                            "exported", null));
+                    exported++;
+                } catch (BizException e) {
+                    // 同名冲突且未开启覆盖：按「跳过」处理，不算失败
+                    boolean conflict = e.getCode() == 409;
+                    items.add(new KnowledgeDtos.ExportItem(doc.getId(), fileName, joinPath(dirPath, fileName),
+                            conflict ? "skipped" : "failed", e.getMessage()));
+                    if (conflict) {
+                        skipped++;
+                    } else {
+                        failed++;
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("知识库文档回写失败：kb={} doc={} 原因={}", kbId, doc.getId(), e.getMessage());
+                items.add(new KnowledgeDtos.ExportItem(doc.getId(), doc.getFileName(), null,
+                        "failed", e.getMessage()));
+                failed++;
+            }
+        }
+        auditService.success("知识库回写", "回写工作空间", "知识库",
+                kb.getName() + " · 成功 " + exported + " / 跳过 " + skipped + " / 失败 " + failed);
+        return new KnowledgeDtos.ExportToWorkspaceResponse(workspaceId, dirPath, exported, skipped, failed, items);
+    }
+
+    /** 覆盖模式下先删同名文件再写入；非覆盖模式交给上传接口按 409 处理 */
+    private void workspacesUpload(String workspaceId, String dirPath, String fileName,
+                                  String body, String kbId, boolean overwrite) {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        if (overwrite) {
+            String fullPath = joinPath(dirPath, fileName);
+            try {
+                workspaceService.stat(workspaceId, fullPath);
+                workspaceService.delete(workspaceId, fullPath);
+            } catch (BizException e) {
+                // 不存在则直接写入，无需处理
+            }
+        }
+        workspaceService.upload(workspaceId, dirPath, fileName, bytes, "KNOWLEDGE", kbId);
+    }
+
+    /**
+     * 把切片按 seq 还原为整篇文本，并加一段来源说明头。
+     * 切片是滑动窗口的产物，相邻切片可能重叠，这里按原样拼接——保真优先于去重，
+     * 去重会破坏句子边界，反而让回写文件不可读。
+     */
+    private String renderDocumentText(KnowledgeBaseEntity kb, KnowledgeDocEntity doc) {
+        List<KnowledgeChunkEntity> chunks = chunkRepository.findByDocIdOrderBySeqAsc(doc.getId());
+        if (chunks.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(chunks.size() * 512);
+        sb.append("【知识库回写】\n")
+                .append("知识库：").append(kb.getName()).append('\n')
+                .append("原文档：").append(doc.getFileName()).append('\n')
+                .append("文档ID：").append(doc.getId()).append('\n')
+                .append("切片数：").append(chunks.size()).append("\n\n");
+        for (KnowledgeChunkEntity chunk : chunks) {
+            String content = chunk.getContent();
+            if (content == null || content.isBlank()) {
+                continue;
+            }
+            sb.append(content.strip());
+            if (!content.endsWith("\n")) {
+                sb.append('\n');
+            }
+            sb.append('\n');
+        }
+        return sb.toString();
+    }
+
+    /** 回写文件名：文件名去掉扩展名后补 .txt，并做路径非法字符替换 */
+    private String exportFileName(KnowledgeDocEntity doc) {
+        String name = doc.getFileName() == null || doc.getFileName().isBlank()
+                ? "doc-" + doc.getId() : doc.getFileName();
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        base = base.replaceAll("[\\\\/:*?\"<>|\\r\\n]", "_").trim();
+        if (base.isEmpty()) {
+            base = "doc-" + doc.getId();
+        }
+        return base + ".txt";
+    }
+
+    private static String joinPath(String dirPath, String fileName) {
+        String dir = dirPath == null || dirPath.isBlank() ? "/" : dirPath.trim();
+        if (!dir.startsWith("/")) {
+            dir = "/" + dir;
+        }
+        while (dir.endsWith("/") && dir.length() > 1) {
+            dir = dir.substring(0, dir.length() - 1);
+        }
+        return dir.equals("/") ? "/" + fileName : dir + "/" + fileName;
+    }
+
+    /**
      * 第三方数据源接入（T-M17-08）。
      *
      * <p>适配器一次性拉取单条目正文；批量同步由定时任务或前端逐条调用，
@@ -670,6 +824,7 @@ public class KnowledgeService {
         if (kbIds == null || kbIds.isEmpty()) {
             baseRepository.findAllByOrderByUpdatedAtDesc().stream()
                     .filter(kb -> "启用".equals(kb.getStatus()))
+                    .filter(this::runnableWithoutExplicitAuth)
                     .forEach(targets::add);
         } else {
             for (String kbId : kbIds) {
@@ -684,6 +839,16 @@ public class KnowledgeService {
         return doSearch(targets, query.trim(), normalizeTopK(topK),
                 properties.getKnowledge().getKeywordWeight(),
                 properties.getKnowledge().isRerankEnabled(), true).hits();
+    }
+
+    /**
+     * 运行态「未显式配置知识库」时的兜底范围（T-M17-20）。
+     *
+     * <p>显式配置了 kbIds 视为流程编排授权，不再二次校验；但「不配置就全库检索」
+     * 这条兜底路径必须排除绝密库，否则低密级流程会无意间读到绝密资料。</p>
+     */
+    private boolean runnableWithoutExplicitAuth(KnowledgeBaseEntity kb) {
+        return !"绝密".equals(kb.getSecretLevel() == null ? "普通" : kb.getSecretLevel().trim());
     }
 
     /**
@@ -1248,42 +1413,16 @@ public class KnowledgeService {
     }
 
     /**
-     * 读权限判定：公开 = 所有人；内部 = 登录用户；机密 = 负责人 / 管理员 / 审计员，
-     * 或命中所属部门、允许角色。返回 false 时列表隐藏、详情与检索拒绝。
+     * 读权限判定：统一委托给 {@link KnowledgePermissionService}（T-M17-20）。
+     * 返回 false 时列表隐藏、详情与检索拒绝。
      */
     private boolean canRead(KnowledgeBaseEntity kb, String actor) {
-        String visibility = kb.getVisibility() == null ? "内部" : kb.getVisibility();
-        if ("公开".equals(visibility)) {
-            return true;
-        }
-        if (actor == null || actor.isBlank()) {
-            return false;
-        }
-        if (actor.equals(kb.getOwner())) {
-            return true;
-        }
-        String role = roleOf(actor);
-        if ("admin".equals(role) || "auditor".equals(role)) {
-            return true;
-        }
-        if (!"机密".equals(visibility)) {
-            return true;
-        }
-        // 机密库：部门白名单与角色白名单任一命中即可访问
-        if (kb.getAllowedRoles() != null && kb.getAllowedRoles().contains(role)) {
-            return true;
-        }
-        String department = departmentOf(actor);
-        return kb.getAllowedDepartments() != null && !department.isBlank()
-                && kb.getAllowedDepartments().contains(department);
+        return permissionService.canRead(kb, actor);
     }
 
-    /** 写权限：负责人与管理员，机密库额外放开部门负责人不在此处理（由部门管理模块控制） */
+    /** 写权限：负责人与管理员 */
     private boolean canWrite(KnowledgeBaseEntity kb, String actor) {
-        if (actor == null || actor.isBlank()) {
-            return false;
-        }
-        return actor.equals(kb.getOwner()) || "admin".equals(roleOf(actor));
+        return permissionService.canManage(kb, actor);
     }
 
     /** 操作人在 JWT 链路里是姓名、在开发态可能是 ID，按姓名与 ID 双路解析用户 */

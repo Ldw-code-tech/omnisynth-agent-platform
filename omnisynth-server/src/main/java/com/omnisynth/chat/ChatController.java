@@ -26,6 +26,8 @@ import java.util.List;
 @RequestMapping("/api/v1/chat")
 public class ChatController {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ChatController.class);
+
     private final ChatService chatService;
     /** 对话附件上传（T-M5-02）：文件先落工作空间再以 @ 引用 */
     private final ChatUploadService uploadService;
@@ -69,6 +71,9 @@ public class ChatController {
      *
      * <p>服务端未配置 ASR 时返回 {@code degraded=true} 的结构化结果，
      * 前端据此自动回退到浏览器 Web Speech 识别，用户无感知中断。</p>
+     *
+     * <p>已配置但识别失败（网络/鉴权/超限）时同样返回 {@code degraded=true}，
+     * 但把真实原因放进 {@code message}，既不阻断用户输入，也不掩盖故障。</p>
      */
     @PostMapping(value = "/asr", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ApiResult<ChatDtos.AsrResult> asr(@RequestParam("file") MultipartFile file) {
@@ -81,6 +86,11 @@ public class ChatController {
                         "服务端语音识别未配置，已切换为浏览器识别，请直接说话"));
             }
             return ApiResult.ok(new ChatDtos.AsrResult(text, "asr", false, null));
+        } catch (AsrClient.AsrException e) {
+            // 识别服务异常：保留降级能力，同时把原因透出给用户与日志
+            log.warn("语音识别失败，回退浏览器识别：{}", e.getMessage());
+            return ApiResult.ok(new ChatDtos.AsrResult(null, "browser", true,
+                    "语音识别失败（" + e.getMessage() + "），已切换为浏览器识别"));
         } catch (java.io.IOException e) {
             throw com.omnisynth.common.BizException.badRequest("语音文件读取失败：" + e.getMessage());
         }

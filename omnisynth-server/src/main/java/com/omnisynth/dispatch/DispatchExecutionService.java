@@ -92,7 +92,9 @@ public class DispatchExecutionService {
 
         dispatchService.markExecutionStarted(task.getId(), session.id());
         String content = buildRoleInput(task);
-        ChatDtos.ReplyView reply = chatService.send(session.id(), new ChatDtos.SendRequest(content, null));
+        // 派单执行不带工作空间：@ 引用解析关闭，输入按普通文本处理（T-M1-11 的口径）
+        ChatDtos.ReplyView reply = chatService.send(session.id(),
+                new ChatDtos.SendRequest(content, null, null));
         String replyText = reply == null || reply.message() == null ? "" : reply.message().content();
         String evidence = write(Map.of(
                 "sessionId", session.id(),

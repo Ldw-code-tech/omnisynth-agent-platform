@@ -153,6 +153,16 @@ omnisynth:
     temperature: ${OMNI_LLM_TEMPERATURE:0.3}
     mock-latency-ms: ${OMNI_LLM_MOCK_LATENCY:180}
     fallback-enabled: ${OMNI_LLM_FALLBACK:true}
+  # 服务端语音识别（T-M5-04）：OpenAI 兼容 /audio/transcriptions 协议
+  # 未配置密钥时自动降级为浏览器 Web Speech 识别，不影响语音输入可用性
+  asr:
+    enabled: ${OMNI_ASR_ENABLED:true}
+    base-url: ${OMNI_ASR_BASE_URL:https://api.openai.com/v1}
+    api-key-ref: ${OMNI_ASR_KEY_REF:env:OMNI_ASR_API_KEY}
+    model: ${OMNI_ASR_MODEL:whisper-1}
+    language: ${OMNI_ASR_LANGUAGE:zh}
+    timeout-ms: ${OMNI_ASR_TIMEOUT:60000}
+    max-bytes: ${OMNI_ASR_MAX_BYTES:26214400}
   # 企业微信「应用 API」：消息推送真实通道
   wecom:
     corp-id: ${OMNI_WECOM_CORP_ID:}
@@ -186,6 +196,17 @@ omnisynth:
     allow-hosts: ${OMNI_SANDBOX_ALLOW_HOSTS:}
     # 远程控制类端口黑名单（T-M1-14）
     blocked-ports: ${OMNI_SANDBOX_BLOCKED_PORTS:3389,5900,22,445,139}
+    # 真实创建运行载体（T-M1-02）：K8s 走 API Server 创建 Job，Docker 走 Engine API 创建容器。
+    # 令牌与地址均未配置时自动读取容器内 ServiceAccount / Docker 默认端点；
+    # 两者都不可用时降级为本地受限执行目录（degraded=true 并回传原因）。
+    k8s-api-server: ${OMNI_SANDBOX_K8S_API:}
+    k8s-token: ${OMNI_SANDBOX_K8S_TOKEN:}
+    k8s-token-file: ${OMNI_SANDBOX_K8S_TOKEN_FILE:/var/run/secrets/kubernetes.io/serviceaccount/token}
+    docker-host: ${OMNI_SANDBOX_DOCKER_HOST:}
+    # 载体创建超时（毫秒），超时即判定失败，避免任务线程被长时间挂住
+    launch-timeout-ms: ${OMNI_SANDBOX_LAUNCH_TIMEOUT:15000}
+    # 沙箱内脚本落点目录名（位于工作空间目录下，与工作空间数据卷绑定）
+    work-dir-name: ${OMNI_SANDBOX_WORK_DIR:_sandbox}
   # M1 工作空间文件中心：MinIO 未配置或不可用时自动降级本地文件系统
   workspace:
     backend: ${OMNI_WORKSPACE_BACKEND:local}

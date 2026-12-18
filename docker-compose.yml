@@ -1,5 +1,5 @@
 # =============================================================================
-# 万象智合 OmniSynth · 单机部署编排（v2.3.9+）
+# 万象智合 OmniSynth · 单机部署编排（v2.4.0+）
 # -----------------------------------------------------------------------------
 # 设计要点：
 #   1. MySQL/Redis 仅走内部网络，不占用宿主机 3306/6379（1Panel 已占用）；
@@ -40,7 +40,7 @@ services:
     networks: [omnisynth]
 
   backend:
-    image: ghcr.io/ldw-code-tech/omnisynth-agent-platform/server:${VERSION:-v2.3.9}
+    image: ghcr.io/ldw-code-tech/omnisynth-agent-platform/server:${VERSION:-v2.4.0}
     build:
       context: ./omnisynth-server
     container_name: omnisynth-server
@@ -78,7 +78,7 @@ services:
       start_period: 60s
 
   portal:
-    image: ghcr.io/ldw-code-tech/omnisynth-agent-platform/portal:${VERSION:-v2.3.9}
+    image: ghcr.io/ldw-code-tech/omnisynth-agent-platform/portal:${VERSION:-v2.4.0}
     build:
       context: ./omnisynth-portal
     container_name: omnisynth-portal

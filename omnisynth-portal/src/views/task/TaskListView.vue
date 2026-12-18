@@ -374,6 +374,8 @@ const taskGroups = computed<TaskGroup[]>(() => {
     const sorted = list.slice().sort((a, b) => (a.startedAt || '').localeCompare(b.startedAt || ''))
     const runs: TaskRun[] = sorted.map((t, i) => ({ ...t, runNo: i + 1 }))
     const latest = runs[runs.length - 1]
+    // 空分组直接跳过：理论上不会出现，但保持类型安全避免渲染期崩溃
+    if (!latest) return
     groups.push({
       key: goal || latest.id,
       goal: latest.goal,

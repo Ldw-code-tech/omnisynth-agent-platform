@@ -80,8 +80,11 @@ public final class ChatDtos {
      * <p>{@code content} 与 {@code parts} 二选一或同时传：
      * 纯文本沿用 {@code content}；带图片 / 文件 / 语音时传 {@code parts}，
      * 其中 text 片段自动拼成给模型的提问。</p>
+     *
+     * @param workspaceId 工作空间 ID（T-M1-11）：传了才启用 {@code @文件} 引用解析，
+     *                    未传时 {@code @} 字符按普通文本处理，避免误伤邮箱等写法
      */
-    public record SendRequest(String content, List<ContentPart> parts) {
+    public record SendRequest(String content, List<ContentPart> parts, String workspaceId) {
     }
 
     /* ============================================================
@@ -133,7 +136,9 @@ public final class ChatDtos {
             List<String> knowledgeBaseIds,
             String content,
             /* ---- T-M5-01 多模态：content 可为空，改为传 parts 数组 ---- */
-            List<ContentPart> parts
+            List<ContentPart> parts,
+            /* ---- T-M1-11 @文件 引用：限定解析范围的工作空间 ---- */
+            String workspaceId
     ) {
     }
 

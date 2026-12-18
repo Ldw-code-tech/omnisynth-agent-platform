@@ -137,8 +137,22 @@ public class KnowledgeController {
         return ApiResult.ok(knowledgeService.uploadWorkspace(id, request));
     }
 
-    /** 数据源接入（T-M17-08） */
-    @PostMapping("/{id}/documents/datasource")
+    /**
+     * 知识库文档回写工作空间（T-M17-25 反向链路）。
+     *
+     * <p>把知识库里的文档按切片还原为文本复制到工作空间，打通「工作空间 ↔ 知识库」双向链路，
+     * 便于任务直接引用与交付。</p>
+     */
+    @PostMapping("/{id}/documents/export-workspace")
+    public ApiResult<KnowledgeDtos.ExportToWorkspaceResponse> exportToWorkspace(
+            @PathVariable String id,
+            @RequestBody(required = false) KnowledgeDtos.ExportToWorkspaceRequest request) {
+        KnowledgeDtos.ExportToWorkspaceRequest body = request == null
+                ? new KnowledgeDtos.ExportToWorkspaceRequest(null, null, null, null) : request;
+        return ApiResult.ok(knowledgeService.exportToWorkspace(id, body));
+    }
+
+    /** 数据源接入（T-M17-08） */    @PostMapping("/{id}/documents/datasource")
     public ApiResult<KnowledgeDtos.DocView> uploadDatasource(
             @PathVariable String id,
             @Valid @RequestBody KnowledgeDtos.DatasourceIngestRequest request) {

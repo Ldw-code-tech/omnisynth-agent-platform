@@ -78,6 +78,20 @@ public class SandboxEntity {
     @Column(length = 120)
     private String containerId;
 
+    /**
+     * 运行载体名称（T-M1-02）：K8s Job 名 / Docker 容器名 / 本地受限执行目录名。
+     * 分配时由 {@link SandboxRuntimeLauncher} 真实创建后回填，回收与重建都据此操作真实载体。
+     */
+    @Column(length = 160)
+    private String runtimeHandle;
+
+    /**
+     * 运行载体落点说明：命名空间 + Job、容器短 ID、本地执行根目录。
+     * 用于运维排查与前端「沙箱安全」面板展示，避免只能翻日志定位。
+     */
+    @Column(length = 300)
+    private String runtimeEndpoint;
+
     /** CPU 限额（毫核，1000 = 1 核） */
     @Column(nullable = false)
     private int cpuMilli = 1000;

@@ -33,13 +33,17 @@ public class SandboxReaper {
     private final SandboxService sandboxService;
     private final OmniProperties properties;
     private final AuditService auditService;
+    /** 真实销毁运行载体（T-M1-02）：自动回收也必须删掉 Job/容器，否则集群资源泄漏 */
+    private final SandboxRuntimeLauncher launcher;
 
     public SandboxReaper(SandboxRepository repository, SandboxService sandboxService,
-                         OmniProperties properties, AuditService auditService) {
+                         OmniProperties properties, AuditService auditService,
+                         SandboxRuntimeLauncher launcher) {
         this.repository = repository;
         this.sandboxService = sandboxService;
         this.properties = properties;
         this.auditService = auditService;
+        this.launcher = launcher;
     }
 
     /**
@@ -129,6 +133,8 @@ public class SandboxReaper {
      */
     private void recycle(SandboxEntity entity, String reason) {
         try {
+            // 先真实销毁载体，再流转状态；销毁失败只告警不阻塞回收口径（T-M1-02）
+            launcher.destroy(entity);
             sandboxService.transition(entity, "RECYCLED", reason);
             auditService.record("自动回收沙箱", entity.getId(), "沙箱", "已回收", reason);
         } catch (RuntimeException e) {

@@ -261,6 +261,27 @@ export const runtime = {
     })
   },
 
+  /**
+   * 知识库文档回写工作空间（反向链路）。
+   * 不传 docIds 表示回写该库全部已完成文档；dirPath 默认 /知识库回写。
+   */
+  exportKnowledgeToWorkspace(
+    kbId: string,
+    payload: { workspaceId?: string; docIds?: string[]; dirPath?: string; overwrite?: boolean }
+  ) {
+    return request<{
+      workspaceId: string
+      dirPath: string
+      exported: number
+      skipped: number
+      failed: number
+      items: { docId: string; fileName: string; path: string; status: string; message?: string }[]
+    }>(`/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents/export-workspace`, {
+      method: 'POST',
+      body: payload
+    })
+  },
+
   /** 删除文档（同步清理向量） */
   deleteKnowledgeDoc(kbId: string, docId: string) {
     return request<void>(

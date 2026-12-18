@@ -6,6 +6,7 @@ import com.omnisynth.common.Ids;
 import com.omnisynth.common.ActorContext;
 import com.omnisynth.common.TenantScope;
 import com.omnisynth.config.OmniProperties;
+import com.omnisynth.workspace.WorkspacePathResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -40,6 +41,10 @@ public class SandboxService {
     private final OmniProperties properties;
     private final AuditService auditService;
     private final SandboxEventHub eventHub;
+    /** 运行载体真实创建/销毁（T-M1-02）：探测只决定形态，真正落地由它执行 */
+    private final SandboxRuntimeLauncher launcher;
+    /** 工作空间落地路径解析：沙箱需要把数据卷挂到具体目录 */
+    private final WorkspacePathResolver workspacePathResolver;
 
     /** 运行时探测缓存：避免每次分配都访问 K8s / Docker API */
     private volatile String probedRuntime;
@@ -49,12 +54,16 @@ public class SandboxService {
                           TenantScope tenantScope,
                           OmniProperties properties,
                           AuditService auditService,
-                          SandboxEventHub eventHub) {
+                          SandboxEventHub eventHub,
+                          SandboxRuntimeLauncher launcher,
+                          WorkspacePathResolver workspacePathResolver) {
         this.repository = repository;
         this.tenantScope = tenantScope;
         this.properties = properties;
         this.auditService = auditService;
         this.eventHub = eventHub;
+        this.launcher = launcher;
+        this.workspacePathResolver = workspacePathResolver;
     }
 
     /**
@@ -111,13 +120,59 @@ public class SandboxService {
         entity.setLastActiveAt(LocalDateTime.now());
         repository.save(entity);
 
-        // 分配即进入「连接中」：真实环境此处提交 K8s Job / docker create 并等待就绪
+        // T-M1-02：真实创建运行载体（K8s Job / Docker 容器 / 本地受限目录）
         transition(entity, "CONNECTING", runtime.degraded()
                 ? "沙箱降级为 " + runtime.name() + "：" + runtime.reason()
-                : "已提交 " + runtime.name() + " 沙箱创建任务");
-        auditService.success("分配执行沙箱", entity.getId(), "沙箱",
-                "runtime=" + runtime.name() + " · degraded=" + runtime.degraded());
-        return SandboxDtos.SandboxView.of(entity, runtime.degraded(), runtime.reason());
+                : "正在创建 " + runtime.name() + " 沙箱载体");
+        String launchError = launchRuntime(entity);
+
+        if (launchError == null) {
+            // 载体创建成功：直接进入运行中，前端可立即投递脚本
+            transition(entity, "RUNNING", "沙箱载体已就绪：" + entity.getRuntimeEndpoint());
+            auditService.success("分配执行沙箱", entity.getId(), "沙箱",
+                    "runtime=" + runtime.name() + " · handle=" + entity.getRuntimeHandle());
+            return SandboxDtos.SandboxView.of(entity, entity.isDegraded(), entity.getStatusMessage());
+        }
+
+        // 载体创建失败：按 PRD 附录 E 降级，绝不静默成功
+        entity.setDegraded(true);
+        entity.setStatusMessage("载体创建失败并降级：" + launchError);
+        repository.save(entity);
+        String reason = "沙箱载体创建失败（" + runtime.name() + "）：" + launchError + "，已降级";
+        transition(entity, "RECYCLED", reason);
+        auditService.record("分配执行沙箱", entity.getId(), "沙箱", "失败", reason);
+        throw BizException.conflict(reason);
+    }
+
+    /**
+     * 提交真实载体创建（T-M1-02），失败返回可读原因，成功返回 {@code null}。
+     *
+     * <p>工作空间落地路径由 {@link WorkspacePathResolver} 解析；解析不到时
+     * K8s/Docker 挂载退化为临时卷，本地形态则直接判定失败。</p>
+     */
+    private String launchRuntime(SandboxEntity entity) {
+        String workspacePath = null;
+        if (entity.getWorkspaceId() != null) {
+            try {
+                workspacePath = workspacePathResolver.resolve(entity.getWorkspaceId());
+            } catch (RuntimeException e) {
+                log.warn("工作空间落地路径解析失败，沙箱将不使用数据卷：workspace={} 原因={}",
+                        entity.getWorkspaceId(), e.getMessage());
+            }
+        }
+        try {
+            SandboxRuntimeLauncher.LaunchOutcome outcome = launcher.launch(entity, workspacePath);
+            entity.setRuntimeHandle(outcome.handle());
+            entity.setRuntimeEndpoint(outcome.endpoint());
+            entity.setContainerId(outcome.handle());
+            entity.setUpdatedAt(LocalDateTime.now());
+            repository.save(entity);
+            return null;
+        } catch (SandboxRuntimeLauncher.LaunchException e) {
+            log.warn("沙箱载体创建失败：sandbox={} runtime={} 原因={}",
+                    entity.getId(), entity.getRuntime(), e.getMessage());
+            return e.getMessage();
+        }
     }
 
     /** 读取沙箱详情；跨租户访问直接 403（T-M1-08 同口径） */
@@ -154,8 +209,11 @@ public class SandboxService {
         if (entity.terminal()) {
             return SandboxDtos.SandboxView.of(entity, false, "沙箱已处于终态：" + entity.getStatus());
         }
+        // T-M1-02 / T-M1-05：先真实销毁载体（Job / 容器），再落回收状态，避免集群资源泄漏
+        launcher.destroy(entity);
         transition(entity, "RECYCLED", "手动回收：容器已销毁，工作空间数据保留");
-        auditService.success("回收执行沙箱", entity.getId(), "沙箱", "reason=手动回收");
+        auditService.success("回收执行沙箱", entity.getId(), "沙箱",
+                "reason=手动回收 · handle=" + entity.getRuntimeHandle());
         return SandboxDtos.SandboxView.of(entity, false, null);
     }
 
@@ -246,8 +304,8 @@ public class SandboxService {
             throw BizException.conflict("数据卷完整性校验不通过，已中止重建并发起告警");
         }
 
-        // 重建：换新容器，保留工作空间数据卷；状态先回「连接中」再进「运行中」
-        entity.setContainerId("recover-" + System.currentTimeMillis());
+        // 重建：先销毁旧载体（可能已异常但仍有残留），再创建新载体，保留工作空间数据卷
+        launcher.destroy(entity);
         entity.setPodName("sbx-" + entity.getId() + "-r" + (entity.getRecoverCount() + 1));
         entity.setRecoverCount(entity.getRecoverCount() + 1);
         entity.setLastActiveAt(LocalDateTime.now());
@@ -255,15 +313,36 @@ public class SandboxService {
         if (!"CONNECTING".equals(entity.getStatus())) {
             transition(entity, "CONNECTING", "容器异常，正在重建（第 " + entity.getRecoverCount() + " 次）");
         }
+        // T-M1-02：重建同样走真实载体创建，失败不再谎报「重建成功」
+        String launchError = launchRuntime(entity);
+        if (launchError != null) {
+            auditService.record("重建沙箱", entity.getId(), "沙箱", "失败",
+                    "载体重建失败：" + launchError + " · recoverCount=" + entity.getRecoverCount());
+            throw BizException.conflict("沙箱载体重建失败：" + launchError);
+        }
         transition(entity, "RUNNING", "容器重建成功，数据卷已保留");
         auditService.success("重建沙箱", entity.getId(), "沙箱",
-                "recoverCount=" + entity.getRecoverCount() + " · workspace=" + entity.getWorkspaceId());
-        return SandboxDtos.SandboxView.of(entity, false, null);
+                "recoverCount=" + entity.getRecoverCount() + " · handle=" + entity.getRuntimeHandle()
+                        + " · workspace=" + entity.getWorkspaceId());
+        return SandboxDtos.SandboxView.of(entity, entity.isDegraded(), null);
+    }
+
+    /**
+     * 取处于运行态的沙箱（T-M1-02 / T-M2-05）：代码执行前调用。
+     *
+     * <p>只有 RUNNING 才允许投递代码；排队/连接中/终态一律拒绝，
+     * 避免任务在宿主上裸跑或对已销毁的载体下发命令。</p>
+     */
+    public SandboxEntity requireRunning(String id) {
+        SandboxEntity entity = require(id);
+        if (!"RUNNING".equals(entity.getStatus())) {
+            throw BizException.conflict("沙箱当前状态为 " + entity.getStatus() + "，未就绪，禁止执行代码");
+        }
+        return entity;
     }
 
     /** 读取并校验沙箱归属：跨租户返回 403，不存在返回 404 */
-    SandboxEntity require(String id) {
-        SandboxEntity entity = repository.findById(id)
+    SandboxEntity require(String id) {        SandboxEntity entity = repository.findById(id)
                 .orElseThrow(() -> BizException.notFound("沙箱不存在：" + id));
         if (!tenantScope.canAccess(entity.getTenantId())) {
             throw new BizException(403, "无权访问其他租户的沙箱");

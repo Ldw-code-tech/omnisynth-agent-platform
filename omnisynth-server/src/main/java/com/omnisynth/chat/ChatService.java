@@ -60,6 +60,8 @@ public class ChatService {
     private final ChatAttachmentService attachmentService;
     /** 附件文本抽取（支持文本类与 pdf/docx/xlsx/pptx） */
     private final AttachmentTextExtractor attachmentTextExtractor;
+    /** @文件 引用上下文注入（T-M1-11）：解析 → 读文件 → 拼上下文 */
+    private final FileRefContextInjector fileRefContextInjector;
 
     public ChatService(ChatSessionRepository sessionRepository, ChatMessageRepository messageRepository,
                        ModelRouterService modelRouterService, AgentRepository agentRepository,
@@ -71,7 +73,8 @@ public class ChatService {
                        com.omnisynth.governance.PromptInjectionDetector promptInjectionDetector,
                        MultimodalComposer composer,
                        ChatAttachmentService attachmentService,
-                       AttachmentTextExtractor attachmentTextExtractor) {
+                       AttachmentTextExtractor attachmentTextExtractor,
+                       FileRefContextInjector fileRefContextInjector) {
         this.sessionRepository = sessionRepository;
         this.messageRepository = messageRepository;
         this.modelRouterService = modelRouterService;
@@ -86,6 +89,7 @@ public class ChatService {
         this.composer = composer;
         this.attachmentService = attachmentService;
         this.attachmentTextExtractor = attachmentTextExtractor;
+        this.fileRefContextInjector = fileRefContextInjector;
     }
 
     /**
@@ -176,7 +180,10 @@ public class ChatService {
     public ChatDtos.ReplyView send(String sessionId, ChatDtos.SendRequest request) {
         ChatSessionEntity session = require(sessionId);
         MultimodalComposer.Composed composed = composer.compose(request.content(), request.parts());
-        String question = composed.prompt();
+        // T-M1-11：解析 @文件 引用并注入工作空间文件正文；问题文本去掉 @ 标记后再过安全闸
+        FileRefContextInjector.Injected injected =
+                fileRefContextInjector.inject(request.workspaceId(), composed.prompt(), null);
+        String question = injected.question();
         // 运行时治理：用户输入先过敏感词与数据分级策略，违规抛错中断本次回复
         governanceService.enforceRuntime("对话消息", question);
         // M14 双闸：敏感词前置拦截 + 提示词注入检测（T-M14-01 / T-M14-02）
@@ -187,7 +194,7 @@ public class ChatService {
         // 视觉能力判定（T-M5-03）：模型不支持看图时，图片不送模型，但会以文字提示用户
         boolean vision = composer.supportsVision(updated.getModelId());
         List<ModelDtos.ChatMessage> messages = composer.withImages(
-                List.of(new ModelDtos.ChatMessage("user", question)), composed.imageDataUrls(), vision);
+                List.of(new ModelDtos.ChatMessage("user", injected.augmented())), composed.imageDataUrls(), vision);
         ModelDtos.ChatResult result = modelRouterService.chatMessages(
                 updated.getModelId(), systemPromptOf(updated), messages, question,
                 readList(updated.getKbIdsJson()), 5, null, null);
@@ -322,19 +329,23 @@ public class ChatService {
         // 先装配一次做入参校验：空消息、超限、类型不符在这里同步报错，
         // 而不是推送流开始后才在异步线程里失败（前端体验差异很大）
         MultimodalComposer.Composed composed = composer.compose(request.content(), request.parts());
+        // T-M1-11：@文件 引用解析与注入提前到同步阶段，失配与读取失败能立刻反馈
+        FileRefContextInjector.Injected injected =
+                fileRefContextInjector.inject(request.workspaceId(), composed.prompt(), null);
         // 运行时治理：SSE 对话同样在入口拦用户输入，违规直接返回中文错误，不进入异步执行
-        governanceService.enforceRuntime("对话消息", composed.prompt());
+        governanceService.enforceRuntime("对话消息", injected.question());
         // M14 双闸：敏感词前置拦截 + 提示词注入检测（T-M14-01 / T-M14-02）
-        enforceInputGuards("对话消息", composed.prompt(), request.sessionId());
+        enforceInputGuards("对话消息", injected.question(), request.sessionId());
         // 异步线程取不到 ThreadLocal 操作人，这里先捕获
         String actor = ActorContext.get();
         SseEmitter emitter = new SseEmitter(540_000L);
-        chatExecutor.execute(() -> doStream(actor, request, composed, emitter));
+        chatExecutor.execute(() -> doStream(actor, request, composed, injected, emitter));
         return emitter;
     }
 
     private void doStream(String actor, ChatDtos.StreamRequest request,
-                          MultimodalComposer.Composed composed, SseEmitter emitter) {
+                          MultimodalComposer.Composed composed, FileRefContextInjector.Injected injected,
+                          SseEmitter emitter) {
         StreamSender sender = new StreamSender(emitter);
         try {
             ChatSessionEntity session = resolveStreamSession(actor, request);
@@ -342,7 +353,7 @@ public class ChatService {
                     .data(Map.of("sessionId", session.getId(), "title", session.getTitle()),
                             MediaType.APPLICATION_JSON));
 
-            String question = composed.prompt();
+            String question = injected.question();
             ChatMessageEntity userMessage = appendMessage(session.getId(), "user", question, 0, 0,
                     writeParts(request.parts()));
             ChatSessionEntity updated = touch(session, question);
@@ -357,8 +368,15 @@ public class ChatService {
             for (String warning : composed.warnings()) {
                 sender.emit("warning", Map.of("message", warning));
             }
+            // @文件 注入结果透出：失配、截断、二进制跳过都在这里告知用户
+            for (String warning : injected.warnings()) {
+                sender.emit("warning", Map.of("message", warning));
+            }
+            if (injected.fileCount() > 0) {
+                sender.emit("fileref", Map.of("count", injected.fileCount()));
+            }
             List<ModelDtos.ChatMessage> messages = composer.withImages(
-                    List.of(new ModelDtos.ChatMessage("user", question)),
+                    List.of(new ModelDtos.ChatMessage("user", injected.augmented())),
                     composed.imageDataUrls(), vision);
 
             // 真实逐 token 流式：上游增量直接转发给前端，不再整包取回后回放

@@ -24,6 +24,7 @@ import {
   UndoOutlined, DownOutlined
 } from '@ant-design/icons-vue'
 import { api } from '@/api'
+import { getDefaultWorkspace } from '@/api/workspace'
 import { openStream } from '@/api/http'
 import type {
   Agent, AgentPromptView, ChatContentPart, ChatMessage, ChatSession, ChatSource, ModelItem
@@ -114,6 +115,22 @@ let controller: AbortController | null = null
 let localSending = false
 
 const agentName = computed(() => props.agent?.name || '智能体')
+
+/**
+ * 当前工作空间 ID（T-M1-11）：用于把输入里的 @路径 解析成文件正文。
+ * 懒加载默认工作空间，取不到时保持空串——后端遇到空值不会解析 @，
+ * 因此不会影响无需文件引用的普通对话。
+ */
+const workspaceId = ref('')
+async function ensureWorkspace() {
+  if (workspaceId.value) return
+  try {
+    const space = await getDefaultWorkspace()
+    workspaceId.value = space?.id || ''
+  } catch {
+    // 工作空间不可用不影响对话主链路，静默降级为不解析 @ 引用
+  }
+}
 const agentInitial = computed(() => agentName.value.slice(0, 1))
 const userInitial = computed(() => (props.userName || '我').slice(0, 1))
 const isEmpty = computed(() => messages.value.length === 0)
@@ -702,6 +719,8 @@ async function sendExternal(question: string, files: File[]) {
 
 /** 平台会话模式：附件先入上下文，再走 SSE 流式对话 */
 async function sendToSession(question: string, rawText: string, files: File[]) {
+  // 输入里出现 @ 时才需要工作空间（避免每轮都多一次接口调用）
+  if (question.includes('@')) await ensureWorkspace()
   const sid = await ensureSession(rawText || files[0]?.name || '附件对话')
   // 文本类与 pdf/docx/xlsx/pptx 走「抽取全文作为独立消息」的通道（便于模型引用原文）；
   // 图片与语音走多模态 parts 通道
@@ -755,6 +774,9 @@ async function sendToSession(question: string, rawText: string, files: File[]) {
       scrollToBottom()
     } else if (event === 'warning') {
       antMessage.warning(String(data.message ?? '部分附件未被处理'))
+    } else if (event === 'fileref') {
+      // @文件 引用注入回执（T-M1-11）：提示用户本轮已带上哪些工作空间文件
+      antMessage.success(`已引用 ${Number(data.count ?? 0)} 个工作空间文件`)
     } else if (event === 'delta') {
       if (streamMsg.thinking && streamMsg.thinkOpen !== false) streamMsg.thinkOpen = false
       streamMsg.content += piece
@@ -787,7 +809,9 @@ async function sendToSession(question: string, rawText: string, files: File[]) {
         mimeType: p.mimeType ?? null,
         size: p.size ?? null,
         workspacePath: p.workspacePath ?? null
-      }))
+      })),
+      // @文件 引用解析范围（T-M1-11）：带上工作空间 ID，后端才能把 @路径 解析成文件正文
+      workspaceId: workspaceId.value || undefined
     }, applyEvent, controller.signal)
   } finally {
     // 无论是正常结束、用户停止还是网络异常，都要结束这条气泡的流式态，
@@ -1270,7 +1294,7 @@ export default { name: 'AgentChatPanel' }
             :auto-size="{ minRows: 2, maxRows: 8 }"
             submit-type="enter"
             :class="{ 'sender-plain': true }"
-            :actions="null"
+            :actions="undefined"
             @submit="onSubmit"
             @cancel="stopGenerating"
             @paste-file="(files: FileList) => { Array.from(files).forEach(f => beforeUpload(f)) }"

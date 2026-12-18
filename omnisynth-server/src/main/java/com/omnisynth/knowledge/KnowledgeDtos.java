@@ -177,6 +177,51 @@ public final class KnowledgeDtos {
     }
 
     /**
+     * 知识库文档回写工作空间（T-M17-25 反向链路）。
+     *
+     * @param workspaceId 目标工作空间；为空时写入当前用户默认空间
+     * @param docIds      要回写的文档 ID；为空表示该知识库全部已完成文档
+     * @param dirPath     目标目录，默认 {@code /知识库回写}
+     * @param overwrite   true 表示同名文件已存在时覆盖（否则跳过并在回执里说明）
+     */
+    public record ExportToWorkspaceRequest(
+            String workspaceId,
+            java.util.List<String> docIds,
+            String dirPath,
+            Boolean overwrite
+    ) {
+    }
+
+    /**
+     * 回写结果回执：逐条说明成功/跳过/失败，避免用户只看到「成功 N 条」却不知道漏了哪些。
+     *
+     * @param items 逐文档结果
+     */
+    public record ExportToWorkspaceResponse(
+            String workspaceId,
+            String dirPath,
+            int exported,
+            int skipped,
+            int failed,
+            java.util.List<ExportItem> items
+    ) {
+    }
+
+    /**
+     * 单条回写结果。
+     *
+     * @param status exported / skipped / failed
+     */
+    public record ExportItem(
+            String docId,
+            String fileName,
+            String path,
+            String status,
+            String message
+    ) {
+    }
+
+    /**
      * 第三方数据源接入（T-M17-08）。
      *
      * @param sourceCode 适配器编码，对应 SourceAdapter#code()

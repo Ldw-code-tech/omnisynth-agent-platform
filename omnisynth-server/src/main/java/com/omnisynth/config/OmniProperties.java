@@ -16,6 +16,7 @@ public class OmniProperties {
     private final Knowledge knowledge = new Knowledge();
     private final Mcp mcp = new Mcp();
     private final Llm llm = new Llm();
+    private final Asr asr = new Asr();
     private final Secret secret = new Secret();
     private final WeCom wecom = new WeCom();
     private final Sandbox sandbox = new Sandbox();
@@ -43,6 +44,10 @@ public class OmniProperties {
 
     public Llm getLlm() {
         return llm;
+    }
+
+    public Asr getAsr() {
+        return asr;
     }
 
     public Secret getSecret() {
@@ -441,6 +446,94 @@ public class OmniProperties {
         }
     }
 
+    /**
+     * 语音识别配置（T-M5-04）。
+     *
+     * <p>对接 OpenAI 兼容的 {@code /audio/transcriptions} 协议——这是 Whisper、
+     * 阿里云百炼、硅基流动、Groq 等主流厂商共同支持的接口形态，换厂商只需改地址与模型名。</p>
+     *
+     * <p>未配置密钥时不报错，由上层返回 {@code degraded=true} 引导前端改用浏览器识别。</p>
+     */
+    public static class Asr {
+
+        /** 是否启用服务端 ASR；关闭或未配置密钥时前端回退浏览器 Web Speech */
+        private boolean enabled = true;
+
+        /** 识别服务地址，需为 OpenAI 兼容网关（末尾自动补 /audio/transcriptions） */
+        private String baseUrl = "https://api.openai.com/v1";
+
+        /** 密钥引用：env:变量名 / prop:属性名 / vault:路径，禁止落明文 */
+        private String apiKeyRef = "env:OMNI_ASR_API_KEY";
+
+        /** 识别模型名，例如 whisper-1 / FunAudioLLM/SenseVoiceSmall */
+        private String model = "whisper-1";
+
+        /** 识别语言提示，为空表示由模型自动判定 */
+        private String language = "zh";
+
+        /** 单次识别超时（毫秒） */
+        private int timeoutMs = 60000;
+
+        /** 单次识别音频大小上限（字节），超限直接拒绝，避免长时间占用连接 */
+        private long maxBytes = 25L * 1024 * 1024;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public String getBaseUrl() {
+            return baseUrl;
+        }
+
+        public void setBaseUrl(String baseUrl) {
+            this.baseUrl = baseUrl;
+        }
+
+        public String getApiKeyRef() {
+            return apiKeyRef;
+        }
+
+        public void setApiKeyRef(String apiKeyRef) {
+            this.apiKeyRef = apiKeyRef;
+        }
+
+        public String getModel() {
+            return model;
+        }
+
+        public void setModel(String model) {
+            this.model = model;
+        }
+
+        public String getLanguage() {
+            return language;
+        }
+
+        public void setLanguage(String language) {
+            this.language = language;
+        }
+
+        public int getTimeoutMs() {
+            return timeoutMs;
+        }
+
+        public void setTimeoutMs(int timeoutMs) {
+            this.timeoutMs = timeoutMs;
+        }
+
+        public long getMaxBytes() {
+            return maxBytes;
+        }
+
+        public void setMaxBytes(long maxBytes) {
+            this.maxBytes = maxBytes;
+        }
+    }
+
     /** 大模型路由配置（P2-D，对接 LiteLLM OpenAI 兼容网关） */
     public static class Llm {
         /** 运行模式：auto = 未配置可用密钥或地址为 mock 时自动演示；mock = 强制演示；live = 强制真实调用 */
@@ -720,6 +813,66 @@ public class OmniProperties {
         private String allowHosts = "";
         /** 禁用端口黑名单（远程控制类），逗号分隔 */
         private String blockedPorts = "3389,5900,22,445,139";
+        /** K8s API Server 地址（真实创建 Job 用）；为空时走 kubectl/config 自动发现 */
+        private String k8sApiServer = "";
+        /** K8s 访问令牌（ServiceAccount Token）；为空时尝试读取默认挂载路径 */
+        private String k8sToken = "";
+        /** K8s 访问令牌文件（容器内默认挂载路径），优先级低于显式 token */
+        private String k8sTokenFile = "/var/run/secrets/kubernetes.io/serviceaccount/token";
+        /** Docker 守护进程地址；为空时按平台默认（Linux/Windows 命名管道） */
+        private String dockerHost = "";
+        /** 真实创建运行载体的超时（毫秒），超时按降级或失败处理 */
+        private int launchTimeoutMs = 15000;
+        /** 沙箱内待执行脚本文件名（工作空间目录下的固定落点） */
+        private String workDirName = "_sandbox";
+
+        public String getK8sApiServer() {
+            return k8sApiServer;
+        }
+
+        public void setK8sApiServer(String k8sApiServer) {
+            this.k8sApiServer = k8sApiServer;
+        }
+
+        public String getK8sToken() {
+            return k8sToken;
+        }
+
+        public void setK8sToken(String k8sToken) {
+            this.k8sToken = k8sToken;
+        }
+
+        public String getK8sTokenFile() {
+            return k8sTokenFile;
+        }
+
+        public void setK8sTokenFile(String k8sTokenFile) {
+            this.k8sTokenFile = k8sTokenFile;
+        }
+
+        public String getDockerHost() {
+            return dockerHost;
+        }
+
+        public void setDockerHost(String dockerHost) {
+            this.dockerHost = dockerHost;
+        }
+
+        public int getLaunchTimeoutMs() {
+            return launchTimeoutMs;
+        }
+
+        public void setLaunchTimeoutMs(int launchTimeoutMs) {
+            this.launchTimeoutMs = launchTimeoutMs;
+        }
+
+        public String getWorkDirName() {
+            return workDirName;
+        }
+
+        public void setWorkDirName(String workDirName) {
+            this.workDirName = workDirName;
+        }
 
         public String getRuntime() {
             return runtime;

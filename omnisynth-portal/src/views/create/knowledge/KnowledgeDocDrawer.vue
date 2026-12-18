@@ -138,8 +138,15 @@
         <div class="doc-acts">
           <a-link v-if="d.status === '失败'" @click="retryDoc(d)">重试解析</a-link>
           <a-link v-if="d.sourceUri" @click="openUri(d.sourceUri)">查看来源</a-link>
+          <a-link v-if="d.status === '已完成'" @click="exportDocs([d.id])">回写工作空间</a-link>
           <a-link status="danger" @click="removeDoc(d)">删除</a-link>
         </div>
+      </div>
+      <div v-if="exportableCount > 0" class="row between mt8">
+        <span class="small muted">已完成的文档可一键回写到工作空间，供任务直接引用</span>
+        <a-button size="small" :loading="exporting" @click="exportDocs([])">
+          全部回写（{{ exportableCount }}）
+        </a-button>
       </div>
     </div>
   </a-drawer>
@@ -450,6 +457,32 @@ function removeDoc(doc: KnowledgeDocView) {
 function openUri(uri?: string) {
   if (!uri) return
   window.open(uri, '_blank', 'noopener')
+}
+
+/** 可回写的文档数：仅已完成的文档有完整切片，未完成的回写会得到空文件 */
+const exportableCount = computed(() => docList.value.filter(d => d.status === '已完成').length)
+
+/** 知识库 → 工作空间回写：传空数组表示该库全部已完成文档 */
+const exporting = ref(false)
+async function exportDocs(docIds: string[]) {
+  const kb = props.kb
+  if (!kb) return
+  exporting.value = true
+  try {
+    const res = await runtime.exportKnowledgeToWorkspace(kb.id, {
+      docIds: docIds.length ? docIds : undefined,
+      dirPath: '/知识库回写',
+      overwrite: true
+    })
+    const parts = [`成功 ${res.exported} 篇`]
+    if (res.skipped) parts.push(`跳过 ${res.skipped} 篇`)
+    if (res.failed) parts.push(`失败 ${res.failed} 篇`)
+    Message.success(`已回写到工作空间 ${res.dirPath}：${parts.join('，')}`)
+  } catch (e) {
+    Message.error((e as Error).message || '回写失败')
+  } finally {
+    exporting.value = false
+  }
 }
 </script>
 

@@ -94,7 +94,14 @@ public class MultimodalComposer {
                     }
                 }
                 case "audio" -> {
-                    String transcript = attachmentService.transcribe(part);
+                    // 识别服务异常不应打断整条消息：降级为 warning，其余内容照常发送
+                    String transcript;
+                    try {
+                        transcript = attachmentService.transcribe(part);
+                    } catch (AsrClient.AsrException e) {
+                        warnings.add("语音「" + label(part) + "」识别失败：" + e.getMessage());
+                        continue;
+                    }
                     if (transcript == null || transcript.isBlank()) {
                         warnings.add("语音「" + label(part) + "」未能识别出内容，已跳过");
                     } else {

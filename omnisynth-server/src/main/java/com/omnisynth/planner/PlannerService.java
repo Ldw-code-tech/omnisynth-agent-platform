@@ -75,18 +75,23 @@ public class PlannerService {
     /** 智能体绑定服务：解析任务绑定的智能体配置（角色/知识库/MCP 工具）注入规划（T-M3-01） */
     private final AgentBindingService bindingService;
 
+    /** @文件 引用注入（T-M1-11）：规划前把工作空间文件正文补进目标描述 */
+    private final com.omnisynth.chat.FileRefContextInjector fileRefContextInjector;
+
     public PlannerService(TaskStore taskStore,
                           ModelRouterService modelRouterService,
                           ObjectMapper objectMapper,
                           AuditService auditService,
                           KnowledgeService knowledgeService,
-                          AgentBindingService bindingService) {
+                          AgentBindingService bindingService,
+                          com.omnisynth.chat.FileRefContextInjector fileRefContextInjector) {
         this.taskStore = taskStore;
         this.modelRouterService = modelRouterService;
         this.objectMapper = objectMapper;
         this.auditService = auditService;
         this.knowledgeService = knowledgeService;
         this.bindingService = bindingService;
+        this.fileRefContextInjector = fileRefContextInjector;
     }
 
     /**
@@ -129,12 +134,17 @@ public class PlannerService {
                 && agent != null && agent.getModelId() != null && !agent.getModelId().isBlank()
                 ? agent.getModelId() : modelRef;
 
+        // T-M1-11：任务目标里的 @文件 引用同样需要注入文件正文，
+        // 否则规划器只能看到路径字符串、拆不出真正可执行的步骤
+        com.omnisynth.chat.FileRefContextInjector.Injected goalInjected =
+                fileRefContextInjector.inject(task.getWorkspaceId(), task.getGoal(), null);
+
         // 输出预算要覆盖推理模型的思考链：思考内容同样计入 max_tokens，
         // 预算不足会让 JSON 计划被截断，表现为「模型未输出可执行的结构化步骤计划」
         ModelDtos.ChatResult result = modelRouterService.chat(
                 effectiveModel,
                 systemPrompt(stepLimit, kbs, taskStore.outputFormat(task), agent, mcpTools),
-                userPrompt(task.getGoal(), taskStore.outputFormat(task)),
+                userPrompt(goalInjected.augmented(), taskStore.outputFormat(task)),
                 List.of(), 0, 0.2, 8000);
 
         // Token 计量：规划消耗同样计入任务预算（T-M2-07 口径：任务全链路的模型消耗都算）

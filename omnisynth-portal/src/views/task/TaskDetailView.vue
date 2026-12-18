@@ -355,7 +355,6 @@ async function submitRerun() {
     })
     rerunVisible.value = false
     Message.success('已回滚到所选阶段，请确认后点「开始执行」重新运行')
-    await reloadBudget()
   } catch (e) {
     Message.error((e as Error).message || '重跑阶段失败')
   } finally {
