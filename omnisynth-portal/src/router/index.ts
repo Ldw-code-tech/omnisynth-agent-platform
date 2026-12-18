@@ -69,6 +69,8 @@ const routes: RouteRecordRaw[] = [
 
       { path: 'govern', name: 'govern', component: () => import('@/views/govern/GovernView.vue'), meta: { title: '治理中心', module: 'govern' } },
       { path: 'operate', name: 'operate', component: () => import('@/views/operate/OperationView.vue'), meta: { title: '运营中心', module: 'operate' } },
+      // 全链路追踪：任务与工作流共用一份执行记录，逐步下钻调用明细（二期 M10）
+      { path: 'operate/trace', name: 'operate-trace', component: () => import('@/views/operate/TraceView.vue'), meta: { title: '全链路追踪', module: 'operate' } },
       // 文档中心：统一归集接入文档、服务协议与合规材料，面向所有已登录用户
       { path: 'docs', redirect: '/docs/api' },
       { path: 'docs/:doc', name: 'docs', component: () => import('@/views/docs/DocsView.vue'), meta: { title: '文档中心', module: 'docs' } },

@@ -21,6 +21,7 @@ public class OmniProperties {
     private final WeCom wecom = new WeCom();
     private final Sandbox sandbox = new Sandbox();
     private final Workspace workspace = new Workspace();
+    private final Observe observe = new Observe();
 
     public Auth getAuth() {
         return auth;
@@ -64,6 +65,10 @@ public class OmniProperties {
 
     public Workspace getWorkspace() {
         return workspace;
+    }
+
+    public Observe getObserve() {
+        return observe;
     }
 
     /** 鉴权相关配置 */
@@ -1123,6 +1128,50 @@ public class OmniProperties {
 
         public void setProjectSpaceEnabled(boolean projectSpaceEnabled) {
             this.projectSpaceEnabled = projectSpaceEnabled;
+        }
+    }
+
+    /** 可观测与成本配置（T-M10-05） */
+    public static class Observe {
+        /** 是否启用配额告警扫描 */
+        private boolean quotaAlertEnabled = true;
+        /** 配额使用率告警阈值（百分比），默认 80% */
+        private int quotaAlertPercent = 80;
+        /** 同一租户同一阈值的最短告警间隔（小时），避免刷屏 */
+        private int quotaAlertIntervalHours = 24;
+        /** 是否开启 OTel 导出（T-M10-06，P2） */
+        private boolean otelEnabled = false;
+
+        public boolean isQuotaAlertEnabled() {
+            return quotaAlertEnabled;
+        }
+
+        public void setQuotaAlertEnabled(boolean quotaAlertEnabled) {
+            this.quotaAlertEnabled = quotaAlertEnabled;
+        }
+
+        public int getQuotaAlertPercent() {
+            return quotaAlertPercent;
+        }
+
+        public void setQuotaAlertPercent(int quotaAlertPercent) {
+            this.quotaAlertPercent = quotaAlertPercent;
+        }
+
+        public int getQuotaAlertIntervalHours() {
+            return quotaAlertIntervalHours;
+        }
+
+        public void setQuotaAlertIntervalHours(int quotaAlertIntervalHours) {
+            this.quotaAlertIntervalHours = quotaAlertIntervalHours;
+        }
+
+        public boolean isOtelEnabled() {
+            return otelEnabled;
+        }
+
+        public void setOtelEnabled(boolean otelEnabled) {
+            this.otelEnabled = otelEnabled;
         }
     }
 }

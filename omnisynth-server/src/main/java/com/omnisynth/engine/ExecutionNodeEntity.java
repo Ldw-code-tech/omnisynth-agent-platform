@@ -91,4 +91,43 @@ public class ExecutionNodeEntity {
     /** 该步骤产物清单 JSON（工作空间相对路径 + 文件名，T-M2-10） */
     @Column(columnDefinition = "TEXT")
     private String artifactsJson;
+
+    /* ============================================================
+     * M10 全链路可观测扩展字段（T-M10-01）
+     * 约束：不新建 trace 表，节点行同时承载调用明细；
+     * 存量节点这些列全为 null，前端按「无 trace 数据」降级展示。
+     * ============================================================ */
+
+    /** 调用类型：model 模型 / tool 工具 / skill 技能 / knowledge 知识 / deliver 交付 */
+    @Column(length = 20)
+    private String traceType;
+
+    /** 本次调用命中的模型名、工具名或技能别名 */
+    @Column(length = 120)
+    private String traceTarget;
+
+    /** 输入 tokens（模型调用），非模型调用为 0 */
+    private long promptTokens;
+
+    /** 输出 tokens（模型调用），非模型调用为 0 */
+    private long completionTokens;
+
+    /** 成本归因维度：租户 */
+    @Column(length = 40)
+    private String traceTenantId;
+
+    /** 成本归因维度：用户 */
+    @Column(length = 64)
+    private String traceUserId;
+
+    /** 成本归因维度：智能体 */
+    @Column(length = 64)
+    private String traceAgentId;
+
+    /**
+     * trace 汇总 JSON：入参出参摘要、失败原因、调用链 traceId、调用参数等。
+     * 需要跨表聚合的字段已单独建列，这里只放非结构化内容。
+     */
+    @Column(columnDefinition = "TEXT")
+    private String traceMetaJson;
 }

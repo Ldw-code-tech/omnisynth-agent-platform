@@ -27,6 +27,8 @@ import java.util.List;
 @Service
 public class DeveloperService {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(DeveloperService.class);
+
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private static final DateTimeFormatter PERIOD_FMT = DateTimeFormatter.ofPattern("yyyy-MM");
 
@@ -274,6 +276,105 @@ public class DeveloperService {
         usageRepository.save(usage);
         return true;
     }
+
+    /**
+     * 把登录账号解析为用户 ID，用于成本归因。
+     *
+     * <p>{@code ActorContext} 里存的是登录账号（展示用姓名亦可），而归因维度
+     * 需要稳定的用户主键；解析不到时原样返回，保证「名字不同但同一人」不会丢账。</p>
+     */
+    public String userIdOf(String actor) {
+        if (actor == null || actor.isBlank()) {
+            return null;
+        }
+        return userRepository.findByAccount(actor)
+                .or(() -> userRepository.findFirstByName(actor))
+                .map(UserEntity::getId)
+                .orElse(actor);
+    }
+
+    /**
+     * Token 成本归因（T-M10-04）。
+     *
+     * <p><b>不重复计量</b>：一次执行产生的 Token 在「任务」维度只记一行，
+     * 其余维度（租户 / 用户 / 智能体）是对同一批 Token 的分摊视图，用独立的
+     * {@code dimension} 区分账期行；对账口径 = 所有维度 tokens 之和 / 维度数，
+     * 而不是把四行加起来当总量。具体规则：调用方只传本次真实消耗，
+     * 每个维度各累加一次，因此「单个维度的合计」就等于真实消耗。</p>
+     *
+     * <p>归因失败只记日志：成本统计不能影响业务结果。</p>
+     *
+     * <p>用户维度按 {@code os_user.id} 归集，因此入参需要的是用户 ID；调用方拿到的是
+     * 用户名（{@code ActorContext} 携带的登录账号）时用 {@link #userIdOf(String)} 转换。</p>
+     *
+     * @param taskId  任务 ID，可为空
+     * @param agentId 智能体 ID，可为空
+     * @param userId  用户 ID，可为空
+     * @param tenantId 租户 ID，可为空
+     * @param promptTokens     输入 tokens
+     * @param completionTokens 输出 tokens
+     */
+    @Transactional
+    public void attributeTokens(String taskId, String agentId, String userId, String tenantId,
+                                long promptTokens, long completionTokens) {
+        long total = Math.max(0, promptTokens) + Math.max(0, completionTokens);
+        if (total <= 0) {
+            return;
+        }
+        String period = LocalDate.now().format(PERIOD_FMT);
+        addAttribution(DIMENSION_TASK, taskId, agentId, userId, period, 1, total);
+        addAttribution(DIMENSION_AGENT, agentId, agentId, userId, period, 1, total);
+        addAttribution(DIMENSION_USER, userId, agentId, userId, period, 1, total);
+        addAttribution(DIMENSION_TENANT, tenantId, agentId, userId, period, 1, total);
+    }
+
+    /** 累加一条归因账期行：同 dimension + id + 账期命中原行，不新建并发表 */
+    private void addAttribution(String dimension, String dimensionId, String agentId, String userId,
+                                String period, long calls, long tokens) {
+        if (dimension == null || dimensionId == null || dimensionId.isBlank()) {
+            return;
+        }
+        try {
+            String appId = ATTRIBUTION_APP_ID;
+            String keyId = dimension + ":" + dimensionId;
+            DevUsageEntity usage = usageRepository
+                    .findByAppIdAndKeyIdAndPeriodAndDimension(appId, keyId, period, dimension)
+                    .orElseGet(() -> {
+                        DevUsageEntity entity = new DevUsageEntity();
+                        entity.setId(Ids.next("usage"));
+                        entity.setAppId(appId);
+                        entity.setKeyId(keyId);
+                        entity.setPeriod(period);
+                        entity.setDimension(dimension);
+                        entity.setDimensionId(dimensionId);
+                        return entity;
+                    });
+            usage.setCalls(usage.getCalls() + calls);
+            usage.setTokens(usage.getTokens() + tokens);
+            if (usage.getAgentId() == null) {
+                usage.setAgentId(agentId);
+            }
+            if (usage.getUserId() == null) {
+                usage.setUserId(userId);
+            }
+            usage.setUpdatedAt(LocalDateTime.now());
+            usageRepository.save(usage);
+        } catch (Exception e) {
+            log.warn("成本归因写入失败（不影响业务）：dimension={} id={} 原因：{}",
+                    dimension, dimensionId, e.getMessage());
+        }
+    }
+
+    /** 归因维度：任务 */
+    public static final String DIMENSION_TASK = "task";
+    /** 归因维度：智能体 */
+    public static final String DIMENSION_AGENT = "agent";
+    /** 归因维度：用户 */
+    public static final String DIMENSION_USER = "user";
+    /** 归因维度：租户 */
+    public static final String DIMENSION_TENANT = "tenant";
+    /** 成本归因专用 appId，与开发者应用、调度中心隔离 */
+    public static final String ATTRIBUTION_APP_ID = "cost-attribution";
 
     /** 调度中心计量专用 appId，与开发者应用列表隔离 */
     public static final String SCHEDULE_APP_ID = "dispatch-center";

@@ -99,6 +99,9 @@ public class TaskExecutor {
     private final TaskArtifactService artifactService;
     /** MCP 网关（T-M3-01）：执行智能体绑定的外部工具（「服务码.工具名」） */
     private final McpGatewayService mcpGatewayService;
+
+    /** Step 级 trace 采集器（T-M10-02）：模型/工具/知识/交付四类调用全量埋点 */
+    private final com.omnisynth.engine.TraceCollector traceCollector;
     /**
      * 「请停止」标记：任务 ID → 已请求停止。
      *
@@ -128,6 +131,7 @@ public class TaskExecutor {
                         TaskEventPublisher eventPublisher,
                         TaskArtifactService artifactService,
                         McpGatewayService mcpGatewayService,
+                        com.omnisynth.engine.TraceCollector traceCollector,
                         @Qualifier("engineExecutor") org.springframework.core.task.TaskExecutor engineExecutor) {
         this.taskStore = taskStore;
         this.assembler = assembler;
@@ -142,6 +146,7 @@ public class TaskExecutor {
         this.eventPublisher = eventPublisher;
         this.artifactService = artifactService;
         this.mcpGatewayService = mcpGatewayService;
+        this.traceCollector = traceCollector;
         this.enginePool = engineExecutor;
     }
 
@@ -285,6 +290,10 @@ public class TaskExecutor {
         // 工具运行上下文：沙箱按需分配，只分配一次
         MutableContext ctx = new MutableContext(taskId, task.getWorkspaceId(), outputs,
                 DocumentExporter.normalize(taskStore.outputFormat(task)), TaskStore.titleOf(task.getGoal()));
+        // trace 归因维度（T-M10-04）：租户与智能体取自任务主记录，用户取当前操作人
+        ctx.traceTenantId = task.getTenantId();
+        ctx.traceAgentId = task.getAgentId();
+        ctx.traceUserId = com.omnisynth.common.ActorContext.get();
         String failReason = null;
 
         // 恢复历史输出：断点续跑时下游步骤仍能引用已成功步骤的结果
@@ -686,11 +695,27 @@ public class TaskExecutor {
                                 Map<String, String> outputs) {
         return switch (stepType) {
             case TaskPlan.PlanStep.TYPE_TOOL -> runTool(ctx, step, outputs);
-            case TaskPlan.PlanStep.TYPE_KNOWLEDGE -> runKnowledge(step);
+            case TaskPlan.PlanStep.TYPE_KNOWLEDGE -> runKnowledge(ctx, step);
             case TaskPlan.PlanStep.TYPE_DELIVER -> runDeliver(ctx, step, outputs);
             case TaskPlan.PlanStep.TYPE_HITL -> ToolResult.text("人工确认占位步骤已自动通过");
             default -> runModel(ctx, step, outputs);
         };
+    }
+
+    /**
+     * 采集一步的 trace（T-M10-02）。
+     *
+     * <p>trace 是旁路观测：任何异常都只记日志、不打断执行，
+     * 否则「看得见」的能力会变成「跑不通」的风险。</p>
+     */
+    private void trace(MutableContext ctx, String stepId, com.omnisynth.engine.TraceCollector.TraceCall call) {
+        try {
+            state.traceNode(ctx.taskId, stepId, traceCollector, call,
+                    ctx.traceTenantId, ctx.traceUserId, ctx.traceAgentId);
+        } catch (Exception e) {
+            log.warn("trace 采集失败（不影响执行）：taskId={} stepId={} 原因：{}",
+                    ctx.taskId, stepId, e.getMessage());
+        }
     }
 
     /**
@@ -706,6 +731,12 @@ public class TaskExecutor {
         String rendered = render(prompt, step, outputs);
         String system = "你是任务执行助手，正在完成自主规划任务中的第「" + step.title() + "」步。"
                 + "请精简思考过程，直接输出这一步的成果，不要输出与任务无关的解释。";
+        // trace 累计（T-M10-02）：一步内可能因空产物放大预算重试多次，
+        // Token 需跨轮次累加，trace 只写最终一条，避免同一节点被多次覆盖成最后一轮
+        long promptTokens = 0;
+        long completionTokens = 0;
+        String lastModel = step.modelRef();
+        String lastError = null;
         try {
             long tokens = 0;
             for (int i = 0; i < MODEL_STEP_MAX_TOKENS.length; i++) {
@@ -714,6 +745,13 @@ public class TaskExecutor {
                         step.modelRef(), system, rendered, step.knowledgeIdsOrEmpty(), 5, 0.3, maxTokens);
                 long used = result.usage() == null ? 0 : result.usage().totalTokens();
                 tokens += used;
+                if (result.usage() != null) {
+                    promptTokens += result.usage().promptTokens();
+                    completionTokens += result.usage().completionTokens();
+                }
+                if (result.modelName() != null && !result.modelName().isBlank()) {
+                    lastModel = result.modelName();
+                }
                 ExecutionEntity fresh = taskStore.require(ctx.taskId);
                 state.addTokens(fresh, used);
 
@@ -728,6 +766,8 @@ public class TaskExecutor {
 
                 String content = result.content() == null ? "" : result.content().strip();
                 if (!content.isEmpty()) {
+                    trace(ctx, step.stepId(), com.omnisynth.engine.TraceCollector.TraceCall.model(
+                            lastModel, promptTokens, completionTokens, rendered, content, null, null));
                     return ToolResult.of(content, List.of(),
                             Map.of("model", result.modelName() == null ? "" : result.modelName(),
                                     "tokens", tokens, "maxTokens", maxTokens));
@@ -750,25 +790,43 @@ public class TaskExecutor {
                     + " 仍未产出正文），请简化该步骤要求或更换模型");
         } catch (BizException e) {
             // 控制闸触顶是确定性终止，不参与重试
+            lastError = e.getMessage();
             throw e;
         } catch (ToolException e) {
             // 已是步骤级异常，原样抛出，避免被下面的兜底再包一层「模型调用失败」
+            lastError = e.getMessage();
             throw e;
         } catch (Exception e) {
             // 模型调用失败通常是上游瞬时不可用，按可重试处理
+            lastError = "模型调用失败：" + e.getMessage();
             throw ToolException.retryable("模型调用失败：" + e.getMessage());
+        } finally {
+            // 失败分支也留 trace：没有失败记录就无法回答「这一步为什么慢/为什么贵」
+            if (lastError != null) {
+                trace(ctx, step.stepId(), com.omnisynth.engine.TraceCollector.TraceCall.model(
+                        lastModel, promptTokens, completionTokens, rendered, null, lastError, null));
+            }
         }
     }
 
     /** 知识检索步骤：命中片段既是本步产物，也回填到上下文供下游模型使用 */
-    private ToolResult runKnowledge(TaskPlan.PlanStep step) {
+    private ToolResult runKnowledge(MutableContext ctx, TaskPlan.PlanStep step) {
         List<String> kbIds = step.knowledgeIdsOrEmpty();
         if (kbIds.isEmpty()) {
             throw ToolException.fatal("知识检索步骤未配置知识库（knowledgeIds）");
         }
         String query = step.detail() == null || step.detail().isBlank() ? step.title() : step.detail();
-        List<KnowledgeDtos.HitView> hits = knowledgeService.retrieveForRuntime(kbIds, query, 5);
+        List<KnowledgeDtos.HitView> hits;
+        try {
+            hits = knowledgeService.retrieveForRuntime(kbIds, query, 5);
+        } catch (RuntimeException e) {
+            trace(ctx, step.stepId(), com.omnisynth.engine.TraceCollector.TraceCall.knowledge(
+                    String.join(",", kbIds), query, null, e.getMessage(), null));
+            throw e;
+        }
         if (hits == null || hits.isEmpty()) {
+            trace(ctx, step.stepId(), com.omnisynth.engine.TraceCollector.TraceCall.knowledge(
+                    String.join(",", kbIds), query, query, "未命中相关内容", null));
             return ToolResult.of("知识库未命中相关内容（问题：" + query + "）", List.of(),
                     Map.of("hits", 0));
         }
@@ -777,6 +835,8 @@ public class TaskExecutor {
             text.append("- [").append(hit.docName()).append(" #").append(hit.chunkNo()).append("] ")
                     .append(truncate(hit.text(), 400)).append('\n');
         }
+        trace(ctx, step.stepId(), com.omnisynth.engine.TraceCollector.TraceCall.knowledge(
+                String.join(",", kbIds), query, text.toString(), null, null));
         return ToolResult.of(text.toString(), List.of(), Map.of("hits", hits.size()));
     }
 
@@ -793,14 +853,25 @@ public class TaskExecutor {
         }
         // MCP 工具（T-M3-01）：工具名形如「服务码.工具名」且不在内置注册表内时，走 MCP 网关调用
         if (toolName.indexOf('.') > 0 && toolRegistry.get(toolName).isEmpty()) {
-            return invokeMcp(step, outputs);
+            return invokeMcp(ctx, step, outputs);
         }
         // 代码执行类工具需要沙箱：执行前按需分配一次，分配失败由工具给出明确失败原因
         ensureSandbox(ctx, toolName);
         BuiltinTool tool = toolRegistry.require(toolName);
         Map<String, Object> args = resolveArgs(step, outputs);
         ToolContext toolCtx = ctx.toToolContext(step.stepId());
-        return tool.invoke(toolCtx, args);
+        long begin = System.currentTimeMillis();
+        try {
+            ToolResult result = tool.invoke(toolCtx, args);
+            trace(ctx, step.stepId(), com.omnisynth.engine.TraceCollector.TraceCall.tool(
+                    toolName, args, result == null ? null : result.summary(), null, null,
+                    System.currentTimeMillis() - begin));
+            return result;
+        } catch (RuntimeException e) {
+            trace(ctx, step.stepId(), com.omnisynth.engine.TraceCollector.TraceCall.tool(
+                    toolName, args, null, lastFailure(e), null, System.currentTimeMillis() - begin));
+            throw e;
+        }
     }
 
     /**
@@ -809,23 +880,31 @@ public class TaskExecutor {
      * <p>参数来自计划里的 toolArgs（已做 $prev 占位替换）；
      * 调用失败属于确定性错误，直接 fatal 不重试，让用户看到明确原因。</p>
      */
-    private ToolResult invokeMcp(TaskPlan.PlanStep step, Map<String, String> outputs) {
+    private ToolResult invokeMcp(MutableContext ctx, TaskPlan.PlanStep step, Map<String, String> outputs) {
         String ref = step.toolName();
         int dot = ref.indexOf('.');
         String serviceRef = ref.substring(0, dot);
         String toolName = ref.substring(dot + 1);
         Map<String, Object> args = resolveArgs(step, outputs);
         McpDtos.InvokeResult result;
+        long begin = System.currentTimeMillis();
         try {
             result = mcpGatewayService.invokeByRef(serviceRef, toolName, args);
         } catch (Exception e) {
             // 服务/工具不存在、已停用等确定性错误：转成步骤级 fatal，让用户看到明确原因
+            trace(ctx, step.stepId(), com.omnisynth.engine.TraceCollector.TraceCall.tool(
+                    ref, args, null, e.getMessage(), null, System.currentTimeMillis() - begin));
             throw ToolException.fatal("MCP 工具 " + ref + " 调用失败：" + e.getMessage());
         }
         if (!result.ok()) {
+            trace(ctx, step.stepId(), com.omnisynth.engine.TraceCollector.TraceCall.tool(
+                    ref, args, null, result.error(), result.traceId(), System.currentTimeMillis() - begin));
             throw ToolException.fatal("MCP 工具 " + ref + " 调用失败：" + result.error());
         }
-        return ToolResult.text("已调用 MCP 工具 " + ref + "：" + AgentBindingService.resultText(result));
+        String summary = "已调用 MCP 工具 " + ref + "：" + AgentBindingService.resultText(result);
+        trace(ctx, step.stepId(), com.omnisynth.engine.TraceCollector.TraceCall.tool(
+                ref, args, summary, null, result.traceId(), System.currentTimeMillis() - begin));
+        return ToolResult.text(summary);
     }
 
     /**
@@ -856,12 +935,23 @@ public class TaskExecutor {
                 step.toolArgs() == null ? null : String.valueOf(step.toolArgs().getOrDefault("fileName", "")),
                 content,
                 contentFormat);
-        TaskDtos.ArtifactView artifact = artifactService.deliver(task, request);
+        TaskDtos.ArtifactView artifact;
+        try {
+            artifact = artifactService.deliver(task, request);
+        } catch (RuntimeException e) {
+            trace(ctx, step.stepId(), com.omnisynth.engine.TraceCollector.TraceCall.deliver(
+                    request.fileName(), Map.of("contentFormat", contentFormat), null, e.getMessage()));
+            throw e;
+        }
         String normalized = DocumentExporter.normalize(contentFormat);
         String mime = normalized.isEmpty() ? "text/markdown" : DocumentExporter.mimeOf(normalized);
-        return new ToolResult("已交付产物：" + artifact.fileName() + "（" + content.length() + " 字）",
+        ToolResult delivered = new ToolResult("已交付产物：" + artifact.fileName() + "（" + content.length() + " 字）",
                 List.of(new ToolResult.Artifact(artifact.fileName(), artifact.path(), artifact.size(), mime)),
                 Map.of("delivered", artifact.path()));
+        trace(ctx, step.stepId(), com.omnisynth.engine.TraceCollector.TraceCall.deliver(
+                artifact.fileName(), Map.of("contentFormat", contentFormat),
+                Map.of("path", artifact.path(), "size", artifact.size()), null));
+        return delivered;
     }
 
     /* ============================================================
@@ -1042,6 +1132,10 @@ public class TaskExecutor {
         private final String outputFormat;
         /** 任务标题：产物按任务名称归目录用 */
         private final String taskTitle;
+        /** trace 归因维度（T-M10-04）：租户 / 用户 / 智能体，由主循环按任务记录回填 */
+        private String traceTenantId;
+        private String traceUserId;
+        private String traceAgentId;
 
         MutableContext(String taskId, String workspaceId, Map<String, String> outputs,
                        String outputFormat, String taskTitle) {

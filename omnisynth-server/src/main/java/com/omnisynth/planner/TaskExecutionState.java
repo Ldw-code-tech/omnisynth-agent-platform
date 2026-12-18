@@ -36,13 +36,61 @@ public class TaskExecutionState {
     private final TaskEventPublisher eventPublisher;
     /** 人工确认待办仓储（T-M2-08）：与一期工作流共用同一张 os_hitl_task 表 */
     private final HitlTaskRepository hitlTaskRepository;
+    /** 成本归因（T-M10-04）：Token 按任务/用户/智能体/租户记账，与 trace 同事务写入 */
+    private final com.omnisynth.developer.DeveloperService developerService;
+    /** OTel 导出（T-M10-06）：字段符合 GenAI 语义约定，默认关闭 */
+    private final com.omnisynth.engine.OtelExporter otelExporter;
 
     public TaskExecutionState(TaskStore taskStore, ExecutionRepository executionRepository,
-                              TaskEventPublisher eventPublisher, HitlTaskRepository hitlTaskRepository) {
+                              TaskEventPublisher eventPublisher, HitlTaskRepository hitlTaskRepository,
+                              com.omnisynth.developer.DeveloperService developerService,
+                              com.omnisynth.engine.OtelExporter otelExporter) {
         this.taskStore = taskStore;
         this.executionRepository = executionRepository;
         this.eventPublisher = eventPublisher;
         this.hitlTaskRepository = hitlTaskRepository;
+        this.developerService = developerService;
+        this.otelExporter = otelExporter;
+    }
+
+    /**
+     * 写入某一步骤的 trace 明细（T-M10-02）。
+     *
+     * <p>与 {@link #succeedNode} / {@link #failNode} 共用同一行节点数据，
+     * 不新建 trace 表、不产生第二条写入口。调用方必须在本步的
+     * succeed/fail 之前调用，否则节点终态写入后 trace 仍会补上，
+     * 但语义上属于「补写」——执行器按「先 trace 后收口」的顺序调用即可。</p>
+     *
+     * <p>顺带做 Token 成本归因（T-M10-04）：只有模型调用带 token，
+     * 因此在这里按「任务 / 智能体 / 用户 / 租户」四个维度各记一次，
+     * 维度之间是同一批 Token 的不同切面，不是叠加计量。</p>
+     *
+     * @param collector 采集器（负责 JSON 组装）
+     * @param call      调用记录
+     * @param tenantId  归因租户
+     * @param userId    归因用户
+     * @param agentId   归因智能体
+     */
+    @Transactional
+    public void traceNode(String taskId, String stepId, com.omnisynth.engine.TraceCollector collector,
+                          com.omnisynth.engine.TraceCollector.TraceCall call,
+                          String tenantId, String userId, String agentId) {
+        if (collector == null || call == null) {
+            return;
+        }
+        ExecutionNodeEntity row = taskStore.node(taskId, stepId).orElse(null);
+        if (row == null) {
+            log.debug("trace 目标节点不存在，跳过采集：taskId={} stepId={}", taskId, stepId);
+            return;
+        }
+        collector.applyTo(row, call, tenantId, userId, agentId);
+        saveNode(row);
+        // OTel 导出（T-M10-06）：开关关闭时不产生任何开销
+        otelExporter.export(row);
+        if (call.promptTokens() > 0 || call.completionTokens() > 0) {
+            developerService.attributeTokens(taskId, agentId, developerService.userIdOf(userId),
+                    tenantId, call.promptTokens(), call.completionTokens());
+        }
     }
 
     /**
@@ -52,8 +100,11 @@ public class TaskExecutionState {
      * 由配置类显式声明 Bean，避免被其它组件误注入后绕过执行器的调用时序。</p>
      */
     public static TaskExecutionState of(TaskStore taskStore, ExecutionRepository executionRepository,
-                                        TaskEventPublisher eventPublisher, HitlTaskRepository hitlTaskRepository) {
-        return new TaskExecutionState(taskStore, executionRepository, eventPublisher, hitlTaskRepository);
+                                        TaskEventPublisher eventPublisher, HitlTaskRepository hitlTaskRepository,
+                                        com.omnisynth.developer.DeveloperService developerService,
+                                        com.omnisynth.engine.OtelExporter otelExporter) {
+        return new TaskExecutionState(taskStore, executionRepository, eventPublisher, hitlTaskRepository,
+                developerService, otelExporter);
     }
 
     /**

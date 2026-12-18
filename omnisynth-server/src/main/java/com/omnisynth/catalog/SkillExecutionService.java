@@ -172,6 +172,12 @@ public class SkillExecutionService {
         long cost = System.currentTimeMillis() - start;
         log.info("技能执行完成 component={} alias={} runtime={} cost={}ms",
                 entity.getId(), meta.alias(), meta.runtime(), cost);
+        // skill trace（T-M10-02）：技能没有任务节点上下文，这里只记结构化日志作为观测旁路，
+        // 节点级 trace 仍以工作流 / 任务执行链路为准，不新建技能调用表
+        if (log.isDebugEnabled()) {
+            log.debug("skill-trace type=skill target={} latencyMs={} traceId={} input={} output={}",
+                    meta.alias(), cost, executionId, args.keySet(), output.keySet());
+        }
         return new SkillRunResult(entity.getId(), meta.alias(), meta.runtime(), output, cost,
                 executionId, outputWarnings(meta, output));
     }

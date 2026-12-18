@@ -71,6 +71,10 @@ public class ExecutionService {
     private final McpGatewayService mcpGatewayService;
     private final ModelRouterService modelRouterService;
     private final GovernanceService governanceService;
+    /** Step 级 trace 采集器（T-M10-02）：工作流节点与任务步骤共用同一套采集口径 */
+    private final TraceCollector traceCollector;
+    /** 成本归因（T-M10-04）：工作流节点的模型 Token 同样按租户/用户/智能体记账 */
+    private final com.omnisynth.developer.DeveloperService developerService;
 
     public ExecutionService(ExecutionRepository executionRepository,
                             ExecutionNodeRepository nodeRepository,
@@ -86,7 +90,9 @@ public class ExecutionService {
                             KnowledgeService knowledgeService,
                             McpGatewayService mcpGatewayService,
                             ModelRouterService modelRouterService,
-                            GovernanceService governanceService) {
+                            GovernanceService governanceService,
+                            TraceCollector traceCollector,
+                            com.omnisynth.developer.DeveloperService developerService) {
         this.executionRepository = executionRepository;
         this.nodeRepository = nodeRepository;
         this.hitlTaskRepository = hitlTaskRepository;
@@ -102,6 +108,8 @@ public class ExecutionService {
         this.mcpGatewayService = mcpGatewayService;
         this.modelRouterService = modelRouterService;
         this.governanceService = governanceService;
+        this.traceCollector = traceCollector;
+        this.developerService = developerService;
     }
 
     /* ============================================================
@@ -231,12 +239,15 @@ public class ExecutionService {
             boolean failed = false;
             String errorMessage = null;
             String outputJson = null;
+            // trace 采集（T-M10-02）：本轮最后一次真实调用的记录，成功/失败都随节点行一起落库
+            NodeCall call = null;
 
             if ("model".equals(nodeType) || "agent".equals(nodeType)) {
                 // 大模型 / 智能体节点：经 P2-D 模型路由调用 LiteLLM，并复用知识库上下文
                 while (true) {
                     try {
-                        outputJson = executeLlmNode(node, current);
+                        call = executeLlmNode(node, current);
+                        outputJson = call.outputJson();
                         failed = false;
                         break;
                     } catch (Exception e) {
@@ -256,7 +267,8 @@ public class ExecutionService {
             } else if ("knowledge".equals(nodeType)) {
                 // 知识检索节点：调用 P2-B 知识库服务，输出命中片段与引用来源
                 try {
-                    outputJson = executeKnowledgeNode(node, current);
+                    call = executeKnowledgeNode(node, current);
+                    outputJson = call.outputJson();
                 } catch (Exception e) {
                     failed = true;
                     errorMessage = e.getMessage();
@@ -265,7 +277,8 @@ public class ExecutionService {
                 // 工具节点：经 P2-C MCP 网关调用企业系统，失败按节点配置重试
                 while (true) {
                     try {
-                        outputJson = executeToolNode(node);
+                        call = executeToolNode(node);
+                        outputJson = call.outputJson();
                         failed = false;
                         break;
                     } catch (Exception e) {
@@ -299,6 +312,8 @@ public class ExecutionService {
                 }
             }
 
+            // trace 与节点终态同一行落库：先写 trace 再写终态，避免终态先落导致 trace 变成「事后补写」
+            applyTrace(row, call, errorMessage, current);
             if (failed) {
                 markFailed(executionId, current, row,
                         errorMessage != null ? errorMessage : "节点执行失败（已重试 " + attempt + " 次）");
@@ -308,6 +323,71 @@ public class ExecutionService {
         }
 
         finishSuccess(executionId);
+    }
+
+    /**
+     * 把一次节点调用的 trace 写入节点行（T-M10-02）。
+     *
+     * <p>只做「内存写入」，不单独落库：调用方紧接着会写节点终态并保存，
+     * 因此不会产生第二条写入口。trace 是旁路观测，任何异常只记日志。</p>
+     */
+    private void applyTrace(ExecutionNodeEntity row, NodeCall call, String errorMessage,
+                            ExecutionEntity execution) {
+        if (row == null) {
+            return;
+        }
+        String error = errorMessage != null ? errorMessage : (call == null ? null : call.traceCall().error());
+        if (call == null && error == null) {
+            return;
+        }
+        try {
+            TraceCollector.TraceCall trace = call != null
+                    ? call.toTraceCall(error)
+                    : new TraceCollector.TraceCall(TraceCollector.TYPE_CONTROL, row.getNodeLabel(),
+                            0, 0, null, null, error, null, 0);
+            traceCollector.applyTo(row, trace, execution == null ? null : execution.getTenantId(),
+                    execution == null ? null : execution.getInitiator(),
+                    execution == null ? null : execution.getAgentId());
+        } catch (Exception e) {
+            log.warn("节点 trace 采集失败（不影响执行）：executionId={} nodeId={} 原因：{}",
+                    row.getExecutionId(), row.getNodeId(), e.getMessage());
+        }
+        // Token 成本归因（T-M10-04）：只有模型节点带 token，失败调用同样计入（下游已扣费）
+        if (call != null && (call.traceCall().promptTokens() > 0 || call.traceCall().completionTokens() > 0)) {
+            try {
+                String actor = execution == null ? null : execution.getInitiator();
+                developerService.attributeTokens(row.getExecutionId(),
+                        execution == null ? null : execution.getAgentId(),
+                        developerService.userIdOf(actor),
+                        execution == null ? null : execution.getTenantId(),
+                        call.traceCall().promptTokens(), call.traceCall().completionTokens());
+            } catch (Exception e) {
+                log.warn("工作流 Token 归因失败（不影响执行）：executionId={} 原因：{}",
+                        row.getExecutionId(), e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * 一次节点调用产生的 trace 载荷。
+     *
+     * <p>把「调用类型 + 目标 + token + 入参出参」在执行体里一并带回主循环：
+     * 主循环才知道 executionId / nodeId，执行体只知道被调了什么。</p>
+     *
+     * @param traceCall 采集记录
+     * @param outputJson 节点输出（与 trace 的 output 可能不同，后者为摘要）
+     */
+    private record NodeCall(TraceCollector.TraceCall traceCall, String outputJson) {
+
+        /** 失败时补上错误信息；成功则原样返回 */
+        TraceCollector.TraceCall toTraceCall(String error) {
+            if (error == null) {
+                return traceCall;
+            }
+            return new TraceCollector.TraceCall(traceCall.type(), traceCall.target(),
+                    traceCall.promptTokens(), traceCall.completionTokens(), traceCall.input(),
+                    traceCall.output(), error, traceCall.traceId(), traceCall.latencyMs());
+        }
     }
 
     /** 节点进入运行态：更新节点与执行记录的当前节点，并推送事件 */
@@ -734,32 +814,45 @@ public class ExecutionService {
      * ============================================================ */
 
     /** 知识检索节点：按配置的知识库与查询执行检索，输出命中片段与引用来源 */
-    private String executeKnowledgeNode(WorkflowDsl.DslNode node, ExecutionEntity execution) {
+    private NodeCall executeKnowledgeNode(WorkflowDsl.DslNode node, ExecutionEntity execution) {
         List<String> kbIds = knowledgeIds(node);
         String query = nodeQuery(node, execution);
         int topK = intConfig(node, "topK", properties.getKnowledge().getDefaultTopK());
+        long start = System.currentTimeMillis();
         List<KnowledgeDtos.HitView> hits = knowledgeService.retrieveForRuntime(kbIds, query, topK);
         Map<String, Object> output = new LinkedHashMap<>();
         output.put("query", query);
         output.put("knowledgeBaseIds", kbIds);
         output.put("hitCount", hits.size());
         output.put("hits", hits);
-        return toJson(output);
+        return new NodeCall(new TraceCollector.TraceCall(TraceCollector.TYPE_KNOWLEDGE,
+                String.join(",", kbIds), 0, 0, query,
+                "命中 " + hits.size() + " 条：" + hits.stream().map(KnowledgeDtos.HitView::docName)
+                        .distinct().limit(5).toList(),
+                null, null, System.currentTimeMillis() - start),
+                toJson(output));
     }
 
     /** 工具节点：通过 MCP 网关调用企业系统，返回调用结果（含 traceId 与耗时） */
-    private String executeToolNode(WorkflowDsl.DslNode node) {
+    private NodeCall executeToolNode(WorkflowDsl.DslNode node) {
         String service = stringConfig(node, "service", "");
         if (service.isBlank()) {
             throw BizException.badRequest("tool 节点缺少 service 配置");
         }
         String tool = stringConfig(node, "tool", "");
-        McpDtos.InvokeResult result = mcpGatewayService.invokeByRef(service, tool, mapConfig(node, "params"));
-        return toJson(result);
+        Map<String, Object> params = mapConfig(node, "params");
+        long start = System.currentTimeMillis();
+        McpDtos.InvokeResult result = mcpGatewayService.invokeByRef(service, tool, params);
+        String target = service + "." + tool;
+        String error = result.ok() ? null : result.error();
+        long latency = result.latencyMs() > 0 ? result.latencyMs() : System.currentTimeMillis() - start;
+        return new NodeCall(new TraceCollector.TraceCall(TraceCollector.TYPE_TOOL, target, 0, 0,
+                params, result.ok() ? result.result() : null, error, result.traceId(), latency),
+                toJson(result));
     }
 
     /** 大模型 / 智能体节点：经 P2-D 模型路由调用 LiteLLM，知识库上下文由路由服务统一注入 */
-    private String executeLlmNode(WorkflowDsl.DslNode node, ExecutionEntity execution) {
+    private NodeCall executeLlmNode(WorkflowDsl.DslNode node, ExecutionEntity execution) {
         String nodeType = node.type() == null ? "" : node.type();
         String modelRef = stringConfig(node, "model", properties.getLlm().getDefaultModel());
         String prompt = promptOf(node, execution);
@@ -767,9 +860,16 @@ public class ExecutionService {
         int topK = intConfig(node, "topK", properties.getKnowledge().getDefaultTopK());
         Double temperature = doubleConfig(node, "temperature");
         Integer maxTokens = intConfigObject(node, "maxTokens");
+        long start = System.currentTimeMillis();
         ModelDtos.ChatResult result = modelRouterService.chat(
                 modelRef, system, prompt, knowledgeIds(node), topK, temperature, maxTokens);
-        return toJson(result);
+        String modelName = result.modelName() == null || result.modelName().isBlank() ? modelRef : result.modelName();
+        long promptTokens = result.usage() == null ? 0 : result.usage().promptTokens();
+        long completionTokens = result.usage() == null ? 0 : result.usage().completionTokens();
+        return new NodeCall(new TraceCollector.TraceCall(TraceCollector.TYPE_MODEL, modelName,
+                promptTokens, completionTokens, prompt, result.content(), null, null,
+                System.currentTimeMillis() - start),
+                toJson(result));
     }
 
     /** 读取用户提示：优先 prompt / userPrompt，其次 query 与执行入参 */

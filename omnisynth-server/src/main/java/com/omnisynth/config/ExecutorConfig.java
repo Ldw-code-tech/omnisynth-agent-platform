@@ -42,9 +42,22 @@ public class ExecutorConfig {
             com.omnisynth.planner.TaskStore taskStore,
             com.omnisynth.engine.ExecutionRepository executionRepository,
             com.omnisynth.planner.TaskEventPublisher eventPublisher,
-            com.omnisynth.engine.HitlTaskRepository hitlTaskRepository) {
+            com.omnisynth.engine.HitlTaskRepository hitlTaskRepository,
+            com.omnisynth.developer.DeveloperService developerService,
+            com.omnisynth.engine.OtelExporter otelExporter) {
         return com.omnisynth.planner.TaskExecutionState.of(
-                taskStore, executionRepository, eventPublisher, hitlTaskRepository);
+                taskStore, executionRepository, eventPublisher, hitlTaskRepository, developerService, otelExporter);
+    }
+
+    /**
+     * Step 级 trace 采集器（T-M10-02）。
+     *
+     * <p>采集点由执行器显式调用，不依赖 AOP：只有执行线程知道
+     * 「这次调用属于哪个任务的哪一步」，方法签名里拿不到该上下文。</p>
+     */
+    @Bean
+    public com.omnisynth.engine.TraceCollector traceCollector(com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
+        return new com.omnisynth.engine.TraceCollector(objectMapper);
     }
 
     /**
