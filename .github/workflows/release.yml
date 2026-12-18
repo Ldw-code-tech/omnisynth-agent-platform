@@ -1,9 +1,10 @@
 name: 构建并发布容器镜像
 
 # 触发方式：
-#   1. 推送 main 分支：发布 main / latest 镜像
-#   2. 推送 v* tag：发布对应版本镜像（如 v2.1.0），并可自动通知服务器更新
+#   1. 推送 main 分支：发布 latest 镜像 + 当前 pom 版本号镜像
+#   2. 推送 v* tag：发布对应版本镜像，并自动通知测试服务器更新
 #   3. 手动 workflow_dispatch
+# 镜像版本号统一取自 omnisynth-server/pom.xml，发版只需改 pom
 on:
   push:
     branches: [main]
@@ -17,6 +18,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.appver.outputs.version }}
     strategy:
       fail-fast: false
       matrix:
@@ -28,6 +31,15 @@ jobs:
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
+
+      # 版本号以 pom.xml 为唯一事实来源，避免往年写死标签导致"CI 成功但服务器拉不到新版"
+      - name: 读取项目版本号
+        id: appver
+        run: |
+          VERSION=$(grep -m1 '<version>' omnisynth-server/pom.xml | sed -E 's:.*<version>(.+)</version>.*:\1:' | tr -d '[:space:]')
+          if [ -z "$VERSION" ]; then echo "未能从 pom.xml 解析版本号"; exit 1; fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "解析到版本号：$VERSION"
 
       - name: 准备 Buildx
         uses: docker/setup-buildx-action@v3
@@ -46,11 +58,9 @@ jobs:
           images: ghcr.io/${{ github.repository }}/${{ matrix.name }}
           tags: |
             type=ref,event=tag
-            type=ref,event=branch
             type=sha,format=short
+            type=raw,value=v${{ steps.appver.outputs.version }}
             type=raw,value=latest,enable={{is_default_branch}}
-            # main 分支推送时同步刷新 v2.1.0 镜像别名，确保测试服务器拉取到最新修复
-            type=raw,value=v2.1.0,enable={{is_default_branch}}
 
       - name: 构建并推送
         uses: docker/build-push-action@v6
@@ -81,4 +91,6 @@ jobs:
           key: ${{ env.DEPLOY_KEY }}
           script: |
             cd /opt/omnisynth
-            ./deploy.sh ${{ github.ref_name }}
+            # 服务器无法访问 GitHub，源码同步一律走 Gitee
+            git fetch gitee main && git reset --hard FETCH_HEAD
+            ./deploy.sh v${{ needs.build.outputs.version }}

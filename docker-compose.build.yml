@@ -1,0 +1,11 @@
+# 本地构建叠加文件：仅在需要绕开 CI 手动构建镜像时使用
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml build backend portal
+# 主 compose 文件不再含 build 段，确保 docker compose pull 能完整拉取全部镜像。
+services:
+  backend:
+    build:
+      context: ./omnisynth-server
+
+  portal:
+    build:
+      context: ./omnisynth-portal

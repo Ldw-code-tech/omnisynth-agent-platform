@@ -41,8 +41,8 @@ services:
 
   backend:
     image: ghcr.io/ldw-code-tech/omnisynth-agent-platform/server:${VERSION:-v2.4.0}
-    build:
-      context: ./omnisynth-server
+    # 不保留 build 段：镜像统一由 CI 产出，避免 docker compose pull 因存在
+    # build 配置而"只拉一半"，也防止部署时被本地构建静默顶替。
     container_name: omnisynth-server
     restart: unless-stopped
     depends_on:
@@ -79,8 +79,6 @@ services:
 
   portal:
     image: ghcr.io/ldw-code-tech/omnisynth-agent-platform/portal:${VERSION:-v2.4.0}
-    build:
-      context: ./omnisynth-portal
     container_name: omnisynth-portal
     restart: unless-stopped
     depends_on:
