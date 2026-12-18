@@ -51,13 +51,28 @@
           <a-radio value="全部">全部</a-radio>
           <a-radio value="通用组件">通用组件</a-radio>
           <a-radio value="原子能力">原子能力</a-radio>
+          <a-radio value="技能">技能</a-radio>
         </a-radio-group>
+        <a-button v-if="kind === '技能'" size="small" type="primary" @click="openCreateSkill">
+          <template #icon><icon-plus /></template>新建技能
+        </a-button>
+        <a-button v-if="kind === '技能'" size="small" disabled>
+          <template #icon><icon-message /></template>对话式孵化（即将开放）
+        </a-button>
+        <a-input
+          v-if="kind === '技能'"
+          v-model="skillKeyword"
+          size="small"
+          allow-clear
+          placeholder="搜索技能名称 / @别名 / 触发条件"
+          style="width: 260px"
+        />
         <span class="small muted" style="margin-left: auto">共 {{ filtered.length }} 个</span>
       </div>
-      <div v-if="categories.length" class="filter-bar filter-bar-sub">
+      <div v-if="activeCategories.length" class="filter-bar filter-bar-sub">
         <span class="small muted">分类筛选</span>
         <span
-          v-for="c in categories"
+          v-for="c in activeCategories"
           :key="c"
           class="chip filter-chip"
           :class="{ primary: category === c }"
@@ -68,7 +83,65 @@
       </div>
     </div>
 
+    <!-- 技能视图（T-M3-07）：数据来自 /skills 接口，卡片复用技能形态组件，不另建页面 -->
+    <template v-if="kind === '技能'">
+      <div v-if="!skillCards.length" class="panel empty-box">
+        <template v-if="skillLoading">技能加载中…</template>
+        <template v-else-if="skillKeyword">没有匹配「{{ skillKeyword }}」的技能</template>
+        <template v-else>暂无技能，可在「通用组件」中选一个组件「升为技能」</template>
+      </div>
+      <div v-else class="comp-grid">
+        <div v-for="s in skillCards" :key="s.componentId" class="panel comp-card">
+          <div class="row between">
+            <div class="row gap6 wrap">
+              <span class="chip" :class="categoryClass(s.category)">{{ s.category }}</span>
+              <span class="chip cyan kind-chip">{{ runtimeText(s.runtime) }}</span>
+            </div>
+            <span class="chip" :class="statusClass(s.status)"><span class="dot"></span>{{ s.status }}</span>
+          </div>
+          <div class="comp-name">
+            {{ s.name }}
+            <span class="mono small muted">{{ s.version }}</span>
+            <span class="chip primary skill-chip">@{{ s.alias }}</span>
+          </div>
+          <p class="comp-desc">{{ s.description }}</p>
+          <div v-if="s.triggers.length" class="skill-triggers">
+            <span class="small muted">触发</span>
+            <span v-for="t in s.triggers.slice(0, 3)" :key="t" class="chip">{{ t }}</span>
+          </div>
+          <div class="dep-row">
+            <span class="small muted">契约</span>
+            <span class="small">入参 {{ s.inputCount }} · 出参 {{ s.outputCount }}</span>
+            <span v-if="s.skillDependencies.length" class="small muted" style="margin-left: auto">
+              依赖 {{ s.skillDependencies.join('、') }}
+            </span>
+          </div>
+          <div class="comp-foot">
+            <span>调用 <b class="mono">{{ s.calls.toLocaleString() }}</b></span>
+            <span>成功率 <b class="mono">{{ s.successRate }}%</b></span>
+            <a-link @click="openSkillDetail(s)">详情 →</a-link>
+          </div>
+          <div class="comp-acts">
+            <a-button size="small" @click="openSkillDetail(s)">查看详情</a-button>
+            <a-button size="small" type="primary" @click="addSkill(s)">一键添加</a-button>
+            <a-button
+              v-if="s.status === '已上架'"
+              size="small"
+              status="warning"
+              @click="changeSkillStatus(s, '已下架')"
+            >下架</a-button>
+            <a-button
+              v-else-if="s.status === '已下架'"
+              size="small"
+              @click="changeSkillStatus(s, '待上架')"
+            >恢复待上架</a-button>
+          </div>
+        </div>
+      </div>
+    </template>
+
     <!-- 统一卡片区：两类组件共用一套卡片，类型/分类/状态标签区分，原子能力额外展示引擎与 P95 -->
+    <template v-else>
     <div v-if="!filtered.length" class="panel empty-box">该条件下暂无组件</div>
     <div v-else class="comp-grid">
       <div v-for="c in filtered" :key="c.key" class="panel comp-card">
@@ -78,12 +151,14 @@
               c.category
             }}</span>
             <span class="chip kind-chip" :class="c.kind === '原子能力' ? 'cyan' : ''">{{ c.kind }}</span>
+            <span v-if="c.skillMeta" class="chip primary kind-chip">技能</span>
           </div>
           <span class="chip" :class="statusClass(c.status)"><span class="dot"></span>{{ c.status }}</span>
         </div>
         <div class="comp-name">
           {{ c.name }}
           <span class="mono small muted">{{ c.version }}</span>
+          <span v-if="c.skillMeta" class="chip primary skill-chip">@{{ c.skillMeta.alias }}</span>
         </div>
         <p class="comp-desc">{{ c.description }}</p>
         <div v-if="c.kind === '原子能力'" class="engine-row">
@@ -108,12 +183,62 @@
           </a-button>
           <a-button size="small" type="primary" @click="quote(c)">一键引用</a-button>
           <a-button size="small" @click="openEdit(c)"><template #icon><icon-edit /></template>编辑</a-button>
+          <a-button
+            v-if="c.kind === '通用组件' && !c.skillMeta"
+            size="small"
+            @click="openSkill(c)"
+          >
+            <template #icon><icon-thunderbolt /></template>升为技能
+          </a-button>
           <a-button size="small" status="danger" @click="removeComponent(c)">
             <template #icon><icon-delete /></template>删除
           </a-button>
         </div>
       </div>
     </div>
+    </template>
+
+    <!-- 技能详情抽屉（T-M3-07）：展示契约与触发条件，一键添加后解析 @别名 使用 -->
+    <a-drawer v-model:visible="skillDetailVisible" title="技能详情" :width="440" :footer="false">
+      <div v-if="skillSelected">
+        <div class="row gap8 wrap mb8">
+          <span class="chip" :class="categoryClass(skillSelected.category)">{{ skillSelected.category }}</span>
+          <span class="chip" :class="statusClass(skillSelected.status)">{{ skillSelected.status }}</span>
+          <span class="chip">{{ skillSelected.version }}</span>
+          <span class="chip cyan kind-chip">{{ runtimeText(skillSelected.runtime) }}</span>
+        </div>
+        <div class="detail-name">
+          {{ skillSelected.name }}
+          <span class="chip primary skill-chip">@{{ skillSelected.alias }}</span>
+        </div>
+        <p class="detail-desc">{{ skillSelected.description }}</p>
+        <div class="detail-block">
+          <div class="detail-label">运行时目标</div>
+          <div class="mono small">{{ skillSelected.runtimeTarget || '—' }}</div>
+        </div>
+        <div class="detail-block">
+          <div class="detail-label">触发条件</div>
+          <div v-if="!skillSelected.triggers.length" class="small muted">未声明</div>
+          <div v-else class="row gap6 wrap">
+            <span v-for="t in skillSelected.triggers" :key="t" class="chip">{{ t }}</span>
+          </div>
+        </div>
+        <div class="detail-block">
+          <div class="detail-label">输入契约（{{ skillSelected.inputCount }}）</div>
+          <div class="small muted">由 SKILL.md 定义，执行前后端会校验必填项</div>
+        </div>
+        <div class="detail-block">
+          <div class="detail-label">运行指标</div>
+          <div class="small">
+            调用 <b class="mono">{{ skillSelected.calls.toLocaleString() }}</b> 次 · 成功率
+            <b class="mono">{{ skillSelected.successRate }}%</b>
+          </div>
+        </div>
+        <a-button long type="primary" style="margin-top: 16px" @click="addSkill(skillSelected)">
+          一键添加
+        </a-button>
+      </div>
+    </a-drawer>
 
     <!-- 详情抽屉：统一展示两类的差异字段（依赖 / 引擎·P95）与引用配置 -->
     <a-drawer v-model:visible="detailVisible" title="组件详情" :width="460" :footer="false">
@@ -159,6 +284,24 @@
           <div class="row gap6 wrap">
             <span v-if="!selected.dependencies?.length" class="small muted">无依赖</span>
             <span v-for="d in selected.dependencies" :key="d" class="chip primary">{{ d }}</span>
+          </div>
+        </div>
+
+        <!-- 技能形态信息（T-M3-03）：同一组件补了 skillMeta 后在此展示，不额外开页面 -->
+        <div v-if="selected.skillMeta" class="mt16">
+          <div class="small strong mb8">技能配置</div>
+          <div class="row gap6 wrap mb8">
+            <span class="chip primary">@{{ selected.skillMeta.alias }}</span>
+            <span class="chip">{{ runtimeLabel(selected.skillMeta.runtime) }}</span>
+            <span v-if="targetOf(selected.skillMeta)" class="chip mono">{{ targetOf(selected.skillMeta) }}</span>
+          </div>
+          <div v-if="selected.skillMeta.triggers?.length" class="row gap6 wrap mb8">
+            <span class="small muted">触发</span>
+            <span v-for="t in selected.skillMeta.triggers" :key="t" class="chip">{{ t }}</span>
+          </div>
+          <div v-if="selected.skillMeta.inputs?.length" class="small muted">
+            输入 {{ selected.skillMeta.inputs.length }} 项 · 输出
+            {{ selected.skillMeta.outputs?.length || 0 }} 项
           </div>
         </div>
 
@@ -220,6 +363,98 @@
       </div>
     </a-modal>
 
+    <!-- 升为技能（T-M3-03）：粘贴 SKILL.md 后写回同一组件，不新建技能记录 -->
+    <a-modal
+      v-model:visible="skillVisible"
+      :title="`升为技能 · ${skillTarget?.name || ''}`"
+      :width="680"
+      :footer="false"
+    >
+      <div v-if="skillTarget" class="test-body">
+        <div class="notice info">
+          <icon-info-circle />
+          SKILL.md 解析出的技能配置将写入组件 <b>{{ skillTarget.name }}</b>（{{ skillTarget.id }}），
+          组件本身、调用量与引用关系均保持不变。
+        </div>
+        <div class="row between mb8">
+          <b class="small">SKILL.md 内容</b>
+          <a-link @click="skillContent = skillTemplate">填入模板</a-link>
+        </div>
+        <a-textarea
+          v-model="skillContent"
+          :rows="14"
+          placeholder="粘贴 SKILL.md，或点右上角「填入模板」"
+          :style="{ fontFamily: 'JetBrains Mono, Consolas, monospace', fontSize: '12px' }"
+        />
+        <div v-if="skillWarnings.length" class="notice warning mt12">
+          <div v-for="w in skillWarnings" :key="w">{{ w }}</div>
+        </div>
+        <div class="row between mt12">
+          <span class="small muted">解析失败会提示具体行号与字段名，修正后重试即可</span>
+          <a-button type="primary" :loading="skillSubmitting" @click="submitSkill">解析并升为技能</a-button>
+        </div>
+      </div>
+    </a-modal>
+
+    <!-- 新建技能（T-M3-09）：表单校验通过后才能提交，右侧实时预览 SKILL.md，创建即所见 -->
+    <a-modal v-model:visible="createSkillVisible" title="新建技能" :width="880" :footer="false" unmount-on-close>
+      <div class="create-skill">
+        <div class="form-side">
+          <a-form :model="createSkillForm" layout="vertical">
+            <div class="row gap8">
+              <a-form-item label="技能名称" required style="flex: 1">
+                <a-input v-model="createSkillForm.name" :max-length="40" placeholder="如：图表生成" />
+              </a-form-item>
+              <a-form-item label="@别名" required style="width: 200px">
+                <a-input v-model="createSkillForm.alias" :max-length="30" placeholder="如：图表" />
+              </a-form-item>
+            </div>
+            <div class="row gap8">
+              <a-form-item label="分类" required style="flex: 1">
+                <a-select v-model="createSkillForm.category">
+                  <a-option v-for="c in COMPONENT_CATEGORIES" :key="c" :value="c">{{ c }}</a-option>
+                </a-select>
+              </a-form-item>
+              <a-form-item label="运行时" required style="width: 180px">
+                <a-select v-model="createSkillForm.runtime">
+                  <a-option value="ATOM">原子能力</a-option>
+                  <a-option value="WORKFLOW">工作流</a-option>
+                  <a-option value="TOOL">工具</a-option>
+                </a-select>
+              </a-form-item>
+            </div>
+            <a-form-item :label="targetLabel" required>
+              <a-input v-model="createSkillForm.target" :placeholder="targetPlaceholder" />
+            </a-form-item>
+            <a-form-item label="触发条件（回车添加）">
+              <a-input-tag v-model="createSkillForm.triggers" placeholder="如：画图、折线图" />
+            </a-form-item>
+            <a-form-item label="描述">
+              <a-textarea
+                v-model="createSkillForm.description"
+                :max-length="500"
+                :auto-size="{ minRows: 2, maxRows: 4 }"
+                placeholder="说明这个技能解决什么问题、在什么场景下使用"
+              />
+            </a-form-item>
+          </a-form>
+          <div v-if="createSkillErrors.length" class="notice warning">
+            <div v-for="e in createSkillErrors" :key="e">{{ e }}</div>
+          </div>
+        </div>
+        <div class="preview-side">
+          <div class="row between mb8">
+            <b class="small">SKILL.md 预览</b>
+            <span class="small muted">由表单实时生成</span>
+          </div>
+          <pre class="preview-box">{{ createSkillMd }}</pre>
+          <a-button long type="primary" :loading="createSkillSubmitting" @click="submitCreateSkill">
+            创建技能
+          </a-button>
+        </div>
+      </div>
+    </a-modal>
+
     <!-- 编辑弹窗：通用组件与原子能力共用，差异字段（依赖 / 引擎·P95）按类型展示 -->
     <a-modal v-model:visible="editVisible" :title="`编辑${editForm.kind}`" :width="560" @before-ok="submitEdit">
       <a-form :model="editForm" layout="vertical">
@@ -270,8 +505,8 @@
  *           原「原子组件库」已并入本页，避免两个入口的功能重复。
  * 用户场景：开发者在搭建智能体或工作流前检索可复用能力，并用示例 JSON 验证输入契约与返回结构。
  * 数据来源：api.listComponents() 与 api.listAtoms() 并发读取，映射为统一的 UnifiedComponent 展示模型。
- * 关键交互：类型/分类两级筛选、卡片详情抽屉、一键引用、调用测试（校验 JSON → 模拟执行 → 展示耗时与结果）。
- * 一期边界：引用只产出配置文本、调用测试仅返回模拟响应，均不产生真实引擎调用或工作流写入。
+ * 关键交互：类型/分类两级筛选、卡片详情抽屉、一键引用、原子调用测试（真实执行并回显耗时与输出）。
+ * 二期变化：T-M3-04 起原子调用测试走真实链路，不再返回演示响应；通用组件无独立运行时，仅提示去工作流编排。
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { Message, Modal } from '@arco-design/web-vue'
@@ -283,11 +518,13 @@ import {
   IconDelete,
   IconEdit,
   IconInfoCircle,
+  IconMessage,
   IconPlayArrow,
+  IconPlus,
   IconThunderbolt,
 } from '@arco-design/web-vue/es/icon'
-import { api, type CatalogStatsView } from '@/api'
-import type { ComponentItem, AtomComponent } from '@/types'
+import { api, type CatalogStatsView, type SkillCardView, type SkillSquareView } from '@/api'
+import type { ComponentItem, AtomComponent, SkillMeta } from '@/types'
 
 /** 统一展示模型：把两类组件的共有字段拉平，差异字段按需可选 */
 interface UnifiedComponent {
@@ -305,9 +542,11 @@ interface UnifiedComponent {
   dependencies?: string[]
   engine?: string
   p95?: number
+  /** 技能元数据：有值即技能形态，卡片与详情都要显性标注 */
+  skillMeta?: SkillMeta | null
 }
 
-type KindFilter = '全部' | UnifiedComponent['kind']
+type KindFilter = '全部' | UnifiedComponent['kind'] | '技能'
 
 const COMPONENT_CATEGORIES: ComponentItem['category'][] = [
   'RAG',
@@ -331,18 +570,100 @@ const categories = computed(() => {
   return []
 })
 
-/** 先按类型收窄，再按分类过滤 */
+/**
+ * 技能视图的分类选项（T-M3-07）：技能没有固定分类枚举，
+ * 直接取后端聚合结果，避免前端硬编码与存量组件对不上。
+ */
+const activeCategories = computed(() => {
+  if (kind.value === '技能') return Object.keys(skillSquare.value.categoryCounts)
+  return categories.value
+})
+
+/** 先按类型收窄，再按分类过滤；技能视图走独立接口，不参与组件过滤 */
 const byKind = computed(() =>
   kind.value === '全部' ? all.value : all.value.filter((c) => c.kind === kind.value),
 )
-const filtered = computed(() =>
-  category.value === '全部' ? byKind.value : byKind.value.filter((c) => c.category === category.value),
-)
+const filtered = computed(() => {
+  if (kind.value === '技能') return []
+  return category.value === '全部' ? byKind.value : byKind.value.filter((c) => c.category === category.value)
+})
 
 /** 切换类型时重置分类，防止沿用上一类型的分类导致结果为空 */
-watch(kind, () => {
+watch(kind, (v) => {
   category.value = '全部'
+  if (v === '技能') loadSkills()
 })
+
+/* ---------------- 技能广场（T-M3-06 / T-M3-07） ---------------- */
+
+const skillSquare = ref<SkillSquareView>({
+  total: 0,
+  categoryCounts: {},
+  items: [],
+})
+const skillKeyword = ref('')
+const skillLoading = ref(false)
+const skillDetailVisible = ref(false)
+const skillSelected = ref<SkillCardView | null>(null)
+
+/** 关键字与分类在前端二次过滤，保证输入即时响应；分类计数仍用后端全量口径 */
+const skillCards = computed(() =>
+  skillSquare.value.items.filter((s) => {
+    if (category.value !== '全部' && s.category !== category.value) return false
+    const kw = skillKeyword.value.trim().toLowerCase()
+    if (!kw) return true
+    return (
+      s.name.toLowerCase().includes(kw) ||
+      (s.alias || '').toLowerCase().includes(kw) ||
+      (s.description || '').toLowerCase().includes(kw) ||
+      s.triggers.some((t) => t.toLowerCase().includes(kw))
+    )
+  }),
+)
+
+async function loadSkills() {
+  skillLoading.value = true
+  try {
+    skillSquare.value = await api.listSkills()
+  } catch (e) {
+    Message.error((e as Error).message || '技能广场加载失败')
+  } finally {
+    skillLoading.value = false
+  }
+}
+
+/** 运行时类型中文化：后端返回枚举名，界面不直接暴露英文 */
+function runtimeText(runtime: string | null): string {
+  const map: Record<string, string> = { ATOM: '原子能力', WORKFLOW: '工作流', TOOL: '工具' }
+  return runtime ? (map[runtime] ?? runtime) : '未配置'
+}
+
+function openSkillDetail(s: SkillCardView) {
+  skillSelected.value = s
+  skillDetailVisible.value = true
+}
+
+/** 一键添加：复制 @别名 到剪贴板，并提示在对话 / 工作流中使用 */
+async function addSkill(s: SkillCardView) {
+  const ref = `@${s.alias}`
+  try {
+    await navigator.clipboard.writeText(ref)
+    Message.success(`已添加「${s.name}」，引用标识 ${ref} 已复制，可直接在对话或工作流中使用`)
+  } catch {
+    Message.success(`已添加「${s.name}」，引用标识 ${ref}（复制失败，请手动输入）`)
+  }
+}
+
+/** 上下架：已上架技能必须先下架才能删除，重新上架走审批而不是这里直接切换 */
+async function changeSkillStatus(s: SkillCardView, status: '已下架' | '待上架') {
+  try {
+    await api.changeSkillStatus(s.componentId, status)
+    Message.success(status === '已下架' ? `「${s.name}」已下架` : `「${s.name}」已退回待上架，请重新提交审批`)
+    await Promise.all([loadSkills(), refreshStats()])
+  } catch (e) {
+    Message.error((e as Error).message || '状态变更失败')
+  }
+}
 
 // 头部统计：由后端 /catalog/stats 提供，编辑/删除后同步刷新
 const stats = ref<CatalogStatsView>({ components: 0, atoms: 0, online: 0, calls: 0 })
@@ -357,6 +678,7 @@ async function refreshStats() {
 
 /** 当前类型下的分类计数 */
 function countOf(c: string): number {
+  if (kind.value === '技能') return skillSquare.value.categoryCounts[c] ?? 0
   return byKind.value.filter((item) => item.category === c).length
 }
 
@@ -463,54 +785,10 @@ function resetInput() {
   if (testComponent.value) testInput.value = sampleInput(testComponent.value.category)
 }
 
-/** 构造演示响应：统一网关信封，再按分类返回贴近业务契约的 output */
-function buildResult(item: UnifiedComponent, input: unknown): Record<string, unknown> {
-  const data: Record<string, unknown> = {
-    component: item.name,
-    kind: item.kind,
-    category: item.category,
-    input,
-  }
-  if (item.engine) data.engine = item.engine
-  switch (item.category) {
-    case '知识问答':
-      data.output = {
-        answer: '根据《企业制度与流程库》第 3.2 节，外部会议接待需按标准执行并保留审批凭证。',
-        citations: [
-          { doc: '企业制度与流程库 / 第3.2节', score: 0.932 },
-          { doc: '会议管理制度库 / 接待标准', score: 0.887 },
-        ],
-      }
-      break
-    case '内容生成':
-      data.output = {
-        content: '会议围绕一季度经营指标展开，明确了下阶段重点任务与责任人，并要求按月复盘。',
-        tokens: 186,
-        finishReason: 'stop',
-      }
-      break
-    case '审核检测':
-      data.output = {
-        pass: true,
-        riskLevel: '低',
-        labels: [] as string[],
-        suggestion: '未发现绝对化用语与敏感信息，可正常发布',
-      }
-      break
-    case '数据分析':
-      data.output = {
-        summary: '共分析 128 行数据，华东区域同比增长 23.4%，为增长贡献最大的区域。',
-        rows: 128,
-        metrics: { total: 1286000, growth: 0.176 },
-      }
-      break
-    default:
-      data.output = { result: `「${item.name}」处理完成（模拟）`, items: [] }
-  }
-  return { code: 0, message: 'success', traceId: `trace-${Date.now()}`, data }
-}
-
-/** 发送测试：先做 JSON 语法校验，再模拟网关执行并回填结果与耗时 */
+/**
+ * 发送测试（T-M3-04）：原子能力走真实执行链路（知识库检索 / 模型路由），
+ * 通用组件没有独立运行时，仍只校验入参契约并给出说明，不再伪造业务结果。
+ */
 async function runTest() {
   const item = testComponent.value
   if (!item) return
@@ -521,15 +799,34 @@ async function runTest() {
     Message.error('入参不是合法 JSON，请检查格式后重试')
     return
   }
+  if (item.kind !== '原子能力') {
+    Message.warning('通用组件无独立运行时，请在工作流中编排后测试')
+    return
+  }
   running.value = true
   testResult.value = ''
-  // 固定等待 600ms 模拟网络往返，让加载态与真实网关行为接近
-  await new Promise((resolve) => setTimeout(resolve, 600))
-  testResult.value = JSON.stringify(buildResult(item, parsed), null, 2)
-  // 以组件 P95 为基准上下浮动；通用组件无 P95 时用 300ms 兜底
-  testCost.value = Math.round((item.p95 || 300) * (0.55 + Math.random() * 0.4))
-  running.value = false
-  Message.success(`「${item.name}」调用成功（模拟）`)
+  try {
+    const result = await api.runAtom(item.id, parsed as Record<string, unknown>)
+    testResult.value = JSON.stringify(
+      {
+        atom: result.atomName,
+        category: result.category,
+        model: result.modelRef,
+        hits: result.hitCount,
+        output: result.output,
+      },
+      null,
+      2
+    )
+    testCost.value = result.costMs
+    Message.success(`「${item.name}」执行成功`)
+    refreshStats()
+  } catch (e) {
+    testResult.value = JSON.stringify({ error: (e as Error).message || '执行失败' }, null, 2)
+    Message.error((e as Error).message || '执行失败')
+  } finally {
+    running.value = false
+  }
 }
 
 /** 拉取两类组件并映射为统一模型；前缀避免两类 id 相同时 key 冲突 */
@@ -549,6 +846,7 @@ async function loadCatalog() {
       status: c.status,
       updatedAt: c.updatedAt,
       dependencies: c.dependencies,
+      skillMeta: c.skillMeta ?? null,
     })),
     ...atoms.map((a) => ({
       key: `a-${a.id}`,
@@ -565,6 +863,195 @@ async function loadCatalog() {
       p95: a.p95,
     })),
   ]
+}
+
+/* ---------------- 升为技能（T-M3-03） ---------------- */
+const skillVisible = ref(false)
+const skillTarget = ref<UnifiedComponent | null>(null)
+const skillContent = ref('')
+const skillWarnings = ref<string[]>([])
+const skillSubmitting = ref(false)
+
+/** 运行时类型的中文标签，避免页面直接暴露枚举值 */
+function runtimeLabel(runtime?: SkillMeta['runtime']): string {
+  const map: Record<string, string> = { ATOM: '运行时：原子', WORKFLOW: '运行时：工作流', TOOL: '运行时：工具' }
+  return runtime ? map[runtime] ?? runtime : '运行时未配置'
+}
+
+/** 执行目标：三类运行时各取一个字段，页面上统一成一行展示 */
+function targetOf(meta: SkillMeta): string {
+  return meta.atomId || meta.workflowId || meta.toolName || ''
+}
+
+const skillTemplate = computed(() => {
+  const item = skillTarget.value
+  if (!item) return ''
+  return `---
+alias: ${item.name}
+version: ${item.version}
+runtime: atom
+atomId: atom-id-待填写
+---
+
+## 描述
+${item.description || '说明这个技能解决什么问题、在什么场景下使用。'}
+
+## 用法
+在对话中输入 @${item.name} 即可调用。
+
+## 触发条件
+- 关键词一
+- 关键词二
+
+## 输入
+| 字段 | 类型 | 必填 | 说明 | 示例 |
+| --- | --- | --- | --- | --- |
+| query | string | 是 | 用户问题 | 帮我看下近一周数据 |
+
+## 输出
+| 字段 | 类型 | 必填 | 说明 | 示例 |
+| --- | --- | --- | --- | --- |
+| answer | string | 是 | 处理结果 | 已汇总完成 |
+`
+})
+
+function openSkill(item: UnifiedComponent) {
+  skillTarget.value = item
+  skillContent.value = ''
+  skillWarnings.value = []
+  skillVisible.value = true
+}
+
+/** 提交：解析结果与告警一并回显，失败时保留原文便于按行号修正 */
+async function submitSkill() {
+  const item = skillTarget.value
+  if (!item) return
+  if (!skillContent.value.trim()) {
+    Message.warning('请先粘贴 SKILL.md 内容')
+    return
+  }
+  skillSubmitting.value = true
+  try {
+    const result = await api.upgradeComponentToSkill(item.id, skillContent.value, true)
+    skillWarnings.value = result.warnings || []
+    await loadCatalog()
+    refreshStats()
+    Message.success(`「${item.name}」已升为技能 @${result.skillMeta.alias}`)
+    skillVisible.value = false
+  } catch (e) {
+    Message.error((e as Error).message || '技能解析失败')
+  } finally {
+    skillSubmitting.value = false
+  }
+}
+
+/* ---------------- 新建技能（T-M3-09） ---------------- */
+const createSkillVisible = ref(false)
+const createSkillSubmitting = ref(false)
+const createSkillErrors = ref<string[]>([])
+const createSkillForm = reactive({
+  name: '',
+  alias: '',
+  category: '工具适配' as string,
+  runtime: 'ATOM' as 'ATOM' | 'WORKFLOW' | 'TOOL',
+  target: '',
+  triggers: [] as string[],
+  description: '',
+})
+
+/** 执行目标字段随运行时变化，标签与占位符同步，避免用户按原子 ID 填工作流 ID */
+const targetLabel = computed(() => {
+  const map = { ATOM: '原子能力 ID', WORKFLOW: '工作流 ID', TOOL: '工具（服务#工具名）' }
+  return map[createSkillForm.runtime]
+})
+const targetPlaceholder = computed(() => {
+  const map = {
+    ATOM: '如：atom-qa-001',
+    WORKFLOW: '如：wf-20260301-001',
+    TOOL: '如：svc-7#web_fetch',
+  }
+  return map[createSkillForm.runtime]
+})
+
+/** 表单 → SKILL.md：结构与解析器约定一致（代码块围栏 + 字段表），保证可被原样解析回来 */
+const createSkillMd = computed(() => {
+  const f = createSkillForm
+  const triggers = f.triggers.length ? f.triggers.map((t) => `- ${t}`).join('\n') : '- 待补充'
+  const runtimeKey = f.runtime.toLowerCase()
+  const targetKey = f.runtime === 'ATOM' ? 'atomId' : f.runtime === 'WORKFLOW' ? 'workflowId' : 'toolName'
+  return [
+    '---',
+    `alias: ${f.alias || '待填写'}`,
+    'version: v1.0',
+    `runtime: ${runtimeKey}`,
+    `${targetKey}: ${f.target || '待填写'}`,
+    '---',
+    '',
+    '## 描述',
+    f.description || '待补充技能说明。',
+    '',
+    '## 用法',
+    `在对话或工作流中输入 @${f.alias || '别名'} 即可调用。`,
+    '',
+    '## 触发条件',
+    triggers,
+    '',
+    '## 输入',
+    '| 字段 | 类型 | 必填 | 说明 | 示例 |',
+    '| --- | --- | --- | --- | --- |',
+    '| query | string | 是 | 用户问题 | 帮我看下近一周数据 |',
+    '',
+    '## 输出',
+    '| 字段 | 类型 | 必填 | 说明 | 示例 |',
+    '| --- | --- | --- | --- | --- |',
+    '| answer | string | 是 | 处理结果 | 已汇总完成 |',
+    ''
+  ].join('\n')
+})
+
+/** 前端预校验：必填项、别名格式、执行目标缺失逐条列出，不靠后端 400 才发现 */
+function validateCreateSkill(): boolean {
+  const f = createSkillForm
+  const errors: string[] = []
+  if (!f.name.trim()) errors.push('请填写技能名称')
+  if (!f.alias.trim()) errors.push('请填写 @别名')
+  else if (/\s/.test(f.alias)) errors.push('@别名不能包含空格')
+  if (!f.target.trim()) errors.push(`请填写${targetLabel.value}`)
+  if (f.runtime === 'TOOL' && !f.target.includes('#')) {
+    errors.push('工具运行时需按「服务#工具名」填写，如 svc-7#web_fetch')
+  }
+  createSkillErrors.value = errors
+  return errors.length === 0
+}
+
+function openCreateSkill() {
+  createSkillForm.name = ''
+  createSkillForm.alias = ''
+  createSkillForm.category = '工具适配'
+  createSkillForm.runtime = 'ATOM'
+  createSkillForm.target = ''
+  createSkillForm.triggers = []
+  createSkillForm.description = ''
+  createSkillErrors.value = []
+  createSkillVisible.value = true
+}
+
+/** 提交：走 /skills/import 创建新组件，别名冲突由后端 409 提示 */
+async function submitCreateSkill() {
+  if (!validateCreateSkill()) return
+  createSkillSubmitting.value = true
+  try {
+    const result = await api.importSkill(createSkillMd.value, false)
+    await loadCatalog()
+    refreshStats()
+    await loadSkills()
+    Message.success(`技能「${createSkillForm.name}」已创建，引用标识 @${result.skillMeta.alias}`)
+    createSkillVisible.value = false
+  } catch (e) {
+    Message.error((e as Error).message || '技能创建失败')
+  } finally {
+    createSkillSubmitting.value = false
+  }
 }
 
 /* ---------------- 编辑 / 删除 ---------------- */
@@ -699,6 +1186,37 @@ onMounted(() => {
   font-size: 10px;
   padding: 0 6px;
 }
+.skill-chip {
+  font-size: 10px;
+  padding: 0 6px;
+  margin-left: 4px;
+  font-weight: 400;
+}
+.skill-triggers {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.create-skill {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+}
+.preview-box {
+  background: var(--fill-1);
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.7;
+  max-height: 420px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin: 0 0 12px;
+}
 .comp-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -784,6 +1302,14 @@ onMounted(() => {
   color: var(--ink-2);
   line-height: 1.75;
   margin: 8px 0 14px;
+}
+.detail-block {
+  margin-bottom: 14px;
+}
+.detail-label {
+  font-size: 12px;
+  color: var(--ink-3);
+  margin-bottom: 4px;
 }
 .usage-grid {
   display: grid;

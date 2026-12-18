@@ -118,6 +118,51 @@ export interface Workflow {
 }
 
 /** 组件中心 */
+/** 技能输入/输出字段（与后端 SkillMeta.SkillField 对齐） */
+export interface SkillField {
+  name: string
+  type: string
+  required: boolean
+  desc?: string
+  example?: string
+}
+
+/** 技能元数据（T-M3-01）：挂在组件上，null 即普通组件 */
+export interface SkillMeta {
+  skill?: boolean
+  alias?: string
+  triggers?: string[]
+  usage?: string
+  inputs?: SkillField[]
+  outputs?: SkillField[]
+  runtime?: 'ATOM' | 'WORKFLOW' | 'TOOL'
+  atomId?: string
+  workflowId?: string
+  toolName?: string
+  skillDependencies?: string[]
+}
+
+/** 组件升技能 / SKILL.md 导入的返回（T-M3-03） */
+export interface SkillImportResult {
+  componentId: string
+  skillMeta: SkillMeta
+  description?: string
+  category?: string
+  version?: string
+  warnings: string[]
+}
+
+/** 原子执行结果（T-M3-04）：真实耗时与使用模型，可据此判断是否走了真实链路 */
+export interface AtomRunResult {
+  atomId: string
+  atomName: string
+  category: string
+  output: Record<string, unknown>
+  costMs: number
+  modelRef?: string | null
+  hitCount: number
+}
+
 export interface ComponentItem {
   id: string
   name: string
@@ -129,6 +174,8 @@ export interface ComponentItem {
   successRate: number
   status: '已上架' | '待上架' | '已下架'
   updatedAt: string
+  /** 技能元数据；为空表示普通组件 */
+  skillMeta?: SkillMeta | null
 }
 
 /** 原子组件库 */

@@ -50,5 +50,14 @@ public class ComponentEntity {
     @Column(length = 40)
     private String tenantId = "t-1";
 
+    /**
+     * 技能元数据（T-M3-01），空值表示普通组件。
+     *
+     * <p>以 JSON 列承载，不新建技能表：符合二期「数据一体」约束，
+     * 且存量组件无需迁移即可继续工作。</p>
+     */
+    @Column(columnDefinition = "TEXT")
+    private String skillMetaJson;
+
     private LocalDateTime updatedAt;
 }

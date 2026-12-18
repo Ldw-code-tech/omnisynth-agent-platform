@@ -190,6 +190,14 @@
 | T-M3-15 | 下架与删除约束：已上架须先下架才能删（沿用 MCP 约束） | P0 | `developer/ComponentController` | T-M3-11 | 违规删除被拒并提示 |
 | T-M3-16 | 预置 10-15 个官方技能（图表/文档/网页抓取/数据汇总等） | P0 | 初始化脚本 | T-M3-05 | 冷启动可用，广场非空 |
 
+> **M3 状态：全部完成（T-M3-01 ~ T-M3-16）。**
+> 落点说明：实际代码落在 `com.omnisynth.catalog`（含 `CatalogService` / `CatalogController` / `SkillExecutionService` /
+> `SkillScanService` / `SkillRefResolver` / `OfficialSkillSeeder`），未按清单原文在 `developer` 包新建组件控制器，
+> 以满足「不新建并行表、不新建并行页面」的数据一体约束。
+> 配套单测：`SkillMetaTest`、`ComponentUpgradeToSkillTest`、`SkillExecutionServiceTest`、`SkillSquareServiceTest`、
+> `SkillRefResolverTest`、`SkillApprovalFlowTest`、`SkillScanServiceTest`、`SkillVersioningTest`、
+> `SkillLifecycleTest`、`OfficialSkillSeederTest`，后端全量 176 用例通过。
+
 ---
 
 ## 4. 批次四：自动化 + P1 体验（W13-W16）

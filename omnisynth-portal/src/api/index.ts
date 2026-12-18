@@ -10,7 +10,7 @@
  */
 import type {
   Agent, Announcement, ApprovalTask, AtomComponent, AuditLog, ChatMessage, ChatSession,
-  AgentPromptView, ChatSource, ChatContentPart, ComponentItem,
+  AgentPromptView, ChatSource, ChatContentPart, ComponentItem, SkillMeta, SkillImportResult, AtomRunResult,
   HitlTask, KnowledgeBase, McpService, ModelItem, PermissionItem, Role, RoleKey,
   Tenant, User, WorkTask, Workflow, FlowNode, FlowEdge, FlowNodeKind, LifecycleStatus, Priority,
   MenuConfigItem,
@@ -109,6 +109,7 @@ interface BackendComponent {
   successRate: number
   status: string
   updatedAt: string
+  skillMeta?: SkillMeta | null
 }
 
 interface BackendAtom {
@@ -530,6 +531,33 @@ export interface CatalogStatsView {
   calls: number
 }
 
+/** 技能广场卡片（T-M3-06）：字段与组件卡片同口径，另补技能专属信息 */
+export interface SkillCardView {
+  componentId: string
+  name: string
+  alias: string
+  category: string
+  version: string
+  description: string
+  runtime: string | null
+  runtimeTarget: string | null
+  triggers: string[]
+  inputCount: number
+  outputCount: number
+  calls: number
+  successRate: number
+  status: string
+  skillDependencies: string[]
+  updatedAt: string | null
+}
+
+/** 技能广场总览：categoryCounts 由后端聚合，前端不再二次统计 */
+export interface SkillSquareView {
+  total: number
+  categoryCounts: Record<string, number>
+  items: SkillCardView[]
+}
+
 /** 组件 / 原子组件写请求：运行指标（calls、successRate 等）由后端维护，不参与编辑 */
 export interface CatalogItemPayload {
   name: string
@@ -859,7 +887,8 @@ function toComponentItem(row: BackendComponent): ComponentItem {
     calls: row.calls,
     successRate: row.successRate,
     status: row.status as ComponentItem['status'],
-    updatedAt: row.updatedAt
+    updatedAt: row.updatedAt,
+    skillMeta: row.skillMeta ?? null
   }
 }
 
@@ -1423,6 +1452,47 @@ export const api = {
   /** 删除组件：后端会校验引用关系 */
   async deleteComponent(id: string): Promise<void> {
     await request(`/v1/components/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
+  /**
+   * 组件升技能（T-M3-03）：把 SKILL.md 内容写到既有组件上，不新建技能记录。
+   * 解析失败时后端返回 400 且消息带行号，直接透传给用户即可定位原文。
+   */
+  async upgradeComponentToSkill(id: string, content: string, overwrite = true): Promise<SkillImportResult> {
+    return request<SkillImportResult>(`/v1/components/${encodeURIComponent(id)}/skill`, {
+      method: 'POST',
+      body: { content, overwrite }
+    })
+  },
+
+  /** 真实执行原子能力（T-M3-04）：后端按分类走知识库检索或模型路由，不返回模拟结果 */
+  async runAtom(atomId: string, input: Record<string, unknown>): Promise<AtomRunResult> {
+    return request<AtomRunResult>('/v1/atoms/run', { method: 'POST', body: { atomId, input } })
+  },
+
+  /** 导入 SKILL.md 创建技能（T-M3-02）：别名已存在时由 overwrite 决定覆盖或报错 */
+  async importSkill(content: string, overwrite = false): Promise<SkillImportResult> {
+    return request<SkillImportResult>('/v1/skills/import', {
+      method: 'POST',
+      body: { content, overwrite }
+    })
+  },
+
+  /** 技能广场（T-M3-06）：复用组件中心数据，仅返回技能形态记录 */
+  async listSkills(keyword?: string, category?: string): Promise<SkillSquareView> {
+    const qs = new URLSearchParams()
+    if (keyword) qs.set('keyword', keyword)
+    if (category && category !== '全部') qs.set('category', category)
+    const suffix = qs.toString() ? `?${qs.toString()}` : ''
+    return request<SkillSquareView>(`/v1/skills${suffix}`)
+  },
+
+  /** 技能上下架（T-M3-15）：已上架技能须先下架才能删除，重新上架走审批 */
+  async changeSkillStatus(id: string, status: '已下架' | '待上架'): Promise<SkillCardView> {
+    return request<SkillCardView>(`/v1/skills/${encodeURIComponent(id)}/status`, {
+      method: 'POST',
+      body: { status }
+    })
   },
 
   async listAtoms(): Promise<AtomComponent[]> {

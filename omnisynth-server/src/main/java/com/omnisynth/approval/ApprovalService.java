@@ -8,6 +8,7 @@ import com.omnisynth.auth.UserRepository;
 import com.omnisynth.common.ActorContext;
 import com.omnisynth.common.BizException;
 import com.omnisynth.common.Ids;
+import com.omnisynth.catalog.ComponentRepository;
 import com.omnisynth.notification.NotificationService;
 import com.omnisynth.workflow.WorkflowEntity;
 import com.omnisynth.workflow.WorkflowRepository;
@@ -35,6 +36,7 @@ public class ApprovalService {
     private final ApprovalRepository repository;
     private final AgentRepository agentRepository;
     private final WorkflowRepository workflowRepository;
+    private final ComponentRepository componentRepository;
     private final UserRepository userRepository;
     private final AuditService auditService;
     private final NotificationService notificationService;
@@ -42,12 +44,14 @@ public class ApprovalService {
     public ApprovalService(ApprovalRepository repository,
                            AgentRepository agentRepository,
                            WorkflowRepository workflowRepository,
+                           ComponentRepository componentRepository,
                            UserRepository userRepository,
                            AuditService auditService,
                            NotificationService notificationService) {
         this.repository = repository;
         this.agentRepository = agentRepository;
         this.workflowRepository = workflowRepository;
+        this.componentRepository = componentRepository;
         this.userRepository = userRepository;
         this.auditService = auditService;
         this.notificationService = notificationService;
@@ -149,7 +153,9 @@ public class ApprovalService {
         auditService.success("审批通过", entity.getTargetName(), "发布审批",
                 "版本 " + entity.getTargetVersion() + detailOf(opinion));
         notificationService.notify(entity.getApplicant(), "发布审批已通过",
-                "「" + entity.getTargetName() + "」版本 " + entity.getTargetVersion() + " 已通过审批，进入灰度",
+                "「" + entity.getTargetName() + "」版本 " + entity.getTargetVersion() + " 已通过审批，"
+                        + ("SKILL".equals(entity.getTargetType()) ? "技能已上架，可在技能广场使用"
+                        : "进入灰度"),
                 "审批", "APPROVAL", entity.getId());
         return toView(entity);
     }
@@ -169,7 +175,8 @@ public class ApprovalService {
                 "版本 " + entity.getTargetVersion() + detailOf(opinion));
         notificationService.notify(entity.getApplicant(), "发布审批被驳回",
                 "「" + entity.getTargetName() + "」版本 " + entity.getTargetVersion()
-                        + " 被驳回，原因：" + opinion,
+                        + " 被驳回" + ("SKILL".equals(entity.getTargetType()) ? "，技能已退回待上架" : "")
+                        + "，原因：" + opinion,
                 "审批", "APPROVAL", entity.getId());
         return toView(entity);
     }
@@ -219,7 +226,12 @@ public class ApprovalService {
         repository.save(entity);
     }
 
-    /** 同步对象状态：仅审批服务可推动待审核 → 灰度中 / 草稿 */
+    /**
+     * 同步对象状态：Agent / 工作流走灰度语义，技能走组件上架语义。
+     *
+     * <p>技能复用组件记录，审批通过即「已上架」、驳回退回「待上架」；
+     * 若沿用 Agent 的「灰度中」，技能会被卡在组件广场筛不到的中间态（T-M3-11）。</p>
+     */
     private void updateTargetStatus(ApprovalEntity approval, String status) {
         LocalDateTime now = LocalDateTime.now();
         if ("AGENT".equals(approval.getTargetType())) {
@@ -235,6 +247,16 @@ public class ApprovalService {
                 workflow.setStatus(status);
                 workflow.setUpdatedAt(now);
                 workflowRepository.save(workflow);
+            });
+            return;
+        }        // 技能上架审核（T-M3-11）：技能复用组件记录，审批通过即「已上架」，驳回退回「待上架」
+        // 组件没有「灰度中」这个语义状态，直接沿用旧逻辑会让技能卡在灰度中无法被检索到
+        if ("SKILL".equals(approval.getTargetType())) {
+            String targetStatus = "灰度中".equals(status) ? "已上架" : "待上架";
+            componentRepository.findById(approval.getTargetId()).ifPresent(component -> {
+                component.setStatus(targetStatus);
+                component.setUpdatedAt(now);
+                componentRepository.save(component);
             });
             return;
         }
