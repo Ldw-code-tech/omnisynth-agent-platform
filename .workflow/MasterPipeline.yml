@@ -6,7 +6,7 @@
 #
 # 触发：
 #   - 推送 main 分支：产出 latest + 当前 pom 版本号镜像
-#   - 推送 v* tag：产出对应版本镜像并同步通知测试服务器（可选）
+#   - 推送 v* tag：同样按 pom 版本号出镜像（Gitee Go 不提供 tag 名的内置参数）
 #   - 手动执行：Gitee 仓库 → 流水线 → 执行
 #
 # 版本号唯一事实来源：omnisynth-server/pom.xml（禁止在此写死版本别名）
@@ -16,11 +16,7 @@
 #   2. 设置 → 流水线 → 全局参数，添加以下参数（值按实际填写）：
 #        GHCR_USER       GHCR 用户名（如 Ldw-code-tech）
 #        GHCR_TOKEN      具有 write:packages 权限的 PAT
-#        DEPLOY_HOST      测试服务器地址，如 192.168.0.5（可选，不配则跳过部署）
-#        DEPLOY_USER      SSH 用户，如 deploy（可选）
-#        DEPLOY_SSH_KEY   SSH 私钥内容（可选）
-#   3. 因 Gitee Go 内置参数不含 Tag 名，发布版本镜像建议在流水线执行时
-#      通过全局参数覆盖 IMAGE_VERSION，或依赖 main 分支按 pom 版本出镜像。
+#   3. 发版流程：先改 pom.xml 版本号并提交，再打 tag 推送；流水线按 pom 版本出镜像
 # =============================================================================
 version: '1.0'
 
@@ -60,9 +56,10 @@ stages:
         name: resolve_version
         displayName: 从 pom.xml 解析版本号
         # 版本号写入 GITEE_PARAMS，供下游任务以 ${APP_VERSION} 引用
+        # 必须先跳过 <parent> 段，否则会取到 spring-boot-starter-parent 的版本号
         commands:
           - set -e
-          - APP_VERSION=$(grep -m1 '<version>' omnisynth-server/pom.xml | sed -E 's:.*<version>(.+)</version>.*:\1:' | tr -d '[:space:]')
+          - APP_VERSION=$(awk '/<\/parent>/{f=1} f && /<version>/{gsub(/.*<version>|<\/version>.*/,""); gsub(/[[:space:]]/,""); print; exit}' omnisynth-server/pom.xml)
           - if [ -z "$APP_VERSION" ]; then echo "未能从 pom.xml 解析版本号"; exit 1; fi
           - echo "解析到版本号：${APP_VERSION}"
           - echo 'APP_VERSION='${APP_VERSION} >> GITEE_PARAMS
