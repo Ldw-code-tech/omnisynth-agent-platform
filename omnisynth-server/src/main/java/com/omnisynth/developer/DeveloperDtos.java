@@ -15,15 +15,28 @@ public final class DeveloperDtos {
 
     public record AppView(String id, String name, String description, String owner,
                           String environment, String endpoint, String status, long calls,
-                          int keyCount, String createdAt, String updatedAt) {
+                          int keyCount, String createdAt, String updatedAt,
+                          /** 试用次数额度，0 表示不限制（T-M12-07） */
+                          int trialCalls,
+                          /** 试用 Token 额度，0 表示不限制（T-M12-07） */
+                          long trialTokens) {
     }
 
     public record AppRequest(
             @NotBlank @Size(max = 120) String name,
             @Size(max = 500) String description,
             @Size(max = 300) String endpoint,
-            @Size(max = 10) String environment
+            @Size(max = 10) String environment,
+            /** 试用次数额度（T-M12-07），0 表示不限制 */
+            Integer trialCalls,
+            /** 试用 Token 额度（T-M12-07），0 表示不限制 */
+            Long trialTokens
     ) {
+
+        /** 兼容旧调用：不带试用额度 */
+        public AppRequest(String name, String description, String endpoint, String environment) {
+            this(name, description, endpoint, environment, null, null);
+        }
     }
 
     /**
@@ -37,8 +50,18 @@ public final class DeveloperDtos {
             @Size(max = 10) String status,
             @Size(max = 500) String description,
             @Size(max = 300) String endpoint,
-            @Size(max = 10) String environment
+            @Size(max = 10) String environment,
+            /** 试用次数额度（T-M12-07），0 表示不限制 */
+            Integer trialCalls,
+            /** 试用 Token 额度（T-M12-07），0 表示不限制 */
+            Long trialTokens
     ) {
+
+        /** 兼容旧调用：不带试用额度 */
+        public AppUpdateRequest(String name, Long callQuota, String status, String description,
+                                String endpoint, String environment) {
+            this(name, callQuota, status, description, endpoint, environment, null, null);
+        }
     }
 
     public record KeyView(String id, String appId, String name, String prefix,

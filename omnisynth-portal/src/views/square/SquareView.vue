@@ -65,17 +65,21 @@
           </div>
         </div>
 
-        <!-- 用量排行（P2-G）：智能体按调用量、工作流按运行次数，与广场同口径 -->
+        <!-- 榜单（T-M12-03）：热度 / 新品 / 好评三榜切换，覆盖智能体、工作流与技能 -->
         <div class="rank-panel">
           <div class="rank-h">
-            <b>用量排行 TOP5</b>
-            <span class="small muted">{{ assetType === 'agent' ? '按调用量' : '按运行次数' }}</span>
+            <b>广场榜单 TOP5</b>
+            <a-radio-group v-model="rankType" type="button" size="mini" @change="loadRankings">
+              <a-radio value="hot">热度</a-radio>
+              <a-radio value="new">新品</a-radio>
+              <a-radio value="rating">好评</a-radio>
+            </a-radio-group>
           </div>
-          <div v-if="!rankingTop.length" class="small muted rank-empty">暂无排行数据</div>
-          <div v-for="item in rankingTop" :key="item.key" class="rank-row" @click="openRanking(item.id, item.type)">
+          <div v-if="!rankTop.length" class="small muted rank-empty">暂无排行数据</div>
+          <div v-for="item in rankTop" :key="item.subjectType + item.subjectId" class="rank-row" @click="openRanking(item)">
             <span class="rank-no" :class="item.rank <= 3 ? 'hot' : ''">{{ item.rank }}</span>
             <span class="rank-name">{{ item.name }}</span>
-            <span class="rank-val mono">{{ item.value.toLocaleString() }}</span>
+            <span class="rank-val mono">{{ rankValue(item) }}</span>
           </div>
         </div>
       </div>
@@ -101,6 +105,39 @@
               <a-radio value="hitl">人工确认</a-radio>
             </a-radio-group>
             <span class="small muted" style="margin-left: auto">共 {{ currentTotal }} 个结果</span>
+          </div>
+        </div>
+
+        <!-- 场景包专区（T-M12-04）：组合资产一键安装，不复制资产本体 -->
+        <div v-if="scenes.length" class="panel mt16 scene-zone">
+          <div class="panel-h">
+            <b>场景包专区</b>
+            <span class="small muted">智能体 + 工作流 + 技能组合，一键安装到工作台</span>
+          </div>
+          <div class="panel-b scene-grid">
+            <div v-for="s in scenes" :key="s.id" class="scene-card" :style="{ '--scene-color': s.coverColor }">
+              <div class="scene-top">
+                <b>{{ s.name }}</b>
+                <span class="chip" :class="s.status === '上架' ? 'success' : ''">{{ s.status }}</span>
+              </div>
+              <p class="desc">{{ s.description }}</p>
+              <div class="tags">
+                <span v-if="s.category" class="chip primary">{{ s.category }}</span>
+                <span class="chip">{{ s.items.length }} 个资产</span>
+                <span class="chip">已安装 {{ s.installs }}</span>
+              </div>
+              <div class="row between mt8">
+                <span class="small muted">{{ s.items.map(i => i.name).join(' · ') }}</span>
+                <a-button
+                  size="mini"
+                  type="primary"
+                  :status="s.installed ? 'success' : 'normal'"
+                  :disabled="s.installed || s.status !== '上架'"
+                  :loading="installing === s.id"
+                  @click="install(s.id)"
+                >{{ s.installed ? '已安装' : '一键安装' }}</a-button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -141,7 +178,13 @@
             <div class="card-foot">
               <span>调用 <b class="mono">{{ a.calls.toLocaleString() }}</b></span>
               <span>成功率 <b class="mono">{{ a.successRate }}%</b></span>
-              <span>满意度 <b class="mono">{{ a.satisfaction }}%</b></span>
+              <span v-if="ratingOf(a.id)" class="rating-mini">
+                <icon-star-fill style="color:#ffb400" />
+                <b class="mono">{{ ratingOf(a.id)!.average.toFixed(1) }}</b>
+                <span class="muted">({{ ratingOf(a.id)!.count }})</span>
+              </span>
+              <span v-else>满意度 <b class="mono">{{ a.satisfaction }}%</b></span>
+              <a-link @click.stop="cloneAgent(a.id)">复制</a-link>
               <a-link>详情 →</a-link>
             </div>
           </div>
@@ -203,6 +246,7 @@
               <span>运行 <b class="mono">{{ w.runs.toLocaleString() }}</b></span>
               <span>成功率 <b class="mono">{{ w.successRate }}%</b></span>
               <span>耗时 <b class="mono">{{ w.avgCostMs }}ms</b></span>
+              <a-link @click.stop="cloneWorkflow(w.id)">复制</a-link>
               <a-link>发起 / 详情 →</a-link>
             </div>
           </div>
@@ -276,7 +320,7 @@ import {
   IconApps, IconBranch, IconDown, IconInfoCircle, IconPlus, IconRight, IconRobot,
   IconSearch, IconStar, IconStarFill
 } from '@arco-design/web-vue/es/icon'
-import type { Agent, AgentForm, RankingItem, WorkflowCard } from '@/types'
+import type { Agent, AgentForm, RatingSummary, ScenePackageView, SquareRankItem, SquareRankType, WorkflowCard } from '@/types'
 import { api } from '@/api'
 import { runtime, runtimeAvailable } from '@/api/runtime'
 import { useUserStore } from '@/stores/user'
@@ -297,8 +341,15 @@ const viewMode = ref<'card' | 'list'>('card')
 const assetType = ref<'agent' | 'workflow'>('agent')
 /** 工作流广场数据：来自后端 /api/v1/workflow-square */
 const workflowCards = ref<WorkflowCard[]>([])
-/** 工作流用量排行 */
-const workflowRankings = ref<RankingItem[]>([])
+/** 广场榜单（T-M12-03）：热度 / 新品 / 好评，覆盖智能体、工作流与技能 */
+const rankType = ref<SquareRankType>('hot')
+const rankTop = ref<SquareRankItem[]>([])
+/** 智能体评分汇总：按资产 id 索引，卡片直接展示星级 */
+const ratingMap = ref<Record<string, RatingSummary>>({})
+/** 场景包列表（T-M12-04） */
+const scenes = ref<ScenePackageView[]>([])
+/** 正在安装的场景包 id */
+const installing = ref('')
 /** 工作流广场是否已加载，避免切换 tab 时重复请求 */
 const workflowLoaded = ref(false)
 /** 创建智能体弹窗可见性 */
@@ -389,17 +440,17 @@ const pagedWorkflows = computed(() =>
 const currentTotal = computed(() =>
   assetType.value === 'agent' ? filtered.value.length : filteredWorkflows.value.length)
 
-/** 排行 TOP5：工作流取后端榜单，智能体按 Mock 调用量排序 */
-const rankingTop = computed(() => {
-  if (assetType.value === 'workflow') {
-    return workflowRankings.value.slice(0, 5).map(r => ({
-      key: r.id, rank: r.rank, name: r.name, value: r.calls, id: r.id, type: 'workflow' as const
-    }))
-  }
-  return [...agents.value].sort((a, b) => b.calls - a.calls).slice(0, 5).map((a, i) => ({
-    key: a.id, rank: i + 1, name: a.name, value: a.calls, id: a.id, type: 'agent' as const
-  }))
-})
+/** 智能体评分：未加载到评分时不展示，避免出现 0 分误导 */
+function ratingOf(id: string) {
+  return ratingMap.value[id] || null
+}
+
+/** 榜单数值列：按当前榜单类型展示调用量 / 评分 / 安装量 */
+function rankValue(item: SquareRankItem) {
+  if (rankType.value === 'rating') return `${item.rating.toFixed(1)} 分`
+  if (rankType.value === 'new') return (item.updatedAt || '').slice(0, 10)
+  return item.calls.toLocaleString()
+}
 
 /** 任一筛选条件变化都回到第一页，避免停留在越界页码 */
 watch(() => [filter.kw, filter.domain, filter.group, filter.form, filter.priority, filter.scope], () => { page.value = 1 })
@@ -453,7 +504,7 @@ async function onAssetChange() {
   }
 }
 
-/** 加载工作流广场与排行；后端不可用时给出明确提示而不是白屏 */
+/** 加载工作流广场；后端不可用时给出明确提示而不是白屏 */
 async function loadWorkflows() {
   if (!(await runtimeAvailable())) {
     workflowLoaded.value = true
@@ -461,16 +512,7 @@ async function loadWorkflows() {
     return
   }
   try {
-    // 卡片与排行榜相互独立：排行榜失败时仍应展示工作流卡片，避免整块广场空白
-    const [cards, ranks] = await Promise.allSettled([
-      runtime.listWorkflowSquare({}),
-      runtime.rankings(5)
-    ])
-    if (cards.status === 'fulfilled') workflowCards.value = cards.value
-    if (ranks.status === 'fulfilled') workflowRankings.value = ranks.value
-    if (cards.status === 'rejected') {
-      Message.warning((cards.reason as Error)?.message || '工作流广场加载失败')
-    }
+    workflowCards.value = await runtime.listWorkflowSquare({})
   } catch (error) {
     Message.warning((error as Error).message || '工作流广场加载失败')
   } finally {
@@ -495,16 +537,84 @@ async function toggleWorkflowFav(id: string, subscribed: boolean) {
   }
 }
 
-/** 点击榜单条目跳转到对应资产 */
-function openRanking(id: string, type: 'agent' | 'workflow') {
-  if (type === 'workflow') goWorkflow(id)
-  else goDetail(id)
+/** 点击榜单条目跳转到对应资产：技能暂无详情页，仅提示 */
+function openRanking(item: SquareRankItem) {
+  if (item.subjectType === 'WORKFLOW') goWorkflow(item.subjectId)
+  else if (item.subjectType === 'AGENT') goDetail(item.subjectId)
+  else Message.info(`技能「${item.name}」请在技能广场查看`)
 }
 
-/** 首屏加载：并行拉取智能体与当前用户订阅 */
+/** 复制智能体为草稿（T-M12-05）：成功后进入工作台继续编排 */
+async function cloneAgent(id: string) {
+  if (!(await runtimeAvailable())) {
+    Message.info('一键复制依赖二期后端服务，启动 omnisynth-server 后可用')
+    return
+  }
+  try {
+    const result = await runtime.cloneSubject('AGENT', id)
+    Message.success(`已复制为草稿「${result.name}」，${result.credit}`)
+    router.push(`/create/workbench/${result.id}`)
+  } catch (error) {
+    Message.error((error as Error).message || '复制失败')
+  }
+}
+
+/** 复制工作流为草稿：复制后进入创建中心继续编排 */
+async function cloneWorkflow(id: string) {
+  if (!(await runtimeAvailable())) {
+    Message.info('一键复制依赖二期后端服务，启动 omnisynth-server 后可用')
+    return
+  }
+  try {
+    const result = await runtime.cloneSubject('WORKFLOW', id)
+    Message.success(`已复制为草稿「${result.name}」，${result.credit}`)
+    router.push(`/create/workflows/${result.id}`)
+  } catch (error) {
+    Message.error((error as Error).message || '复制失败')
+  }
+}
+
+/** 加载榜单：切换榜单类型时重新拉取 */
+async function loadRankings() {
+  if (!(await runtimeAvailable())) return
+  try {
+    rankTop.value = await runtime.squareRankings(rankType.value, 5)
+  } catch {
+    rankTop.value = []
+  }
+}
+
+/** 加载场景包与智能体评分：失败时静默降级，不影响主列表 */
+async function loadSquareExtras() {
+  if (!(await runtimeAvailable())) return
+  const [sceneResult, ratingResult] = await Promise.allSettled([
+    runtime.listScenes(),
+    runtime.ratingMap('AGENT')
+  ])
+  if (sceneResult.status === 'fulfilled') scenes.value = sceneResult.value
+  if (ratingResult.status === 'fulfilled') ratingMap.value = ratingResult.value
+}
+
+/** 安装场景包：安装后刷新列表，展示已安装态 */
+async function install(id: string) {
+  installing.value = id
+  try {
+    const result = await runtime.installScene(id)
+    Message.success(result.message)
+    scenes.value = await runtime.listScenes()
+  } catch (error) {
+    Message.error((error as Error).message || '安装失败')
+  } finally {
+    installing.value = ''
+  }
+}
+
+/** 首屏加载：并行拉取智能体、订阅、榜单、场景包与评分 */
 onMounted(async () => {
   agents.value = await api.listAgents()
   favorites.value = await api.favorites()
+  void loadRankings()
+  void loadSquareExtras()
 })
 </script>
 
@@ -560,7 +670,21 @@ onMounted(async () => {
 }
 .rank-no.hot { background: var(--brand-bg); color: var(--brand); font-weight: 600; }
 .rank-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rank-val { color: var(--ink-3); font-size: 11px; }
+.rank-val { color: var(--ink-3); font-size: 11px; white-space: nowrap; }
 
-@media (max-width: 1200px) { .cards { grid-template-columns: 1fr; } }
+/* 场景包专区（T-M12-04）：卡片左侧色条区分场景，网格自适应 */
+.scene-zone { overflow: hidden; }
+.scene-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.scene-card {
+  border: 1px solid var(--line-2); border-left: 3px solid var(--scene-color, var(--brand));
+  border-radius: 9px; padding: 12px 14px; background: var(--panel-bg);
+}
+.scene-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.scene-card .desc { min-height: 0; margin: 8px 0; }
+
+/* 卡片评分（T-M12-03）：用星级替满意度时保持同字号基线 */
+.rating-mini { display: inline-flex; align-items: center; gap: 3px; }
+.rating-mini :deep(svg) { width: 12px; height: 12px; }
+
+@media (max-width: 1200px) { .cards { grid-template-columns: 1fr; } .scene-grid { grid-template-columns: 1fr; } }
 </style>

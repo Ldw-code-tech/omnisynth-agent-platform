@@ -34,6 +34,9 @@
         <a-button v-else @click="toggleSubscribe">
           <template #icon><icon-star /></template>订阅
         </a-button>
+        <a-button :loading="cloning" @click="cloneIt">
+          <template #icon><icon-copy /></template>复制为草稿
+        </a-button>
       </div>
     </div>
 
@@ -81,6 +84,17 @@
               <span class="small muted">{{ v.savedAt }} · {{ v.operator }}</span>
               <span class="small muted">{{ v.note }}</span>
             </div>
+          </div>
+        </div>
+
+        <!-- 评价（T-M12-02）：工作流与智能体共用同一套评分评论能力 -->
+        <div class="panel mt16">
+          <div class="panel-b">
+            <RatingCommentPanel
+              subject-type="WORKFLOW"
+              :subject-id="detail.card.id"
+              :is-owner="detail.card.owner === user.name"
+            />
           </div>
         </div>
       </div>
@@ -172,13 +186,16 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import {
-  IconExclamationCircle, IconLeft, IconPlayArrow, IconStar, IconStarFill, IconThunderbolt
+  IconCopy, IconExclamationCircle, IconLeft, IconPlayArrow, IconStar, IconStarFill, IconThunderbolt
 } from '@arco-design/web-vue/es/icon'
 import type { ExecutionStatus, ExecutionView, FlowNodeKind, NodeRunStatus, WorkflowDetail } from '@/types'
 import { openExecutionStream, runtime, runtimeAvailable } from '@/api/runtime'
+import { useUserStore } from '@/stores/user'
+import RatingCommentPanel from '@/components/square/RatingCommentPanel.vue'
 
 const route = useRoute()
 const router = useRouter()
+const user = useUserStore()
 
 const loading = ref(true)
 const detail = ref<WorkflowDetail | null>(null)
@@ -240,6 +257,22 @@ async function toggleSubscribe() {
     Message.success(result.subscribed ? '已订阅，动态将推送提醒' : '已取消订阅')
   } catch (error) {
     Message.error((error as Error).message || '订阅操作失败')
+  }
+}
+
+/** 一键复制（T-M12-05）：复制为草稿并进入创建中心继续编排 */
+const cloning = ref(false)
+async function cloneIt() {
+  if (!detail.value) return
+  cloning.value = true
+  try {
+    const result = await runtime.cloneSubject('WORKFLOW', detail.value.card.id)
+    Message.success(`已复制为草稿「${result.name}」，${result.credit}`)
+    router.push(`/create/workflows/${result.id}`)
+  } catch (error) {
+    Message.error((error as Error).message || '复制失败')
+  } finally {
+    cloning.value = false
   }
 }
 

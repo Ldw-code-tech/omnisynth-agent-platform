@@ -41,12 +41,14 @@ public class WorkflowService {
     private final ApprovalService approvalService;
     private final com.omnisynth.common.TenantScope tenantScope;
     private final com.omnisynth.dispatch.WorkflowScheduleSyncService scheduleTaskService;
+    private final com.omnisynth.square.SubscriptionService subscriptionService;
 
     public WorkflowService(WorkflowRepository workflowRepository, WorkflowDslService dslService,
                            AuditService auditService, ObjectMapper objectMapper,
                            ApprovalService approvalService,
                            com.omnisynth.common.TenantScope tenantScope,
-                           com.omnisynth.dispatch.WorkflowScheduleSyncService scheduleTaskService) {
+                           com.omnisynth.dispatch.WorkflowScheduleSyncService scheduleTaskService,
+                           com.omnisynth.square.SubscriptionService subscriptionService) {
         this.workflowRepository = workflowRepository;
         this.dslService = dslService;
         this.auditService = auditService;
@@ -54,6 +56,7 @@ public class WorkflowService {
         this.approvalService = approvalService;
         this.tenantScope = tenantScope;
         this.scheduleTaskService = scheduleTaskService;
+        this.subscriptionService = subscriptionService;
     }
 
     /** 按条件检索工作流（广场、列表共用） */
@@ -246,6 +249,9 @@ public class WorkflowService {
         entity.setUpdatedAt(LocalDateTime.now());
         workflowRepository.save(entity);
         auditService.success("发布工作流", entity.getName(), "工作流", "状态变更为 已上线");
+        // 订阅推送（T-M12-06）：上线即通知订阅者
+        subscriptionService.notifySubscribers("WORKFLOW", id,
+                "你订阅的工作流已上线", "「" + entity.getName() + "」已正式上线，可直接使用");
         return toCard(entity);
     }
 

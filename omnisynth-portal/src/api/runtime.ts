@@ -5,12 +5,14 @@
  * 调用方通过 runtimeAvailable() 判断后端连通性，不可用时展示空态或操作提示，不伪造数据。
  */
 import type {
-  ChunkPreviewResult, ExecutionReplayView, ExecutionView, FlowEdge, FlowNode, HitlView, KnowledgeBase,
+  ChunkPreviewResult, CloneResult, CommentPage, CommentView, ExecutionReplayView, ExecutionView, FlowEdge,
+  FlowNode, HitlView, KnowledgeBase,
   KnowledgeDocView, KnowledgeMigrateResult, KnowledgeParseJob, KnowledgeRetrieveResult, KnowledgeSource,
   KnowledgeSourceItem, KnowledgeStats, VectorBackendStatus,
   McpHealthResult, McpInvokeResult, McpService, McpStats, McpToolView,
   CustomModelPayload, ModelChatResult, ModelConnectionResult, ModelItem, ModelPingResult, ModelStats,
-  RankingItem, RuntimeLoginResult, WorkflowCard, WorkflowDetail
+  RankingItem, RatingRequest, RatingSummary, RuntimeLoginResult, SceneInstallResult, ScenePackageRequest,
+  ScenePackageView, SquareRankItem, SquareRankType, SquareSubjectType, TrialQuota, WorkflowCard, WorkflowDetail
 } from '@/types'
 import { request, sseUrl } from './http'
 
@@ -141,6 +143,115 @@ export const runtime = {
   /** 用量排行 */
   rankings(limit = 10) {
     return request<RankingItem[]>(`/v1/workflow-square/rankings?limit=${limit}`)
+  },
+
+  /* ============ M12 广场运营 ============ */
+
+  /** 工作流用量排行（旧口径）：保留给既有调用方，新代码请用 squareRankings */
+  rankings(limit = 10) {
+    return request<RankingItem[]>(`/v1/workflow-square/rankings?limit=${limit}`)
+  },
+
+  /** 提交评分：同用户重复提交按更新处理，返回最新汇总 */
+  rateSubject(body: RatingRequest) {
+    return request<RatingSummary>('/v1/square/ratings', { method: 'POST', body })
+  },
+
+  /** 单个资产评分汇总 */
+  getRating(subjectType: SquareSubjectType, subjectId: string) {
+    return request<RatingSummary>(
+      `/v1/square/ratings/${subjectType}/${encodeURIComponent(subjectId)}`)
+  },
+
+  /** 批量评分汇总：卡片列表一次取全，避免逐卡片请求 */
+  ratingMap(subjectType: SquareSubjectType) {
+    return request<Record<string, RatingSummary>>(`/v1/square/ratings?subjectType=${subjectType}`)
+  },
+
+  /** 评论列表（两级树） */
+  listComments(subjectType: SquareSubjectType, subjectId: string) {
+    return request<CommentPage>(
+      `/v1/square/comments/${subjectType}/${encodeURIComponent(subjectId)}`)
+  },
+
+  /** 发表评论或回复 */
+  addComment(body: { subjectType: SquareSubjectType; subjectId: string; parentId?: string; content: string }) {
+    return request<CommentView>('/v1/square/comments', { method: 'POST', body })
+  },
+
+  /** 开发者官方回复 */
+  replyComment(commentId: string, content: string) {
+    return request<CommentView>(`/v1/square/comments/${encodeURIComponent(commentId)}/reply`, {
+      method: 'POST', body: { content }
+    })
+  },
+
+  /** 隐藏评论：仅资产开发者或管理员 */
+  hideComment(commentId: string) {
+    return request<void>(`/v1/square/comments/${encodeURIComponent(commentId)}`, { method: 'DELETE' })
+  },
+
+  /** 广场榜单：hot 热度 / new 新品 / rating 好评 */
+  squareRankings(type: SquareRankType = 'hot', limit = 10) {
+    return request<SquareRankItem[]>(`/v1/square/rankings?type=${type}&limit=${limit}`)
+  },
+
+  /** 场景包广场 */
+  listScenes(params: { category?: string; includeOffline?: boolean } = {}) {
+    const search = new URLSearchParams()
+    if (params.category) search.set('category', params.category)
+    if (params.includeOffline) search.set('includeOffline', 'true')
+    const query = search.toString()
+    return request<ScenePackageView[]>(`/v1/square/scenes${query ? `?${query}` : ''}`)
+  },
+
+  /** 新建场景包 */
+  createScene(body: ScenePackageRequest) {
+    return request<ScenePackageView>('/v1/square/scenes', { method: 'POST', body })
+  },
+
+  /** 更新场景包 */
+  updateScene(id: string, body: ScenePackageRequest) {
+    return request<ScenePackageView>(`/v1/square/scenes/${encodeURIComponent(id)}`, { method: 'PUT', body })
+  },
+
+  /** 场景包上架 / 下架 */
+  changeSceneStatus(id: string, status: string) {
+    return request<ScenePackageView>(`/v1/square/scenes/${encodeURIComponent(id)}/status`, {
+      method: 'POST', body: { status }
+    })
+  },
+
+  /** 删除场景包（需先下架） */
+  deleteScene(id: string) {
+    return request<void>(`/v1/square/scenes/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
+  /** 一键安装场景包 */
+  installScene(id: string) {
+    return request<SceneInstallResult>(`/v1/square/scenes/${encodeURIComponent(id)}/install`, { method: 'POST' })
+  },
+
+  /** 一键复制为草稿 */
+  cloneSubject(subjectType: SquareSubjectType, subjectId: string) {
+    return request<CloneResult>(`/v1/square/clone/${subjectType}/${encodeURIComponent(subjectId)}`, {
+      method: 'POST'
+    })
+  },
+
+  /** 查询试用额度 */
+  trialQuota(subjectType: SquareSubjectType, subjectId: string, appId?: string) {
+    const query = appId ? `?appId=${encodeURIComponent(appId)}` : ''
+    return request<TrialQuota>(`/v1/square/trials/${subjectType}/${encodeURIComponent(subjectId)}${query}`)
+  },
+
+  /** 消耗一次试用额度，超额时后端返回 409 */
+  consumeTrial(subjectType: SquareSubjectType, subjectId: string, tokens = 0, appId?: string) {
+    const search = new URLSearchParams({ tokens: String(tokens) })
+    if (appId) search.set('appId', appId)
+    return request<TrialQuota>(
+      `/v1/square/trials/${subjectType}/${encodeURIComponent(subjectId)}/consume?${search.toString()}`,
+      { method: 'POST' })
   },
 
   /** 我的草稿 */

@@ -23,9 +23,12 @@ public class SubscriptionService {
     public static final String TYPE_AGENT = "AGENT";
 
     private final SubscriptionRepository repository;
+    private final com.omnisynth.notification.NotificationService notificationService;
 
-    public SubscriptionService(SubscriptionRepository repository) {
+    public SubscriptionService(SubscriptionRepository repository,
+                               com.omnisynth.notification.NotificationService notificationService) {
         this.repository = repository;
+        this.notificationService = notificationService;
     }
 
     /** 当前用户在某类资产上的订阅 ID 集合 */
@@ -64,5 +67,28 @@ public class SubscriptionService {
     @Transactional(readOnly = true)
     public List<SubscriptionEntity> mySubscriptions(String targetType) {
         return repository.findByOwnerAndTargetType(ActorContext.get(), targetType);
+    }
+
+    /**
+     * 向某个资产的订阅者推送通知（T-M12-06）。
+     *
+     * <p>订阅对象状态变化（上架、更新）时 100% 触发；推送者本人跳过，
+     * 避免开发者自己操作后收到自己的通知。</p>
+     *
+     * @return 实际推送人数，便于调用方写审计与前端回显
+     */
+    @Transactional
+    public int notifySubscribers(String targetType, String targetId, String title, String content) {
+        String actor = ActorContext.get();
+        int sent = 0;
+        for (SubscriptionEntity subscription : repository.findByTargetTypeAndTargetId(targetType, targetId)) {
+            if (subscription.getOwner() == null || subscription.getOwner().equals(actor)) {
+                continue;
+            }
+            notificationService.notify(subscription.getOwner(), title, content,
+                    "广场", targetType, targetId);
+            sent++;
+        }
+        return sent;
     }
 }

@@ -68,6 +68,9 @@
           <a-button :disabled="!bindable" @click="startTask">
             <template #icon><icon-command /></template>以此智能体发起任务
           </a-button>
+          <a-button :loading="cloning" @click="cloneIt">
+            <template #icon><icon-copy /></template>复制为草稿
+          </a-button>
           <a-button type="primary" @click="focusTrial">
             <template #icon><icon-play-arrow /></template>在线试用
           </a-button>
@@ -193,6 +196,18 @@
                 </a-timeline>
               </div>
             </a-tab-pane>
+
+            <!-- 评价（T-M12-02）：评分汇总 + 打星 + 两级评论，开发者可官方回复 -->
+            <a-tab-pane key="reviews" title="评价">
+              <div class="tab-body">
+                <RatingCommentPanel
+                  v-if="agent"
+                  subject-type="AGENT"
+                  :subject-id="agent.id"
+                  :is-owner="agent.owner === user.name"
+                />
+              </div>
+            </a-tab-pane>
           </a-tabs>
         </div>
 
@@ -207,10 +222,22 @@
             </div>
             <div class="panel-b">
               <div class="small muted mb8">试用会创建真实会话，回答、思考过程与引用来源均由模型路由真实返回。</div>
+              <!-- 试用额度（T-M12-07）：额度来自资产责任人配置的开发者应用，0 表示不限 -->
+              <div v-if="trial" class="quota-box">
+                <div class="row between small">
+                  <span>试用次数</span>
+                  <b class="mono">{{ quotaText(trial.usedCalls, trial.limitCalls) }}</b>
+                </div>
+                <div class="row between small mt4">
+                  <span>Token 用量</span>
+                  <b class="mono">{{ quotaText(trial.usedTokens, trial.limitTokens) }}</b>
+                </div>
+                <div v-if="trial.exhausted" class="small danger-text mt4">额度已用尽，请联系资产责任人扩容</div>
+              </div>
               <div class="trial-hint">
                 支持多轮对话、思考过程展开、引用来源查看与回答反馈，试用记录自动保存到「我的工作」。
               </div>
-              <a-button type="primary" long class="mt8" @click="openTrial">
+              <a-button type="primary" long class="mt8" :disabled="!!trial?.exhausted" @click="openTrial">
                 <template #icon><icon-send /></template>开始试用
               </a-button>
             </div>
@@ -282,13 +309,15 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import {
-  IconArrowLeft, IconCheckCircle, IconCommand, IconExperiment, IconLock, IconMessage,
+  IconArrowLeft, IconCheckCircle, IconCommand, IconCopy, IconExperiment, IconLock, IconMessage,
   IconPlayArrow, IconRobot, IconSafe, IconSend, IconSettings, IconStar, IconStarFill, IconUser
 } from '@arco-design/web-vue/es/icon'
-import type { Agent, AgentForm } from '@/types'
+import type { Agent, AgentForm, TrialQuota } from '@/types'
 import { api } from '@/api'
+import { runtime, runtimeAvailable } from '@/api/runtime'
 import { useUserStore } from '@/stores/user'
 import AgentChatPanel from '@/components/ai-chat/AgentChatPanel.vue'
+import RatingCommentPanel from '@/components/square/RatingCommentPanel.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -317,6 +346,27 @@ function startTask() {
   const a = agent.value
   if (!a || !bindable.value) return
   router.push({ path: '/tasks', query: { agentId: a.id } })
+}
+
+/** 一键复制（T-M12-05）：后端生成带原署名的草稿，复制后直接进入工作台继续编排 */
+const cloning = ref(false)
+async function cloneIt() {
+  const a = agent.value
+  if (!a) return
+  if (!(await runtimeAvailable())) {
+    Message.info('一键复制依赖二期后端服务，启动 omnisynth-server 后可用')
+    return
+  }
+  cloning.value = true
+  try {
+    const result = await runtime.cloneSubject('AGENT', a.id)
+    Message.success(`已复制为草稿「${result.name}」，${result.credit}`)
+    router.push(`/create/workbench/${result.id}`)
+  } catch (error) {
+    Message.error((error as Error).message || '复制失败')
+  } finally {
+    cloning.value = false
+  }
 }
 
 /** 右侧试用卡片根节点：用于「在线试用」按钮滚动定位与聚焦 */
@@ -410,6 +460,14 @@ function focusTrial() {
   openTrial()
 }
 
+/** 试用额度：加载详情时一并查询，exhausted 时禁用试用入口 */
+const trial = ref<TrialQuota | null>(null)
+
+/** 额度文案：limit 为 0 表示不限量 */
+function quotaText(used: number, limit: number) {
+  return limit > 0 ? `${used} / ${limit}` : `${used} / 不限`
+}
+
 /** 打开始用抽屉：未上线智能体仅提示，避免产生无效会话 */
 function openTrial() {
   if (!agent.value) return
@@ -417,11 +475,14 @@ function openTrial() {
     Message.warning('该智能体尚未上线，暂不支持试用')
     return
   }
+  if (trial.value?.exhausted) {
+    Message.warning('试用额度已用尽，请联系资产责任人扩容')
+    return
+  }
   trialVisible.value = true
 }
 
-/** 工作流详情属于创建中心，无权限角色仅提示，避免被路由守卫弹回首页 */
-function goWorkflow() {
+/** 工作流详情属于创建中心，无权限角色仅提示，避免被路由守卫弹回首页 */function goWorkflow() {
   const wfId = agent.value?.workflowId
   if (!wfId) return
   if (!user.canAccess('create')) {
@@ -438,6 +499,14 @@ async function load() {
   agent.value = (await api.getAgent(id)) || null
   favorites.value = await api.favorites()
   loading.value = false
+  // 额度查询失败不阻塞详情：仅不展示额度卡片
+  if (agent.value && await runtimeAvailable()) {
+    try {
+      trial.value = await runtime.trialQuota('AGENT', agent.value.id)
+    } catch {
+      trial.value = null
+    }
+  }
 }
 
 /** 进入页面即加载详情 */
@@ -526,6 +595,7 @@ onMounted(load)
   border-radius: 12px;
 }
 .trial-hint { font-size: 12px; color: #86909c; line-height: 1.7; }
+.quota-box { padding: 8px 10px; margin-bottom: 8px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--fill-1); }
 .trial-panel { overflow: hidden; }
 .side-sub-h { border-top: 1px solid var(--line-2); }
 .side-info { padding: 10px 16px 14px; }

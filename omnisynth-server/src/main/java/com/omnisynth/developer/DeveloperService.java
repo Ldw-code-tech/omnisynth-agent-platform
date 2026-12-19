@@ -76,6 +76,8 @@ public class DeveloperService {
         entity.setEnvironment(normalizeEnvironment(request.environment()));
         entity.setEndpoint(normalizeEndpoint(request.endpoint()));
         entity.setStatus("开发中");
+        entity.setTrialCalls(request.trialCalls() == null ? 0 : Math.max(0, request.trialCalls()));
+        entity.setTrialTokens(request.trialTokens() == null ? 0 : Math.max(0, request.trialTokens()));
         entity.setTenantId("t-1");
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
@@ -102,6 +104,12 @@ public class DeveloperService {
         }
         if (request.callQuota() != null) {
             entity.setCallQuota(Math.max(0, request.callQuota()));
+        }
+        if (request.trialCalls() != null) {
+            entity.setTrialCalls(Math.max(0, request.trialCalls()));
+        }
+        if (request.trialTokens() != null) {
+            entity.setTrialTokens(Math.max(0, request.trialTokens()));
         }
         if (request.status() != null && !request.status().isBlank()) {
             applyStatusTransition(entity, request.status().trim());
@@ -510,7 +518,8 @@ public class DeveloperService {
                 entity.getOwner(), entity.getEnvironment(), entity.getEndpoint(), entity.getStatus(),
                 entity.getCalls(), keys,
                 entity.getCreatedAt() == null ? "" : entity.getCreatedAt().format(TIME_FMT),
-                entity.getUpdatedAt() == null ? "" : entity.getUpdatedAt().format(TIME_FMT));
+                entity.getUpdatedAt() == null ? "" : entity.getUpdatedAt().format(TIME_FMT),
+                entity.getTrialCalls(), entity.getTrialTokens());
     }
 
     private DeveloperDtos.KeyView toKeyView(AppKeyEntity entity) {

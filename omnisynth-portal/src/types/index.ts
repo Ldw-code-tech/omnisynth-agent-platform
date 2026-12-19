@@ -977,6 +977,132 @@ export interface RankingItem {
   avgCostMs: number
 }
 
+/* ================================================================
+ * 二期 M12 广场运营（评分 / 评论 / 榜单 / 场景包 / 一键复制 / 试用额度）
+ * ----------------------------------------------------------------
+ * 统一用 subjectType + subjectId 定位智能体 / 工作流 / 技能，字段与 SquareDtos 对齐。
+ * ================================================================ */
+
+/** 广场资产类型：与后端 SquareDtos 常量一致 */
+export type SquareSubjectType = 'AGENT' | 'WORKFLOW' | 'SKILL'
+
+/** 评分汇总：卡片与详情共用同一口径 */
+export interface RatingSummary {
+  subjectType: string
+  subjectId: string
+  average: number
+  count: number
+  /** 当前用户已打分，0 表示未打分 */
+  myScore: number
+  topTags: string[]
+}
+
+/** 评分提交体：标签用英文逗号分隔 */
+export interface RatingRequest {
+  subjectType: SquareSubjectType
+  subjectId: string
+  score: number
+  tags?: string
+}
+
+/** 单条评论：两级树，replies 为开发者回复与用户回复 */
+export interface CommentView {
+  id: string
+  subjectType: string
+  subjectId: string
+  parentId: string
+  owner: string
+  role: string
+  content: string
+  replyTo: string
+  status: string
+  createdAt: string
+  replies: CommentView[]
+}
+
+/** 评论分页：后端一次返回全量树 + 总数 */
+export interface CommentPage {
+  items: CommentView[]
+  total: number
+}
+
+/** 榜单类型：热度 / 新品 / 好评 */
+export type SquareRankType = 'hot' | 'new' | 'rating'
+
+/** 榜单条目：三榜共用 */
+export interface SquareRankItem {
+  rank: number
+  type: string
+  subjectType: SquareSubjectType
+  subjectId: string
+  name: string
+  domain: string
+  owner: string
+  calls: number
+  rating: number
+  ratingCount: number
+  installs: number
+  updatedAt: string
+}
+
+/** 场景包内的单个资产引用 */
+export interface SceneItem {
+  type: string
+  id: string
+  name: string
+}
+
+/** 场景包视图 */
+export interface ScenePackageView {
+  id: string
+  name: string
+  description: string
+  category: string
+  coverColor: string
+  items: SceneItem[]
+  installs: number
+  status: string
+  owner: string
+  installed: boolean
+  updatedAt: string
+}
+
+/** 场景包新建 / 更新请求体 */
+export interface ScenePackageRequest {
+  name: string
+  description?: string
+  category?: string
+  coverColor?: string
+  items: { type: string; id: string }[]
+}
+
+/** 场景包安装结果 */
+export interface SceneInstallResult {
+  packageId: string
+  installed: number
+  skipped: number
+  message: string
+}
+
+/** 一键复制结果：credit 为原作者的署名文案 */
+export interface CloneResult {
+  subjectType: string
+  id: string
+  name: string
+  credit: string
+}
+
+/** 试用额度：limit 为 0 表示不限 */
+export interface TrialQuota {
+  subjectType: string
+  subjectId: string
+  limitCalls: number
+  usedCalls: number
+  limitTokens: number
+  usedTokens: number
+  exhausted: boolean
+}
+
 /** 后端登录结果 */
 export interface RuntimeLoginResult {
   token: string

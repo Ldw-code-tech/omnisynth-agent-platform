@@ -48,6 +48,14 @@ public class DevAppEntity {
     /** 应用调用配额，0 表示不限 */
     private long callQuota;
 
+    /** 试用次数额度（T-M12-07），0 表示不限制 */
+    @Column(name = "trial_calls")
+    private int trialCalls;
+
+    /** 试用 Token 额度（T-M12-07），0 表示不限制 */
+    @Column(name = "trial_tokens")
+    private long trialTokens;
+
     @Column(length = 40)
     private String tenantId = "t-1";
 

@@ -39,17 +39,20 @@ public class AgentService {
     private final ObjectMapper objectMapper;
     private final ApprovalService approvalService;
     private final com.omnisynth.common.TenantScope tenantScope;
+    private final com.omnisynth.square.SubscriptionService subscriptionService;
 
     public AgentService(AgentRepository agentRepository, AgentFavoriteRepository favoriteRepository,
                         AuditService auditService, ObjectMapper objectMapper,
                         ApprovalService approvalService,
-                        com.omnisynth.common.TenantScope tenantScope) {
+                        com.omnisynth.common.TenantScope tenantScope,
+                        com.omnisynth.square.SubscriptionService subscriptionService) {
         this.agentRepository = agentRepository;
         this.favoriteRepository = favoriteRepository;
         this.auditService = auditService;
         this.objectMapper = objectMapper;
         this.approvalService = approvalService;
         this.tenantScope = tenantScope;
+        this.subscriptionService = subscriptionService;
     }
 
     /* ============================================================
@@ -200,6 +203,9 @@ public class AgentService {
         entity.setUpdatedAt(LocalDateTime.now());
         agentRepository.save(entity);
         auditService.success("正式上线", entity.getName(), "智能体", "状态变更为 已上线");
+        // 订阅推送（T-M12-06）：上架后主动通知订阅者，开发者本人跳过
+        subscriptionService.notifySubscribers(com.omnisynth.square.SubscriptionService.TYPE_AGENT, id,
+                "你订阅的智能体已上线", "「" + entity.getName() + "」已正式上线，可直接使用");
         return toView(entity, favoriteRepository.existsByOwnerAndAgentId(ActorContext.get(), id));
     }
 
