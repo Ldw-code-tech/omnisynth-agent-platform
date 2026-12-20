@@ -1098,6 +1098,61 @@ export interface SsoLoginLog {
   updatedAt: string
 }
 
+/* ============ M4 记忆系统 ============ */
+
+/** 记忆版本：一套独立的记忆源，同一时刻只有一套生效 */
+export interface MemoryVersion {
+  id: string
+  name: string
+  description: string
+  active: boolean
+  builtin: boolean
+  itemCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+/** 单条记忆：category 决定注入到提示词的哪个分组 */
+export interface MemoryItem {
+  id: string
+  versionId: string
+  category: string
+  content: string
+  status: string
+  importance: number
+  enabled: boolean
+  stale: boolean
+  source: string
+  sourceRef: string
+  sourceLabel: string
+  hitCount: number
+  lastHitAt: string
+  keywords: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** 记忆总览：条数分布 + 当前生效的抽取/遗忘口径 */
+export interface MemoryStats {
+  total: number
+  active: number
+  pending: number
+  stale: number
+  maxItems: number
+  enabled: boolean
+  autoCapture: boolean
+  requireConfirm: boolean
+  decayDays: number
+}
+
+/** 抽取候选：只做回显，落库需用户确认 */
+export interface MemoryCandidate {
+  category: string
+  content: string
+  importance: number
+  reason: string
+}
+
 export const api = {
   /* ============ 认证与用户 ============ */
   /** 读取当前登录人的最新资料：用于旧本地缓存补全新增字段（如手机号） */
@@ -1689,10 +1744,89 @@ export const api = {
     return this.listKnowledge()
   },
 
+  /* ============ M4 记忆系统 ============ */
+  async memoryStats(): Promise<MemoryStats> {
+    return request<MemoryStats>('/v1/memory/stats')
+  },
+
+  async listMemoryVersions(): Promise<MemoryVersion[]> {
+    return request<MemoryVersion[]>('/v1/memory/versions')
+  },
+
+  async createMemoryVersion(payload: { name: string; description?: string }): Promise<MemoryVersion> {
+    return request<MemoryVersion>('/v1/memory/versions', { method: 'POST', body: payload })
+  },
+
+  async updateMemoryVersion(id: string, payload: { name: string; description?: string }): Promise<MemoryVersion> {
+    return request<MemoryVersion>(`/v1/memory/versions/${encodeURIComponent(id)}`, { method: 'PUT', body: payload })
+  },
+
+  async activateMemoryVersion(id: string): Promise<MemoryVersion> {
+    return request<MemoryVersion>(`/v1/memory/versions/${encodeURIComponent(id)}/activate`, { method: 'POST' })
+  },
+
+  async deleteMemoryVersion(id: string): Promise<void> {
+    await request(`/v1/memory/versions/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
+  async listMemoryItems(query: { versionId?: string; status?: string; keyword?: string } = {}): Promise<MemoryItem[]> {
+    const search = new URLSearchParams()
+    if (query.versionId) search.set('versionId', query.versionId)
+    if (query.status) search.set('status', query.status)
+    if (query.keyword) search.set('keyword', query.keyword)
+    const suffix = search.toString() ? `?${search.toString()}` : ''
+    return request<MemoryItem[]>(`/v1/memory/items${suffix}`)
+  },
+
+  async createMemoryItem(payload: {
+    versionId: string
+    category: string
+    content: string
+    importance?: number
+  }): Promise<MemoryItem> {
+    return request<MemoryItem>('/v1/memory/items', { method: 'POST', body: payload })
+  },
+
+  async updateMemoryItem(id: string, payload: {
+    category?: string
+    content?: string
+    importance?: number
+    enabled?: boolean
+  }): Promise<MemoryItem> {
+    return request<MemoryItem>(`/v1/memory/items/${encodeURIComponent(id)}`, { method: 'PUT', body: payload })
+  },
+
+  async deleteMemoryItem(id: string): Promise<void> {
+    await request(`/v1/memory/items/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
+  async memoryCategories(): Promise<string[]> {
+    return request<string[]>('/v1/memory/categories')
+  },
+
+  /** 待确认记忆批量采纳（accept=false 即忽略并删除） */
+  async batchConfirmMemory(ids: string[], accept: boolean): Promise<{ changed: number }> {
+    return request<{ changed: number }>('/v1/memory/pending/batch', { method: 'POST', body: { ids, accept } })
+  },
+
+  /** 从一段文本即时抽取候选（不落库），用于「从这句话记住」入口 */
+  async extractMemory(text: string): Promise<{ candidates: MemoryCandidate[] }> {
+    return request<{ candidates: MemoryCandidate[] }>('/v1/memory/extract', { method: 'POST', body: { text } })
+  },
+
+  /** 扫描可遗忘记忆：只标记 stale，不删除 */
+  async scanMemoryStale(): Promise<{ marked: number }> {
+    return request<{ marked: number }>('/v1/memory/forget/scan', { method: 'POST' })
+  },
+
+  /** 清理已标记的记忆 */
+  async purgeMemoryStale(): Promise<{ removed: number }> {
+    return request<{ removed: number }>('/v1/memory/forget/purge', { method: 'POST' })
+  },
+
   async listModels(): Promise<ModelItem[]> {
     return request<ModelItem[]>('/v1/models')
   },
-
   async toggleModel(id: string): Promise<ModelItem[]> {
     await request(`/v1/models/${encodeURIComponent(id)}/toggle`, { method: 'POST' })
     return this.listModels()

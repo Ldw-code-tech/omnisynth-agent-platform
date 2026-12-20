@@ -43,6 +43,8 @@ const routes: RouteRecordRaw[] = [
 
       // 文件中心：工作空间目录浏览、上传下载、预览（M1 二期），归属「我的工作」
       { path: 'workspace/files', name: 'file-center', component: () => import('@/views/workspace/FileCenterView.vue'), meta: { title: '文件中心', module: 'work' } },
+      // 记忆系统（M4）：个人长期记忆的维护、待确认、遗忘与版本管理
+      { path: 'memory', name: 'memory', component: () => import('@/views/memory/MemoryView.vue'), meta: { title: '记忆系统', module: 'work' } },
 
       // 任务调度中心 · 分组落地页：汇总单智能体执行与多智能体协调的真实指标
       { path: 'task-center', name: 'task-center', component: () => import('@/views/task/TaskCenterView.vue'), meta: { title: '任务调度中心', module: 'dispatch' } },

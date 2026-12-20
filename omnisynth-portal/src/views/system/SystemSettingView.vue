@@ -163,6 +163,61 @@
       <span class="small muted">最近更新：{{ settings.data.updatedAt || '从未修改，当前为内置默认配置' }}</span>
     </div>
 
+    <!-- 记忆系统口径：注入/抽取/遗忘的全局开关，个人记忆在「记忆系统」页维护（T-M4-06） -->
+    <div class="panel harden-panel">
+      <div class="panel-head">
+        <b>记忆系统</b>
+        <span class="small muted">记忆按「用户 + 租户」隔离，只注入当前用户自己的记忆；关闭后对话不再读写记忆</span>
+      </div>
+      <div v-if="memoryStats" class="harden-list">
+        <div class="harden-row">
+          <div class="harden-name">
+            <b>记忆注入</b>
+            <span class="small muted">对话时按相关度挑选记忆拼进提示词</span>
+          </div>
+          <div class="harden-mode">
+            <a-tag :color="memoryStats.enabled ? 'green' : 'red'" size="small">
+              {{ memoryStats.enabled ? '已启用' : '已关闭' }}
+            </a-tag>
+          </div>
+          <div class="harden-detail small">
+            单条记忆上限 {{ memoryStats.maxItems }} 条；当前共 {{ memoryStats.total }} 条（生效 {{ memoryStats.active }} /
+            待确认 {{ memoryStats.pending }} / 可遗忘 {{ memoryStats.stale }}）
+          </div>
+        </div>
+        <div class="harden-row">
+          <div class="harden-name">
+            <b>自动抽取</b>
+            <span class="small muted">从对话中识别偏好、背景与长期要求</span>
+          </div>
+          <div class="harden-mode">
+            <a-tag :color="memoryStats.autoCapture ? 'green' : 'gray'" size="small">
+              {{ memoryStats.autoCapture ? '已开启' : '已关闭' }}
+            </a-tag>
+            <a-tag v-if="memoryStats.autoCapture && memoryStats.requireConfirm" color="orange" size="small">
+              需用户确认
+            </a-tag>
+          </div>
+          <div class="harden-detail small">
+            {{ memoryStats.requireConfirm ? '抽取结果进入待确认队列，用户采纳后才参与注入' : '抽取结果直接生效' }}
+          </div>
+        </div>
+        <div class="harden-row">
+          <div class="harden-name">
+            <b>记忆遗忘</b>
+            <span class="small muted">长期不被命中且价值低的记忆会被标记，不做自动删除</span>
+          </div>
+          <div class="harden-mode">
+            <a-tag color="arcoblue" size="small">衰减 {{ memoryStats.decayDays }} 天</a-tag>
+          </div>
+          <div class="harden-detail small">
+            清理需在「记忆系统 → 可遗忘」页手动触发
+          </div>
+        </div>
+      </div>
+      <div v-else class="empty-box">暂无记忆配置数据</div>
+    </div>
+
     <!-- 平台加固状态：四条外部依赖的当前口径与降级情况（T-M16-14） -->
     <div class="panel harden-panel">
       <div class="panel-head">
@@ -286,6 +341,7 @@ import { IconSave, IconPlus } from '@arco-design/web-vue/es/icon'
 import { useSettingsStore } from '@/stores/settings'
 import { api } from '@/api'
 import type {
+  MemoryStats,
   PlatformStatus,
   SsoRoleMapping,
   SsoRoleOption,
@@ -343,6 +399,18 @@ async function loadPlatformStatus() {
     platformStatus.value = null
   } finally {
     statusLoading.value = false
+  }
+}
+
+/* ---------------- 记忆系统口径（T-M4-06） ---------------- */
+const memoryStats = ref<MemoryStats | null>(null)
+
+/** 记忆是可选能力，接口不可用时整块隐藏而不是弹出错误 */
+async function loadMemoryStats() {
+  try {
+    memoryStats.value = await api.memoryStats()
+  } catch {
+    memoryStats.value = null
   }
 }
 
@@ -457,6 +525,7 @@ onMounted(async () => {
   // 加固状态与 SSO 映射：失败不影响品牌设置的主流程
   loadPlatformStatus()
   loadSso()
+  loadMemoryStats()
 })
 
 /** 未配置头像时的兜底底色：与广场卡片 / 详情页的形态配色保持一致 */

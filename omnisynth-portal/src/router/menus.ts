@@ -23,7 +23,8 @@ export const MENUS: MenuItem[] = [
     key: 'work', title: '我的工作', path: '/work', icon: 'icon-file', module: 'work',
     children: [
       { key: 'work-home', title: '工作台', path: '/work', icon: 'icon-file', module: 'work' },
-      { key: 'file-center', title: '文件中心', path: '/workspace/files', icon: 'icon-folder', module: 'work' }
+      { key: 'file-center', title: '文件中心', path: '/workspace/files', icon: 'icon-folder', module: 'work' },
+      { key: 'memory', title: '记忆系统', path: '/memory', icon: 'icon-bookmark', module: 'work' }
     ]
   },
   // 知识库管理：独立一级入口，面向全员的知识资产沉淀与检索

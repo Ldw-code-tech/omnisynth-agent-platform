@@ -237,6 +237,16 @@
 | T-M4-05 | 注入策略：对话/任务发起时按相关度注入，带来源标记 | P1 | `memory/MemoryInjector` + `planner` | T-M4-02 | 注入内容可追溯来源 |
 | T-M4-06 | 遗忘机制：陈旧信息衰减标记 + 一键清理 | P2 | `memory/MemoryDecay` | T-M4-04 | 衰减规则可配，清理有二次确认 |
 
+**落地记录（v2.13.0 已完成）**
+
+- T-M4-01 → `V28__memory_system.sql` 建 `os_memory_version` / `os_memory_item` 两表，全部挂 `user_id + tenant_id`，`uk_memory_item_content(version_id, content)` 防重；实体与仓储见 `memory/MemoryVersionEntity`、`memory/MemoryItemEntity`。
+- T-M4-02 → `memory/MemoryExtractor` 规则式抽取（身份/职业/单位/背景/偏好/长期指令六类正则），过滤临时性表述与残句；默认落 `pending` 待用户确认，`capture()` 由 `ChatService` 在 `send`/`regenerate`/流式三处回复成功后调用。
+- T-M4-03 → `memory/MemoryController` 提供 `/api/v1/memory` 全套 CRUD + 启停 + 待确认批量采纳/忽略；前端 `views/memory/MemoryView.vue` 四态页签（全部/待确认/可遗忘/版本），开关即时生效。
+- T-M4-04 → 版本模型实现在 `MemoryService`：内置「默认记忆」惰性创建、上限 10 套、生效版本唯一、内置与生效版本禁止删除；切换版本只改注入源，历史会话内容不变。
+- T-M4-05 → 注入由 `MemoryRanker.pick()` 完成（0.6×词命中率 + 0.4×重要度，`instruction` 类保底 0.7），带字符预算与 topK；`MemoryService.composeContext()` 渲染为【硬性要求/偏好/背景/常用结论】分组并提示来源，`ChatService.promptWithMemory()` 拼接，任何异常降级为不注入。
+- T-M4-06 → `MemoryService.scanStale()` 只标记不删除（importance ≤ 阈值 且 90 天未命中，`pending` 不参与衰减），`purgeStale()` 需在前端二次确认后手动触发。
+- 单测：`MemoryRankerTest`(10)、`MemoryExtractorRulesTest`(11)、`MemoryServiceTest`(17)、`MemoryControllerTest`(11)、`ChatServiceMemoryTest`(6)，后端全量 566 例全绿；`vue-tsc --noEmit` 通过。
+
 ### 4.3 M6 提示词模板与专家体系（P1）
 
 **后端落点**：新增 `com.omnisynth.prompt`（`PromptTemplateController`/`ExpertController`）

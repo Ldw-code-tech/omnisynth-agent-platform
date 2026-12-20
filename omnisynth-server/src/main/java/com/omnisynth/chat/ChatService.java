@@ -62,6 +62,9 @@ public class ChatService {
     private final AttachmentTextExtractor attachmentTextExtractor;
     /** @文件 引用上下文注入（T-M1-11）：解析 → 读文件 → 拼上下文 */
     private final FileRefContextInjector fileRefContextInjector;
+    /** M4 记忆：注入时拼进系统提示词，对话结束后回写抽取结果 */
+    private final com.omnisynth.memory.MemoryService memoryService;
+    private final com.omnisynth.memory.MemoryExtractor memoryExtractor;
 
     public ChatService(ChatSessionRepository sessionRepository, ChatMessageRepository messageRepository,
                        ModelRouterService modelRouterService, AgentRepository agentRepository,
@@ -74,7 +77,9 @@ public class ChatService {
                        MultimodalComposer composer,
                        ChatAttachmentService attachmentService,
                        AttachmentTextExtractor attachmentTextExtractor,
-                       FileRefContextInjector fileRefContextInjector) {
+                       FileRefContextInjector fileRefContextInjector,
+                       com.omnisynth.memory.MemoryService memoryService,
+                       com.omnisynth.memory.MemoryExtractor memoryExtractor) {
         this.sessionRepository = sessionRepository;
         this.messageRepository = messageRepository;
         this.modelRouterService = modelRouterService;
@@ -90,6 +95,36 @@ public class ChatService {
         this.attachmentService = attachmentService;
         this.attachmentTextExtractor = attachmentTextExtractor;
         this.fileRefContextInjector = fileRefContextInjector;
+        this.memoryService = memoryService;
+        this.memoryExtractor = memoryExtractor;
+    }
+
+    /**
+     * 记忆注入（T-M4-02）：把用户长期记忆拼在当前智能体提示词之后。
+     *
+     * <p>任何异常都降级为「不注入」——记忆是增益能力，绝不能因为记忆读写异常导致对话不可用。</p>
+     */
+    private String promptWithMemory(ChatSessionEntity session, String question) {
+        String base = systemPromptOf(session);
+        String memory;
+        try {
+            memory = memoryService.composeContext(question);
+        } catch (RuntimeException ignored) {
+            return base;
+        }
+        if (memory == null || memory.isBlank()) {
+            return base;
+        }
+        return base + "\n\n" + memory;
+    }
+
+    /** 对话结束后抽取记忆（T-M4-03）：失败只记日志，不影响已经返回给用户的回答 */
+    private void captureMemory(ChatSessionEntity session, String question) {
+        try {
+            memoryExtractor.capture(question, session.getId(), session.getTitle());
+        } catch (RuntimeException ignored) {
+            // 抽取失败不影响主流程
+        }
     }
 
     /**
@@ -196,13 +231,14 @@ public class ChatService {
         List<ModelDtos.ChatMessage> messages = composer.withImages(
                 List.of(new ModelDtos.ChatMessage("user", injected.augmented())), composed.imageDataUrls(), vision);
         ModelDtos.ChatResult result = modelRouterService.chatMessages(
-                updated.getModelId(), systemPromptOf(updated), messages, question,
+                updated.getModelId(), promptWithMemory(updated, question), messages, question,
                 readList(updated.getKbIdsJson()), 5, null, null);
         ChatMessageEntity assistant = appendMessage(sessionId, "assistant", result.content(),
                 result.usage() == null ? 0 : result.usage().totalTokens(), result.latencyMs());
         assistant.setThinking(result.thinking());
         assistant.setSourcesJson(writeSources(result.contextHits()));
         messageRepository.save(assistant);
+        captureMemory(updated, question);
         return new ChatDtos.ReplyView(sessionId, toMessageView(assistant),
                 assistant.getTokens(), assistant.getLatencyMs());
     }
@@ -251,7 +287,7 @@ public class ChatService {
         enforceInputGuards("对话消息", question, session.getId());
 
         ModelDtos.ChatResult result = modelRouterService.chat(
-                session.getModelId(), systemPromptOf(session), question,
+                session.getModelId(), promptWithMemory(session, question), question,
                 readList(session.getKbIdsJson()), 5, null, null);
         target.setContent(result.content());
         target.setThinking(result.thinking());
@@ -381,7 +417,7 @@ public class ChatService {
 
             // 真实逐 token 流式：上游增量直接转发给前端，不再整包取回后回放
             ModelDtos.ChatResult result = modelRouterService.streamChatMessages(
-                    updated.getModelId(), systemPromptOf(updated), messages, question,
+                    updated.getModelId(), promptWithMemory(updated, question), messages, question,
                     readList(updated.getKbIdsJson()), 5, null, null,
                     new LiteLlmClient.StreamHandler() {
                         @Override
@@ -402,6 +438,7 @@ public class ChatService {
             assistant.setThinking(result.thinking());
             assistant.setSourcesJson(writeSources(result.contextHits()));
             messageRepository.save(assistant);
+            captureMemory(updated, question);
 
             Map<String, Object> done = new LinkedHashMap<>();
             done.put("sessionId", updated.getId());

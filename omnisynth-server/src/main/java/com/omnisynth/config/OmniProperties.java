@@ -27,6 +27,7 @@ public class OmniProperties {
     private final Eval eval = new Eval();
     private final Sso sso = new Sso();
     private final Opa opa = new Opa();
+    private final Memory memory = new Memory();
 
     public Auth getAuth() {
         return auth;
@@ -94,6 +95,10 @@ public class OmniProperties {
 
     public Opa getOpa() {
         return opa;
+    }
+
+    public Memory getMemory() {
+        return memory;
     }
 
     /**
@@ -457,6 +462,106 @@ public class OmniProperties {
 
         public void setFailOpen(boolean failOpen) {
             this.failOpen = failOpen;
+        }
+    }
+
+    /**
+     * 记忆系统配置（M4）。
+     *
+     * <p>记忆默认开启但「零自动写入」：对话结束后由 {@code MemoryExtractor} 按规则抽取，
+     * 抽取结果先进 pending 待确认（可在记忆页一键采纳），避免把模型臆测当成用户事实；
+     * 关闭 {@code auto-capture} 后只保留手动维护的记忆。</p>
+     */
+    public static class Memory {
+        /** 用户记忆总开关：关闭后既不抽取也不注入 */
+        private boolean enabled = true;
+        /** 是否自动从对话/任务提炼记忆；关闭后仅支持手动新增 */
+        private boolean autoCapture = true;
+        /** 抽取结果是否需要人工确认（true 时进 pending，false 时直接生效） */
+        private boolean requireConfirm = true;
+        /** 单用户记忆条数上限，超出按重要度淘汰 */
+        private int maxItemsPerUser = 200;
+        /** 注入条数上限 */
+        private int injectTopK = 6;
+        /** 注入内容总字符预算，防止挤占上下文 */
+        private int injectCharBudget = 1200;
+        /** 相关度阈值（0~1），低于该值不注入 */
+        private double relevanceThreshold = 0.25;
+        /** 遗忘机制：超过该天数未被命中的记忆自动衰减 */
+        private int decayDays = 90;
+        /** 重要度低于该值时标为「可遗忘」，进入一键清理候选 */
+        private double forgetThreshold = 0.2;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public boolean isAutoCapture() {
+            return autoCapture;
+        }
+
+        public void setAutoCapture(boolean autoCapture) {
+            this.autoCapture = autoCapture;
+        }
+
+        public boolean isRequireConfirm() {
+            return requireConfirm;
+        }
+
+        public void setRequireConfirm(boolean requireConfirm) {
+            this.requireConfirm = requireConfirm;
+        }
+
+        public int getMaxItemsPerUser() {
+            return maxItemsPerUser;
+        }
+
+        public void setMaxItemsPerUser(int maxItemsPerUser) {
+            this.maxItemsPerUser = maxItemsPerUser;
+        }
+
+        public int getInjectTopK() {
+            return injectTopK;
+        }
+
+        public void setInjectTopK(int injectTopK) {
+            this.injectTopK = injectTopK;
+        }
+
+        public int getInjectCharBudget() {
+            return injectCharBudget;
+        }
+
+        public void setInjectCharBudget(int injectCharBudget) {
+            this.injectCharBudget = injectCharBudget;
+        }
+
+        public double getRelevanceThreshold() {
+            return relevanceThreshold;
+        }
+
+        public void setRelevanceThreshold(double relevanceThreshold) {
+            this.relevanceThreshold = relevanceThreshold;
+        }
+
+        public int getDecayDays() {
+            return decayDays;
+        }
+
+        public void setDecayDays(int decayDays) {
+            this.decayDays = decayDays;
+        }
+
+        public double getForgetThreshold() {
+            return forgetThreshold;
+        }
+
+        public void setForgetThreshold(double forgetThreshold) {
+            this.forgetThreshold = forgetThreshold;
         }
     }
 

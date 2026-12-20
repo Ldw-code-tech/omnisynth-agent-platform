@@ -135,6 +135,7 @@ const pagePool: { key: string; title: string; path: string; icon: string; module
   { key: 'square', title: '智能体广场', path: '/square', icon: 'icon-apps', module: 'square' },
   { key: 'work', title: '我的工作', path: '/work', icon: 'icon-file', module: 'work' },
   { key: 'file-center', title: '文件中心', path: '/workspace/files', icon: 'icon-folder', module: 'work' },
+  { key: 'memory', title: '记忆系统', path: '/memory', icon: 'icon-bookmark', module: 'work' },
   { key: 'knowledge', title: '知识库管理', path: '/knowledge', icon: 'icon-book', module: 'knowledge' },
   { key: 'dispatch', title: '多智能体协调', path: '/dispatch', icon: 'icon-robot', module: 'dispatch' },
   { key: 'tasks', title: '单智能体执行', path: '/tasks', icon: 'icon-command', module: 'dispatch' },
