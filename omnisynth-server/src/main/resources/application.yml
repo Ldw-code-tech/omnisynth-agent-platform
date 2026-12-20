@@ -175,6 +175,18 @@ omnisynth:
     temperature: ${OMNI_LLM_TEMPERATURE:0.3}
     mock-latency-ms: ${OMNI_LLM_MOCK_LATENCY:180}
     fallback-enabled: ${OMNI_LLM_FALLBACK:true}
+  # M9 评测运营：回归门禁阈值、评委模型与计价口径
+  eval:
+    # 评委模型留空时用平台默认模型（omni.llm.default-model），模型不可用则降级为规则评分
+    judge-model: ${OMNI_EVAL_JUDGE_MODEL:}
+    # 发布门禁通过率阈值（0~1），低于该值的智能体不允许从灰度放量到已上线
+    pass-threshold: ${OMNI_EVAL_PASS_THRESHOLD:0.8}
+    # 是否要求必须有用例才能放量；false 时无用例仅提示不拦截
+    require-coverage: ${OMNI_EVAL_REQUIRE_COVERAGE:false}
+    max-cases-per-run: ${OMNI_EVAL_MAX_CASES:100}
+    # 每千 Token 成本估算单价，0 表示不估算成本
+    token-price-per-k: ${OMNI_EVAL_TOKEN_PRICE:0}
+    notify-on-block: ${OMNI_EVAL_NOTIFY_ON_BLOCK:true}
   # 服务端语音识别（T-M5-04）：OpenAI 兼容 /audio/transcriptions 协议
   # 未配置密钥时自动降级为浏览器 Web Speech 识别，不影响语音输入可用性
   asr:

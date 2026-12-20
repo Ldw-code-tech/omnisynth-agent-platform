@@ -24,6 +24,7 @@ public class OmniProperties {
     private final Observe observe = new Observe();
     private final Channel channel = new Channel();
     private final Tuning tuning = new Tuning();
+    private final Eval eval = new Eval();
 
     public Auth getAuth() {
         return auth;
@@ -79,6 +80,10 @@ public class OmniProperties {
 
     public Tuning getTuning() {
         return tuning;
+    }
+
+    public Eval getEval() {
+        return eval;
     }
 
     /**
@@ -1262,6 +1267,78 @@ public class OmniProperties {
 
         public void setMinSamples(int minSamples) {
             this.minSamples = minSamples;
+        }
+    }
+
+    /**
+     * 评测运营配置（M9 / T-M9-04、T-M9-06）。
+     *
+     * <p>回归门禁阈值是发布链路上的硬约束：{@code passThreshold} 表示进入灰度前必须达到的
+     * 通过率（0~1）。{@code requireCoverage} 决定「无启用用例」时的处理策略——
+     * 默认 false（存量智能体没有用例时不阻塞发布，但门禁结果会明确标注「未覆盖」），
+     * 治理成熟后可改为 true 强制要求评测覆盖。</p>
+     */
+    public static class Eval {
+
+        /** 评委模型：模型 ID / 别名 / 展示名，为空时用平台默认模型 */
+        private String judgeModel = "";
+        /** 回归门禁通过率阈值（0~1），默认 0.8 */
+        private double passThreshold = 0.8;
+        /** 无启用用例时是否拦截发布 */
+        private boolean requireCoverage = false;
+        /** 单次评测最大用例数，防止一条命令打出过量模型调用 */
+        private int maxCasesPerRun = 100;
+        /** 成本估算单价（元 / 千 token），0 表示不估算成本 */
+        private double tokenPricePerK = 0;
+        /** 门禁结果是否推送通知责任人 */
+        private boolean notifyOnBlock = true;
+
+        public String getJudgeModel() {
+            return judgeModel;
+        }
+
+        public void setJudgeModel(String judgeModel) {
+            this.judgeModel = judgeModel;
+        }
+
+        public double getPassThreshold() {
+            return passThreshold;
+        }
+
+        public void setPassThreshold(double passThreshold) {
+            this.passThreshold = passThreshold;
+        }
+
+        public boolean isRequireCoverage() {
+            return requireCoverage;
+        }
+
+        public void setRequireCoverage(boolean requireCoverage) {
+            this.requireCoverage = requireCoverage;
+        }
+
+        public int getMaxCasesPerRun() {
+            return maxCasesPerRun;
+        }
+
+        public void setMaxCasesPerRun(int maxCasesPerRun) {
+            this.maxCasesPerRun = maxCasesPerRun;
+        }
+
+        public double getTokenPricePerK() {
+            return tokenPricePerK;
+        }
+
+        public void setTokenPricePerK(double tokenPricePerK) {
+            this.tokenPricePerK = tokenPricePerK;
+        }
+
+        public boolean isNotifyOnBlock() {
+            return notifyOnBlock;
+        }
+
+        public void setNotifyOnBlock(boolean notifyOnBlock) {
+            this.notifyOnBlock = notifyOnBlock;
         }
     }
 }

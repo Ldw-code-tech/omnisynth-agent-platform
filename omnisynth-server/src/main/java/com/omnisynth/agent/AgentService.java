@@ -40,12 +40,14 @@ public class AgentService {
     private final ApprovalService approvalService;
     private final com.omnisynth.common.TenantScope tenantScope;
     private final com.omnisynth.square.SubscriptionService subscriptionService;
+    private final com.omnisynth.eval.RegressionGate regressionGate;
 
     public AgentService(AgentRepository agentRepository, AgentFavoriteRepository favoriteRepository,
                         AuditService auditService, ObjectMapper objectMapper,
                         ApprovalService approvalService,
                         com.omnisynth.common.TenantScope tenantScope,
-                        com.omnisynth.square.SubscriptionService subscriptionService) {
+                        com.omnisynth.square.SubscriptionService subscriptionService,
+                        com.omnisynth.eval.RegressionGate regressionGate) {
         this.agentRepository = agentRepository;
         this.favoriteRepository = favoriteRepository;
         this.auditService = auditService;
@@ -53,6 +55,7 @@ public class AgentService {
         this.approvalService = approvalService;
         this.tenantScope = tenantScope;
         this.subscriptionService = subscriptionService;
+        this.regressionGate = regressionGate;
     }
 
     /* ============================================================
@@ -199,6 +202,8 @@ public class AgentService {
     public AgentDtos.AgentView goLive(String id) {
         AgentEntity entity = require(id);
         requireStatus(entity, Set.of("灰度中"), "正式上线（需先由审批中心审核通过进入灰度）");
+        // T-M9-06 回归门禁：通过率不达标一律拦截进入正式灰度后的放量，阈值 omni.eval.passThreshold
+        regressionGate.enforce(entity.getId(), entity.getName());
         entity.setStatus("已上线");
         entity.setUpdatedAt(LocalDateTime.now());
         agentRepository.save(entity);
