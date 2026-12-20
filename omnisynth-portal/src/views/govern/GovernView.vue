@@ -300,6 +300,92 @@
         </div>
       </a-tab-pane>
 
+      <!-- ================= 发布灰度（M15） ================= -->
+      <a-tab-pane key="gray" title="发布灰度">
+        <div class="panel mb16">
+          <div class="panel-h">
+            <div class="row gap8">
+              <b>灰度放量与回滚</b>
+              <span class="chip">{{ grayItems.length }} 个对象</span>
+              <span class="chip warning">{{ grayCount }} 个灰度中</span>
+            </div>
+            <div class="row gap8">
+              <a-select v-model="grayStatus" style="width: 130px" @change="loadGray">
+                <a-option value="">全部状态</a-option>
+                <a-option value="灰度中">灰度中</a-option>
+                <a-option value="已全量">已全量</a-option>
+                <a-option value="已回滚">已回滚</a-option>
+              </a-select>
+              <a-button @click="loadGray">
+                <template #icon><icon-refresh /></template>刷新
+              </a-button>
+            </div>
+          </div>
+          <a-table :data="grayItems" :pagination="{ pageSize: 10 }" row-key="id" :loading="grayLoading">
+            <template #columns>
+              <a-table-column title="发布对象" :width="240">
+                <template #cell="{ record }">
+                  <b>{{ record.targetName || record.targetId }}</b>
+                  <div class="small muted">
+                    {{ record.targetType === 'AGENT' ? '智能体' : '工作流' }} · {{ record.targetId }}
+                  </div>
+                </template>
+              </a-table-column>
+              <a-table-column title="版本" :width="150">
+                <template #cell="{ record }">
+                  <div class="small">灰度 {{ record.grayVersion || '—' }}</div>
+                  <div class="small muted">基线 {{ record.baselineVersion || '—' }}</div>
+                </template>
+              </a-table-column>
+              <a-table-column title="放量" :width="160">
+                <template #cell="{ record }">
+                  <div class="ratio-bar"><span :style="{ width: record.ratio + '%' }"></span></div>
+                  <div class="small muted">{{ record.ratio }}%</div>
+                </template>
+              </a-table-column>
+              <a-table-column title="状态" :width="100">
+                <template #cell="{ record }">
+                  <span class="chip" :class="grayStatusClass(record.status)">{{ record.status }}</span>
+                </template>
+              </a-table-column>
+              <a-table-column title="白名单" :width="220">
+                <template #cell="{ record }">
+                  <div class="small">租户：{{ record.whiteTenants || '不限' }}</div>
+                  <div class="small">角色：{{ record.whiteRoles || '不限' }}</div>
+                  <div class="small">用户：{{ record.whiteUsers || '不限' }}</div>
+                </template>
+              </a-table-column>
+              <a-table-column title="最近调档" :width="150">
+                <template #cell="{ record }">
+                  <div class="small">{{ formatTime(record.lastAdjustedAt) }}</div>
+                  <div class="small muted">{{ record.operator || '—' }}</div>
+                </template>
+              </a-table-column>
+              <a-table-column title="操作" :width="230">
+                <template #cell="{ record }">
+                  <div class="row gap8">
+                    <a-link @click="openGrayAdjust(record)">放量</a-link>
+                    <a-link @click="openGrayObservation(record)">观测</a-link>
+                    <a-link @click="openGrayLogs(record)">流水</a-link>
+                    <a-link :disabled="record.status !== '灰度中'" @click="onGrayFull(record)">全量</a-link>
+                    <a-link
+                      :disabled="record.status !== '灰度中'"
+                      status="danger"
+                      @click="onGrayRollback(record)"
+                    >回滚</a-link>
+                  </div>
+                </template>
+              </a-table-column>
+            </template>
+          </a-table>
+          <div class="small muted" style="margin-top: 8px">
+            比例只支持 0 / 5 / 20 / 50 / 100 五档；白名单优先级为 租户 → 角色 → 用户，
+            命中白名单的调用直接走灰度版本，其余按比例一致性哈希分流（同一用户落点稳定）。
+            所有变更都写流水与审计，可追溯「谁在什么时候把谁放进了灰度」。
+          </div>
+        </div>
+      </a-tab-pane>
+
       <!-- ================= 密钥台账 ================= -->
       <a-tab-pane key="secrets" title="密钥台账">
         <div class="panel">
@@ -423,6 +509,119 @@
           <span class="small muted" style="margin-left: 8px">仅启用词条参与检测与脱敏</span>
         </a-form-item>
       </a-form>
+    </a-modal>
+
+    <!-- 灰度放量调整 -->
+    <a-modal
+      v-model:visible="grayAdjustVisible" :title="`放量调整 · ${grayCurrent?.targetName || ''}`"
+      :width="640" :on-before-ok="submitGrayAdjust" ok-text="保存并留痕" cancel-text="取消"
+    >
+      <a-form layout="vertical">
+        <a-form-item label="放量比例">
+          <a-radio-group v-model="grayForm.ratio" type="button">
+            <a-radio v-for="r in GRAY_RATIOS" :key="r" :value="r">{{ r }}%</a-radio>
+          </a-radio-group>
+          <div class="small muted" style="margin-top: 6px">
+            0% 视为暂停（全部走基线）；100% 建议走「一键全量」以单独留痕
+          </div>
+        </a-form-item>
+        <div class="form-grid">
+          <a-form-item label="租户白名单（逗号分隔租户 ID）">
+            <a-input v-model="grayForm.whiteTenants" placeholder="留空 = 不限制" allow-clear />
+          </a-form-item>
+          <a-form-item label="角色白名单（逗号分隔角色）">
+            <a-input v-model="grayForm.whiteRoles" placeholder="如 admin,developer" allow-clear />
+          </a-form-item>
+        </div>
+        <a-form-item label="用户白名单（逗号分隔用户名）">
+          <a-input v-model="grayForm.whiteUsers" placeholder="如 张三,李四" allow-clear />
+        </a-form-item>
+        <a-form-item label="变更理由">
+          <a-input v-model="grayForm.reason" placeholder="选填，会写入灰度流水与审计" allow-clear />
+        </a-form-item>
+        <a-form-item label="分流试算（可选）">
+          <div class="row gap8">
+            <a-input v-model="grayForm.actor" placeholder="输入用户名试算其落点" allow-clear style="width: 200px" />
+            <a-button :loading="grayRouting" :disabled="!grayForm.actor.trim()" @click="doGrayRoute">
+              试算
+            </a-button>
+            <span v-if="grayRoute" class="small" :class="grayRoute.gray ? 'warn-text' : 'muted'">
+              {{ grayRoute.gray ? '走灰度' : '走基线' }} · {{ grayRoute.reason }}
+            </span>
+          </div>
+        </a-form-item>
+      </a-form>
+    </a-modal>
+
+    <!-- 灰度观测 -->
+    <a-modal
+      v-model:visible="grayObsVisible" :title="`灰度观测 · ${grayCurrent?.targetName || ''}`"
+      :width="760" :footer="false"
+    >
+      <a-spin :loading="grayObsLoading" style="width: 100%">
+        <template v-if="grayObs">
+          <div class="metric-grid">
+            <div class="panel">
+              <b>灰度组</b>
+              <span class="small muted"> {{ grayObs.grayVersion || '—' }} · {{ grayObs.ratio }}%</span>
+              <div class="obs-rows">
+                <div><span class="muted">样本</span><b>{{ grayObs.gray.total }}</b></div>
+                <div><span class="muted">成功率</span><b>{{ pct(grayObs.gray.successRate) }}</b></div>
+                <div><span class="muted">平均耗时</span><b>{{ grayObs.gray.avgLatencyMs }}ms</b></div>
+                <div><span class="muted">成本</span><b>{{ grayObs.gray.totalCost }}</b></div>
+                <div><span class="muted">差评</span><b>{{ grayObs.gray.negativeCount }}（{{ pct(grayObs.gray.negativeRate) }}）</b></div>
+              </div>
+            </div>
+            <div class="panel">
+              <b>基线组</b>
+              <span class="small muted"> {{ grayObs.baselineVersion || '—' }}</span>
+              <div class="obs-rows">
+                <div><span class="muted">样本</span><b>{{ grayObs.baseline.total }}</b></div>
+                <div><span class="muted">成功率</span><b>{{ pct(grayObs.baseline.successRate) }}</b></div>
+                <div><span class="muted">平均耗时</span><b>{{ grayObs.baseline.avgLatencyMs }}ms</b></div>
+                <div><span class="muted">成本</span><b>{{ grayObs.baseline.totalCost }}</b></div>
+                <div><span class="muted">差评</span><b>{{ grayObs.baseline.negativeCount }}（{{ pct(grayObs.baseline.negativeRate) }}）</b></div>
+              </div>
+            </div>
+          </div>
+          <div class="obs-notes">
+            <div v-for="(n, i) in grayObs.notes" :key="i" class="small">· {{ n }}</div>
+          </div>
+        </template>
+        <a-empty v-else description="暂无观测数据" />
+      </a-spin>
+    </a-modal>
+
+    <!-- 灰度变更流水 -->
+    <a-modal
+      v-model:visible="grayLogVisible" :title="`变更流水 · ${grayCurrent?.targetName || ''}`"
+      :width="820" :footer="false"
+    >
+      <a-table :data="grayLogs" :pagination="{ pageSize: 8 }" row-key="id" size="small" :loading="grayLogLoading">
+        <template #columns>
+          <a-table-column title="时间" :width="150">
+            <template #cell="{ record }">{{ formatTime(record.createdAt) }}</template>
+          </a-table-column>
+          <a-table-column title="动作" :width="80" data-index="action" />
+          <a-table-column title="比例" :width="110">
+            <template #cell="{ record }">{{ record.ratioBefore ?? '—' }}% → {{ record.ratioAfter ?? '—' }}%</template>
+          </a-table-column>
+          <a-table-column title="人群变化">
+            <template #cell="{ record }">
+              <div class="small">{{ record.audienceAfter || '—' }}</div>
+              <div v-if="record.audienceBefore && record.audienceBefore !== record.audienceAfter" class="small muted">
+                原：{{ record.audienceBefore }}
+              </div>
+            </template>
+          </a-table-column>
+          <a-table-column title="操作人" :width="100" data-index="operator" />
+          <a-table-column title="理由" :width="180">
+            <template #cell="{ record }">
+              <span class="small">{{ record.reason || '—' }}</span>
+            </template>
+          </a-table-column>
+        </template>
+      </a-table>
     </a-modal>
 
     <!-- 文本检测 -->
@@ -557,7 +756,7 @@
  *   5. 密钥台账：只读展示引用与配置状态，不返回明文。
  * 数据来源：全部调用 /api/v1/governance 真实接口，无本地演示数据。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { Message, Modal } from '@arco-design/web-vue'
 import {
   IconCheckCircle, IconDownload, IconExclamationCircle, IconLock, IconPlus,
@@ -567,6 +766,9 @@ import {
   api, type GovernanceStats, type PolicyDecision, type PolicyView, type RiskView, type SecretView,
   type SensitiveCheckResult, type SensitiveWordView
 } from '@/api'
+import {
+  grayApi, type GrayLog, type GrayObservation, type GrayRelease, type GrayRouteDecision
+} from '@/api/gray'
 import type { AuditLog } from '@/types'
 import VirtualList from '@/components/VirtualList.vue'
 
@@ -641,7 +843,9 @@ async function loadStats() {
 async function loadAll() {
   loading.value = true
   try {
-    await Promise.all([loadStats(), loadPolicies(), loadWords(), loadRisks(), loadAudits(), loadSecrets()])
+    await Promise.all([
+      loadStats(), loadPolicies(), loadWords(), loadRisks(), loadAudits(), loadSecrets(), loadGray()
+    ])
   } catch (e) {
     Message.error(e instanceof Error ? e.message : '加载治理数据失败')
   } finally {
@@ -650,6 +854,198 @@ async function loadAll() {
 }
 
 onMounted(loadAll)
+
+/* ================= 发布灰度（M15） ================= */
+const GRAY_RATIOS = [0, 5, 20, 50, 100]
+
+const grayItems = ref<GrayRelease[]>([])
+const grayStatus = ref('')
+const grayLoading = ref(false)
+const grayCurrent = ref<GrayRelease | null>(null)
+
+const grayCount = computed(() => grayItems.value.filter(item => item.status === '灰度中').length)
+
+const grayAdjustVisible = ref(false)
+const grayForm = reactive({
+  ratio: 20,
+  whiteTenants: '',
+  whiteRoles: '',
+  whiteUsers: '',
+  reason: '',
+  actor: ''
+})
+const grayRoute = ref<GrayRouteDecision | null>(null)
+const grayRouting = ref(false)
+
+const grayObsVisible = ref(false)
+const grayObsLoading = ref(false)
+const grayObs = ref<GrayObservation | null>(null)
+
+const grayLogVisible = ref(false)
+const grayLogLoading = ref(false)
+const grayLogs = ref<GrayLog[]>([])
+
+async function loadGray() {
+  grayLoading.value = true
+  try {
+    grayItems.value = await grayApi.releases(grayStatus.value || undefined)
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '加载灰度策略失败')
+    grayItems.value = []
+  } finally {
+    grayLoading.value = false
+  }
+}
+
+function grayStatusClass(status: string): string {
+  if (status === '灰度中') return 'warning'
+  if (status === '已全量') return 'success'
+  return 'danger'
+}
+
+function formatTime(value: string | null | undefined): string {
+  if (!value) return '—'
+  return value.replace('T', ' ').slice(0, 16)
+}
+
+function pct(value: number): string {
+  return `${Math.round(value * 1000) / 10}%`
+}
+
+/** 白名单在库里是逗号分隔字符串，弹窗里按逗号编辑，提交时再拆成数组 */
+function splitList(value: string | null | undefined): string[] {
+  return (value || '').split(',').map(item => item.trim()).filter(Boolean)
+}
+
+function openGrayAdjust(record: GrayRelease) {
+  grayCurrent.value = record
+  grayForm.ratio = record.ratio
+  grayForm.whiteTenants = record.whiteTenants || ''
+  grayForm.whiteRoles = record.whiteRoles || ''
+  grayForm.whiteUsers = record.whiteUsers || ''
+  grayForm.reason = ''
+  grayForm.actor = ''
+  grayRoute.value = null
+  grayAdjustVisible.value = true
+}
+
+async function doGrayRoute() {
+  if (!grayCurrent.value) return
+  grayRouting.value = true
+  try {
+    grayRoute.value = await grayApi.route(
+      grayCurrent.value.targetType,
+      grayCurrent.value.targetId,
+      grayForm.actor.trim()
+    )
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '试算失败')
+    grayRoute.value = null
+  } finally {
+    grayRouting.value = false
+  }
+}
+
+async function submitGrayAdjust(): Promise<boolean> {
+  const record = grayCurrent.value
+  if (!record) return false
+  try {
+    // 只提交发生变化的字段，避免把未编辑的白名单误清空
+    const body: Parameters<typeof grayApi.adjust>[2] = {}
+    if (grayForm.ratio !== record.ratio) body.ratio = grayForm.ratio
+    if (grayForm.whiteTenants !== (record.whiteTenants || '')) body.whiteTenants = splitList(grayForm.whiteTenants)
+    if (grayForm.whiteRoles !== (record.whiteRoles || '')) body.whiteRoles = splitList(grayForm.whiteRoles)
+    if (grayForm.whiteUsers !== (record.whiteUsers || '')) body.whiteUsers = splitList(grayForm.whiteUsers)
+    if (grayForm.reason.trim()) body.reason = grayForm.reason.trim()
+    if (!Object.keys(body).length) {
+      Message.warning('没有需要保存的变更')
+      return false
+    }
+    await grayApi.adjust(record.targetType, record.targetId, body)
+    Message.success('已保存并写入灰度流水')
+    await loadGray()
+    return true
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '保存失败')
+    return false
+  }
+}
+
+function onGrayFull(record: GrayRelease) {
+  Modal.prompt({
+    title: `一键全量 · ${record.targetName || record.targetId}`,
+    content: '放量到 100% 后所有流量都走灰度版本，请填写发布说明（必填）',
+    inputPlaceholder: '例如：灰度 3 天成功率 99.6%，无差评',
+    onBeforeOk: async (value) => {
+      const reason = String(value ?? '').trim()
+      if (!reason) {
+        Message.warning('请填写发布说明')
+        return false
+      }
+      try {
+        await grayApi.full(record.targetType, record.targetId, { reason })
+        Message.success('已全量发布')
+        await loadGray()
+        return true
+      } catch (e) {
+        Message.error(e instanceof Error ? e.message : '全量失败')
+        return false
+      }
+    }
+  })
+}
+
+function onGrayRollback(record: GrayRelease) {
+  Modal.prompt({
+    title: `一键回滚 · ${record.targetName || record.targetId}`,
+    content: '回滚会把放量比例切到 0%，流量全部回到基线版本，并填写回滚原因（必填）',
+    inputPlaceholder: '例如：灰度组成功率跌破 90%',
+    onBeforeOk: async (value) => {
+      const reason = String(value ?? '').trim()
+      if (!reason) {
+        Message.warning('请填写回滚原因')
+        return false
+      }
+      try {
+        await grayApi.rollback(record.targetType, record.targetId, { reason })
+        Message.success('已回滚到基线版本')
+        await loadGray()
+        return true
+      } catch (e) {
+        Message.error(e instanceof Error ? e.message : '回滚失败')
+        return false
+      }
+    }
+  })
+}
+
+async function openGrayObservation(record: GrayRelease) {
+  grayCurrent.value = record
+  grayObs.value = null
+  grayObsVisible.value = true
+  grayObsLoading.value = true
+  try {
+    grayObs.value = await grayApi.observation(record.targetType, record.targetId)
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '加载观测数据失败')
+  } finally {
+    grayObsLoading.value = false
+  }
+}
+
+async function openGrayLogs(record: GrayRelease) {
+  grayCurrent.value = record
+  grayLogs.value = []
+  grayLogVisible.value = true
+  grayLogLoading.value = true
+  try {
+    grayLogs.value = await grayApi.logs(record.targetType, record.targetId)
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '加载流水失败')
+  } finally {
+    grayLogLoading.value = false
+  }
+}
 
 /* ================= 策略裁决模拟 ================= */
 const simLevel = ref('敏感')
@@ -1042,6 +1438,14 @@ function riskStatusClass(status: string) {
 .audit-head { display: flex; align-items: center; gap: 8px; padding: 10px 16px; font-size: 12px; color: var(--ink-3); border-bottom: 1px solid var(--line-2); background: var(--fill-1); }
 .filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+/* 发布灰度（M15）：放量比例条与观测对照 */
+.ratio-bar { height: 6px; border-radius: 3px; background: var(--fill-2); overflow: hidden; }
+.ratio-bar > span { display: block; height: 100%; background: rgb(var(--arcoblue-6)); }
+.metric-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+.obs-rows { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.obs-rows > div { display: flex; justify-content: space-between; font-size: 13px; }
+.obs-notes { display: flex; flex-direction: column; gap: 4px; color: var(--color-text-3); line-height: 1.6; }
+.warn-text { color: rgb(var(--orange-6)); }
 .check-result { border-top: 1px dashed var(--line-2); padding-top: 14px; }
 .hit-list { display: flex; flex-direction: column; gap: 8px; }
 .hit-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

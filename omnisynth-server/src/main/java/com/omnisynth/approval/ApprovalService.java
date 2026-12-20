@@ -40,6 +40,8 @@ public class ApprovalService {
     private final UserRepository userRepository;
     private final AuditService auditService;
     private final NotificationService notificationService;
+    /** 灰度治理：审批通过进入灰度时初始化放量策略（M15） */
+    private final com.omnisynth.governance.gray.GrayReleaseService grayReleaseService;
 
     public ApprovalService(ApprovalRepository repository,
                            AgentRepository agentRepository,
@@ -47,7 +49,8 @@ public class ApprovalService {
                            ComponentRepository componentRepository,
                            UserRepository userRepository,
                            AuditService auditService,
-                           NotificationService notificationService) {
+                           NotificationService notificationService,
+                           com.omnisynth.governance.gray.GrayReleaseService grayReleaseService) {
         this.repository = repository;
         this.agentRepository = agentRepository;
         this.workflowRepository = workflowRepository;
@@ -55,6 +58,7 @@ public class ApprovalService {
         this.userRepository = userRepository;
         this.auditService = auditService;
         this.notificationService = notificationService;
+        this.grayReleaseService = grayReleaseService;
     }
 
     /** 提交审核时创建审批单；同一对象不允许存在多张待审批单 */
@@ -150,6 +154,8 @@ public class ApprovalService {
         entity.setStatus("已通过");
         markReviewed(entity, opinion);
         updateTargetStatus(entity, "灰度中");
+        // M15：进入灰度即写入放量策略（从 5% 起），后续在灰度治理页调档/全量/回滚
+        initGrayRelease(entity);
         auditService.success("审批通过", entity.getTargetName(), "发布审批",
                 "版本 " + entity.getTargetVersion() + detailOf(opinion));
         notificationService.notify(entity.getApplicant(), "发布审批已通过",
@@ -261,6 +267,21 @@ public class ApprovalService {
             return;
         }
         throw BizException.badRequest("不支持的审批对象类型：" + approval.getTargetType());
+    }
+
+    /**
+     * 进入灰度时初始化放量策略（M15）。
+     *
+     * <p>只为 AGENT / WORKFLOW 初始化；技能在审批通过时直接上架，不存在灰度放量阶段。
+     * 版本号取审批单上的目标版本，作为灰度版本；基线版本留空由灰度治理页在首次全量时补齐。</p>
+     */
+    private void initGrayRelease(ApprovalEntity approval) {
+        String type = approval.getTargetType();
+        if (!"AGENT".equals(type) && !"WORKFLOW".equals(type)) {
+            return;
+        }
+        grayReleaseService.onEnterGray(type, approval.getTargetId(), approval.getTargetName(),
+                approval.getTargetVersion(), null);
     }
 
     private String roleOf(String actor) {

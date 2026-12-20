@@ -57,6 +57,8 @@ class SkillApprovalFlowTest {
     private AuditService auditService;
     @Mock
     private NotificationService notificationService;
+    @Mock
+    private com.omnisynth.governance.gray.GrayReleaseService grayReleaseService;
 
     private ApprovalService approvalService;
     private ComponentEntity skill;
@@ -64,7 +66,7 @@ class SkillApprovalFlowTest {
     @BeforeEach
     void setUp() {
         approvalService = new ApprovalService(approvalRepository, agentRepository, workflowRepository,
-                componentRepository, userRepository, auditService, notificationService);
+                componentRepository, userRepository, auditService, notificationService, grayReleaseService);
         skill = new ComponentEntity();
         skill.setId("comp-1");
         skill.setName("图表生成");
