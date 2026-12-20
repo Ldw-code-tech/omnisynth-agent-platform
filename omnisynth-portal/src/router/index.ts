@@ -88,6 +88,8 @@ const routes: RouteRecordRaw[] = [
       { path: 'create/mcp-builder', redirect: '/developer/mcp-builder' },
       { path: 'developer/components', name: 'components', component: () => import('@/views/developer/ComponentView.vue'), meta: { title: '组件管理', module: 'developer' } },
       { path: 'developer/mcp', name: 'mcp', component: () => import('@/views/developer/McpView.vue'), meta: { title: 'MCP 服务网关', module: 'developer' } },
+      // 应用连接器（T-M8-05）：目录浏览、授权、启停与上架审核
+      { path: 'developer/connectors', name: 'connectors', component: () => import('@/views/developer/ConnectorView.vue'), meta: { title: '应用连接器', module: 'developer' } },
       { path: 'developer/mcp-import', name: 'mcp-import', component: () => import('@/views/developer/ToolImportView.vue'), meta: { title: '工具导入', module: 'developer' } },
       { path: 'developer/mcp-builder', name: 'mcp-builder', component: () => import('@/views/developer/McpServerBuilderView.vue'), meta: { title: 'MCP Server 构建器', module: 'developer' } },
       // 发布渠道（T-M11-05）：渠道配置、嵌入代码与调用量

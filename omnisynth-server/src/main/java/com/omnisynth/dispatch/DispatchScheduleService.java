@@ -205,6 +205,9 @@ public class DispatchScheduleService {
     /**
      * 启动补偿（T-M7-06）：应用就绪后以数据库为准，把启用调度的任务全部重新注册，
      * 保证「库里开着 = 调度器里跑着」；并补跑宕机期间错过的执行。
+     *
+     * <p>注册动作本身幂等，多实例各自注册同一份 JobKey 不会产生重复触发器；
+     * 补跑则会真正执行任务，因此按分片归属处理后交给 {@link #compensateMissed}。</p>
      */
     @EventListener(ApplicationReadyEvent.class)
     public void restoreOnStartup() {
@@ -224,20 +227,35 @@ public class DispatchScheduleService {
                 log.warn("启动恢复调度失败：taskId={}", task.getId(), e);
             }
         }
-        log.info("定时调度启动恢复完成：{} / {}", restored, tasks.size());
+        log.info("定时调度启动恢复完成：{} / {}（分片 {}/{}）", restored, tasks.size(),
+                quotaService.shardIndex() + 1, quotaService.shardTotal());
         compensateMissed(tasks);
     }
 
-    /** 错过任务补偿：下次执行时间已过期的启用任务立即补跑一次 */
+    /**
+     * 错过任务补偿：下次执行时间已过期的启用任务立即补跑一次。
+     *
+     * <p>补跑绕过 Quartz 直接扫库，多实例同时启动会各自补一遍，因此先按任务 ID 分片
+     * （T-M7-06），每个实例只处理归属自己的那一份；单分片部署时全部归属当前实例，
+     * 行为与分片前一致。</p>
+     */
     void compensateMissed(List<DispatchTaskEntity> tasks) {
         LocalDateTime now = LocalDateTime.now();
+        int skipped = 0;
         for (DispatchTaskEntity task : tasks) {
             LocalDateTime next = task.getNextFireAt();
             if (next == null || next.isAfter(now)) {
                 continue;
             }
+            if (!quotaService.ownsShard(task.getId())) {
+                skipped++;
+                continue;
+            }
             log.info("补充执行错过的调度任务：taskId={} 原计划 {}", task.getId(), next);
             triggerAsync(task, "补充执行：计划时间 " + next.format(TIME_FMT));
+        }
+        if (skipped > 0) {
+            log.info("错过任务补偿：{} 条归属其它分片，由对应实例补跑", skipped);
         }
     }
 
@@ -248,8 +266,9 @@ public class DispatchScheduleService {
     /**
      * Quartz 触发入口：每次到点执行一次。
      *
-     * <p>成功清零失败计数并推进下次执行时间；失败按线性退避安排重试，
-     * 超过上限置 blocked 并停机通知，避免任务无限重试拖垮配额。</p>
+     * <p>执行前先占任务租约（T-M7-06）：租约被存活实例持有时直接跳过，避免故障转移
+     * 判定期间同一任务被两个实例各跑一遍；成功清零失败计数并推进下次执行时间；
+     * 失败按指数退避安排重试，超过上限置 blocked 并停机通知，避免任务无限重试拖垮配额。</p>
      */
     public void fire(String taskId, String tenantId) {
         DispatchTaskEntity task = findTask(taskId, tenantId);
@@ -261,9 +280,14 @@ public class DispatchScheduleService {
             log.info("调度任务已停用，跳过本次触发：taskId={}", taskId);
             return;
         }
+        if (!quotaService.tryAcquireLease(taskId)) {
+            log.info("调度任务已由其它实例执行中，跳过本次触发：taskId={}", taskId);
+            return;
+        }
         try {
             quotaService.acquire(task.getTenantId());
         } catch (BizException queued) {
+            quotaService.releaseLease(taskId);
             // 同租户并发达上限：排队重排，不消耗重试次数
             LocalDateTime retryAt = LocalDateTime.now().plusSeconds(quotaService.busyRetrySeconds());
             task.setNextFireAt(retryAt);
@@ -286,6 +310,7 @@ public class DispatchScheduleService {
             handleFailure(task, error);
         } finally {
             quotaService.release(task.getTenantId());
+            quotaService.releaseLease(taskId);
         }
     }
 
@@ -344,23 +369,25 @@ public class DispatchScheduleService {
         });
     }
 
-    /** 失败处理：线性退避重试，超上限置 blocked 并停机通知 */
+    /** 失败处理：指数退避重试，超上限置 blocked、停机并通知 */
     private void handleFailure(DispatchTaskEntity task, Exception error) {
         int retry = task.getRetryCount() == null ? 0 : task.getRetryCount();
         int maxRetry = quotaService.maxRetry();
         String message = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
         if (retry < maxRetry) {
             int nextAttempt = retry + 1;
-            LocalDateTime retryAt = LocalDateTime.now().plusSeconds(quotaService.retryDelaySeconds(nextAttempt));
+            long delay = quotaService.retryDelaySeconds(nextAttempt);
+            LocalDateTime retryAt = LocalDateTime.now().plusSeconds(delay);
             task.setRetryCount(nextAttempt);
             task.setNextFireAt(retryAt);
             task.setUpdatedAt(LocalDateTime.now());
             taskRepository.save(task);
             appendSchedulerEvent(task, "SCHEDULE_RETRY",
-                    "第 " + nextAttempt + " 次执行失败：" + message + "，将于 " + retryAt.format(TIME_FMT) + " 重试");
+                    "第 " + nextAttempt + " 次执行失败：" + message + "，" + delay + " 秒后（"
+                            + retryAt.format(TIME_FMT) + "）重试");
             scheduleRetryOnce(task, retryAt);
-            log.warn("定时任务执行失败，安排重试：taskId={} attempt={} retryAt={}",
-                    task.getId(), nextAttempt, retryAt);
+            log.warn("定时任务执行失败，安排重试：taskId={} attempt={} delay={}s retryAt={}",
+                    task.getId(), nextAttempt, delay, retryAt);
             return;
         }
         task.setStatus("blocked");

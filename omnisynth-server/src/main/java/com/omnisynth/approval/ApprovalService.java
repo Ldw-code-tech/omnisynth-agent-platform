@@ -43,6 +43,8 @@ public class ApprovalService {
     private final PromptTemplateRepository promptTemplateRepository;
     /** 专家上架审批（M6） */
     private final ExpertRepository expertRepository;
+    /** 连接器上架审批（M8） */
+    private final com.omnisynth.mcp.connector.ConnectorRepository connectorRepository;
     private final UserRepository userRepository;
     private final AuditService auditService;
     private final NotificationService notificationService;
@@ -55,6 +57,7 @@ public class ApprovalService {
                            ComponentRepository componentRepository,
                            PromptTemplateRepository promptTemplateRepository,
                            ExpertRepository expertRepository,
+                           com.omnisynth.mcp.connector.ConnectorRepository connectorRepository,
                            UserRepository userRepository,
                            AuditService auditService,
                            NotificationService notificationService,
@@ -65,6 +68,7 @@ public class ApprovalService {
         this.componentRepository = componentRepository;
         this.promptTemplateRepository = promptTemplateRepository;
         this.expertRepository = expertRepository;
+        this.connectorRepository = connectorRepository;
         this.userRepository = userRepository;
         this.auditService = auditService;
         this.notificationService = notificationService;
@@ -283,6 +287,16 @@ public class ApprovalService {
                 template.setStatus(targetStatus);
                 template.setUpdatedAt(now);
                 promptTemplateRepository.save(template);
+            });
+            return;
+        }
+        // 连接器上架审核（T-M8-08）：没有灰度语义，通过即「已上架」，驳回/撤回回「调试中」
+        if ("CONNECTOR".equals(approval.getTargetType())) {
+            String targetStatus = "灰度中".equals(status) ? "已上架" : "调试中";
+            connectorRepository.findById(approval.getTargetId()).ifPresent(connector -> {
+                connector.setStatus(targetStatus);
+                connector.setUpdatedAt(now);
+                connectorRepository.save(connector);
             });
             return;
         }

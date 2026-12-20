@@ -47,17 +47,20 @@ public class FinetuneService {
     private final OmniProperties properties;
     private final AuditService auditService;
     private final TenantScope tenantScope;
+    private final FinetunePlatformClient platformClient;
 
     public FinetuneService(TuningFinetuneJobRepository jobRepository,
                            TuningSampleRepository sampleRepository,
                            OmniProperties properties,
                            AuditService auditService,
-                           TenantScope tenantScope) {
+                           TenantScope tenantScope,
+                           FinetunePlatformClient platformClient) {
         this.jobRepository = jobRepository;
         this.sampleRepository = sampleRepository;
         this.properties = properties;
         this.auditService = auditService;
         this.tenantScope = tenantScope;
+        this.platformClient = platformClient;
     }
 
     /**
@@ -80,6 +83,9 @@ public class FinetuneService {
                 ? "已入库" : request.sampleScope());
         entity.setSampleCount(corpus.size());
         entity.setTrainingParams(request.trainingParams());
+        // 关联智能体：闭环灰度步骤据此判定，未传则如实留空（前端提示先绑定）
+        entity.setAgentId(request.agentId() == null || request.agentId().isBlank()
+                ? null : request.agentId().trim());
         entity.setOwner(ActorContext.get());
         entity.setTenantId(tenantScope.currentTenantId());
         entity.setCreatedAt(LocalDateTime.now());
@@ -94,15 +100,25 @@ public class FinetuneService {
             entity.setSuggestion("可用样本仅 " + corpus.size() + " 条（建议至少 " + minSamples
                     + " 条），请先完成更多数据回流与标注质检，再提交微调。");
             entity.setFailureReason("样本量不足");
-        } else if (provider == null || provider.isBlank()) {
+        } else if (!platformClient.configured()) {
             entity.setStage("已降级");
             entity.setProvider(null);
             entity.setSuggestion(promptSuggestion(corpus));
-            entity.setFailureReason("训练平台未配置");
+            entity.setFailureReason(platformClient.missingReason());
         } else {
-            entity.setStage("已提交");
+            // 真实提交：拿到平台任务号才算提交成功，失败时如实落到「失败」而不是假装训练中
+            FinetunePlatformClient.SubmitResult result = platformClient.submit(
+                    entity.getName(), baseModel, corpus.size(), entity.getTrainingParams());
             entity.setProvider(provider);
-            entity.setProviderJobId(Ids.next("ext"));
+            if (result.ok()) {
+                entity.setStage("训练中");
+                entity.setProviderJobId(result.providerJobId());
+            } else {
+                entity.setStage("失败");
+                entity.setFailureReason(result.error());
+                entity.setSuggestion("训练平台提交失败，已保留本次语料（" + corpus.size()
+                        + " 条）。排查平台连通性与令牌后可直接重试提交。");
+            }
         }
         jobRepository.save(entity);
         auditService.success("提交微调任务", entity.getId(), "调优",
@@ -150,6 +166,35 @@ public class FinetuneService {
         entity.setUpdatedAt(LocalDateTime.now());
         jobRepository.save(entity);
         auditService.success("推进微调任务", entity.getId(), "调优", "阶段 " + stage);
+        return toView(entity);
+    }
+
+    /**
+     * 同步训练进度（T-M13-04）：向训练平台查询真实阶段并回写。
+     *
+     * <p>平台未配置、任务无平台任务号、或查询失败时不做任何修改并如实返回原状态——
+     * 训练阶段只能由真实平台推进，不能靠定时器“假装跑完了”。</p>
+     */
+    @Transactional
+    public TuningDtos.FinetuneView sync(String id) {
+        TuningFinetuneJobEntity entity = jobRepository.findById(id)
+                .orElseThrow(() -> BizException.notFound("微调任务不存在：" + id));
+        if (!platformClient.configured()) {
+            throw BizException.conflict(platformClient.missingReason() + "，无法同步训练进度");
+        }
+        if (entity.getProviderJobId() == null || entity.getProviderJobId().isBlank()) {
+            throw BizException.conflict("该任务没有平台任务号（可能已降级或提交失败），无法同步进度");
+        }
+        String stage = platformClient.queryStage(entity.getProviderJobId());
+        if (stage == null) {
+            throw new BizException(502, "训练平台暂时不可用，未更新任务阶段");
+        }
+        if (!stage.equals(entity.getStage())) {
+            entity.setStage(stage);
+            entity.setUpdatedAt(LocalDateTime.now());
+            jobRepository.save(entity);
+            auditService.success("同步微调进度", entity.getId(), "调优", "阶段 " + stage);
+        }
         return toView(entity);
     }
 

@@ -40,6 +40,7 @@ public record TaskPlan(String goal, String summary, int version, List<PlanStep> 
      * @param risky      是否高风险步骤：true 时执行前强制 HITL 确认（T-M2-08）
      * @param retries    允许的重试次数（指数退避上限，T-M2-09）
      * @param fallback   降级方案（T-M2-09）：重试耗尽后改写执行方式；为空表示无可降级
+     * @param hitlPolicy 失败后是否登记人工决策待办（T-M2-09 第三级）：为空表示不转人工
      */
     public record PlanStep(String stepId,
                            String title,
@@ -54,7 +55,25 @@ public record TaskPlan(String goal, String summary, int version, List<PlanStep> 
                            String phase,
                            boolean risky,
                            int retries,
-                           Fallback fallback) {
+                           Fallback fallback,
+                           HitlPolicy hitlPolicy) {
+
+        /**
+         * 兼容构造：既有调用方（计划解析、编辑器、重跑、分支）不传人工介入策略时，
+         * 语义为「失败即收口」，不产生额外待办。
+         */
+        public PlanStep(String stepId, String title, String detail, String stepType, String toolName,
+                        java.util.Map<String, Object> toolArgs, String modelRef, String prompt,
+                        List<String> knowledgeIds, List<String> dependsOn, String phase,
+                        boolean risky, int retries, Fallback fallback) {
+            this(stepId, title, detail, stepType, toolName, toolArgs, modelRef, prompt,
+                    knowledgeIds, dependsOn, phase, risky, retries, fallback, null);
+        }
+
+        /** 人工介入策略为空时统一返回「不转人工」 */
+        public HitlPolicy hitlPolicyOrNone() {
+            return hitlPolicy == null ? HitlPolicy.none() : hitlPolicy;
+        }
 
         /** 步骤类型常量：模型生成 */
         public static final String TYPE_MODEL = "model";
@@ -123,9 +142,37 @@ public record TaskPlan(String goal, String summary, int version, List<PlanStep> 
         }
     }
 
+    /**
+     * 人工介入策略（T-M2-09 第三级）。
+     *
+     * <p>失败处理三级链路的最后一级。任务清单的要求是「失败后能由人决定继续还是终止」，
+     * 但两类任务的诉求相反，因此做成显式策略而不是平台一刀切：</p>
+     * <ul>
+     *   <li><b>交互式任务</b>（用户在页面上看着跑）：失败后登记一条待决策待办，
+     *       人可以选择「补跑该步后继续」或「终止」；</li>
+     *   <li><b>自动跑批</b>（定时调度、无人值守）：不能把任务挂起等一个可能永远不来的决策，
+     *       失败即收口为 FAILED，保留失败现场供事后排查。</li>
+     * </ul>
+     *
+     * <p>{@code escalateOnFailure=false}（默认）就是既有行为，不改变任何已上线任务。</p>
+     *
+     * @param escalateOnFailure 失败后是否登记人工决策待办
+     */
+    public record HitlPolicy(boolean escalateOnFailure) {
+
+        /** 默认策略：失败即收口，不转人工 */
+        public static HitlPolicy none() {
+            return new HitlPolicy(false);
+        }
+
+        /** 交互式任务策略：失败后转人工决策 */
+        public static HitlPolicy onFailure() {
+            return new HitlPolicy(true);
+        }
+    }
+
     /** 步骤列表为空时统一返回空列表 */
-    public List<PlanStep> stepsOrEmpty() {
-        return steps == null ? List.of() : steps;
+    public List<PlanStep> stepsOrEmpty() {        return steps == null ? List.of() : steps;
     }
 
     /** 计划是否可直接执行：至少一步，且每个 stepId 唯一 */

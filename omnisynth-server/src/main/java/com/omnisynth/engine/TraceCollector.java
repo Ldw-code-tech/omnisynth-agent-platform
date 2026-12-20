@@ -45,9 +45,11 @@ public class TraceCollector {
     private static final int OUTPUT_SUMMARY_LIMIT = 2000;
 
     private final ObjectMapper objectMapper;
+    private final OtelExporter otelExporter;
 
-    public TraceCollector(ObjectMapper objectMapper) {
+    public TraceCollector(ObjectMapper objectMapper, OtelExporter otelExporter) {
         this.objectMapper = objectMapper;
+        this.otelExporter = otelExporter;
     }
 
     /**
@@ -119,6 +121,17 @@ public class TraceCollector {
             node.setTraceAgentId(agentId);
         }
         node.setTraceMetaJson(toMetaJson(call));
+        // T-M10-06：外部 APM 上报是旁路能力，未配置端点时 export 内部直接返回
+        try {
+            otelExporter.export(node);
+        } catch (RuntimeException e) {
+            log.debug("OTel 导出失败，已忽略：{}", e.getMessage());
+        }
+    }
+
+    /** 当前是否真的向上游 APM 上报，供执行详情页如实展示观测状态 */
+    public boolean exporting() {
+        return otelExporter != null && otelExporter.exporting();
     }
 
     /**

@@ -209,10 +209,100 @@ class DispatchScheduleServiceTest {
     }
 
     @Test
-    void retryDelayGrowsLinearlyAndCapsAtFiveMinutes() {
+    void retryDelayGrowsExponentiallyAndCapsAtFiveMinutes() {
         assertEquals(60, quotaService.retryDelaySeconds(1));
-        assertEquals(180, quotaService.retryDelaySeconds(3));
+        assertEquals(120, quotaService.retryDelaySeconds(2));
+        assertEquals(240, quotaService.retryDelaySeconds(3));
+        assertEquals(300, quotaService.retryDelaySeconds(4));
         assertEquals(300, quotaService.retryDelaySeconds(10));
+    }
+
+    @Test
+    void shardAssignmentIsStableAndPartitioned() {
+        DispatchQuotaService sharded = new DispatchQuotaService(2, 3, 60, 30, 3, 1, 300);
+        int owned = 0;
+        for (int i = 0; i < 30; i++) {
+            String taskId = "dt-" + i;
+            // 同一任务在任何时刻的归属必须稳定，否则补偿会被重复执行
+            assertEquals(sharded.ownsShard(taskId), sharded.ownsShard(taskId));
+            if (sharded.ownsShard(taskId)) {
+                owned++;
+            }
+        }
+        assertTrue(owned > 0 && owned < 30, "三分片时应有任务归属本实例，但不是全部");
+        assertEquals(1, sharded.shardIndex());
+        assertEquals(3, sharded.shardTotal());
+        assertTrue(new DispatchQuotaService(2, 3, 60, 30).ownsShard("any"),
+                "单分片部署时所有任务都归属当前实例");
+    }
+
+    @Test
+    void missedCompensationSkipsTasksOwnedByOtherShards() {
+        DispatchQuotaService sharded = new DispatchQuotaService(2, 3, 60, 30, 2, 0, 300);
+        DispatchScheduleService shardedService = new DispatchScheduleService(taskRepository, dispatchService,
+                executionService, engineExecutionService, new TriggerFactory(), notificationService,
+                schedulerProvider, sharded, developerService, new ObjectMapper(), directExecutor);
+        DispatchTaskEntity missed = cronTask("dt-21");
+        missed.setNextFireAt(LocalDateTime.now().minusHours(1));
+        // 找一个明确不属于本分片的任务 ID
+        String foreignId = "dt-22";
+        while (sharded.ownsShard(foreignId)) {
+            foreignId += "x";
+        }
+        final String foreignTaskId = foreignId;
+        DispatchTaskEntity foreign = cronTask(foreignTaskId);
+        foreign.setNextFireAt(LocalDateTime.now().minusHours(1));
+        when(taskRepository.findByIdAndTenantId(anyString(), anyString())).thenAnswer(invocation -> {
+            String id = invocation.getArgument(0);
+            if (id.equals("dt-21")) {
+                return Optional.of(missed);
+            }
+            if (id.equals(foreignTaskId)) {
+                return Optional.of(foreign);
+            }
+            return Optional.empty();
+        });
+        when(executionService.run(anyString())).thenReturn(new DispatchDtos.RunResult("e-21", "SUCCESS", "完成"));
+
+        shardedService.compensateMissed(List.of(missed, foreign));
+
+        verify(executionService).run("dt-21");
+        verify(executionService, never()).run(foreignTaskId);
+    }
+
+    @Test
+    void leaseBlocksConcurrentOwnerAndAllowsTakeoverAfterExpiry() {
+        // TTL≈0 的租约等价于「持有者已失联」，用于验证接管路径
+        DispatchQuotaService expiring = new DispatchQuotaService(2, 3, 60, 30, 1, 0, 0);
+        assertTrue(expiring.tryAcquireLease("dt-30"));
+        assertTrue(expiring.tryAcquireLease("dt-30"), "同一持有者重复占用视为重入");
+
+        DispatchQuotaService normal = new DispatchQuotaService(2, 3, 60, 30, 1, 0, 300);
+        assertTrue(normal.tryAcquireLease("dt-30"), "租约已过期，其它实例可接管");
+        assertFalse(normal.renewLease("dt-31"), "未持有的租约不能续期");
+        normal.releaseLease("dt-30");
+        assertEquals(0, normal.activeLeases());
+        assertFalse(normal.renewLease("dt-30"), "已释放的租约不能再续期");
+    }
+
+    @Test
+    void fireSkippedWhenLeaseHeldElsewhere() {
+        DispatchQuotaService busyQuota = new DispatchQuotaService(2, 3, 60, 30) {
+            @Override
+            public boolean tryAcquireLease(String taskId) {
+                return false;
+            }
+        };
+        DispatchScheduleService leasedService = new DispatchScheduleService(taskRepository, dispatchService,
+                executionService, engineExecutionService, new TriggerFactory(), notificationService,
+                schedulerProvider, busyQuota, developerService, new ObjectMapper(), directExecutor);
+        DispatchTaskEntity task = cronTask("dt-31");
+        when(taskRepository.findByIdAndTenantId("dt-31", "t-1")).thenReturn(Optional.of(task));
+
+        leasedService.fire("dt-31", "t-1");
+
+        verify(executionService, never()).run("dt-31");
+        assertEquals(0, task.getRetryCount(), "被其它实例占用不算失败，不消耗重试");
     }
 
     @Test

@@ -7,6 +7,9 @@
       </div>
       <div class="acts">
         <span class="chip primary">{{ DOCS.length }} 份文档</span>
+        <a-button v-if="specAvailable" size="small" :loading="specLoading" @click="downloadSpec">
+          <template #icon><icon-download /></template>下载 OpenAPI 规范
+        </a-button>
       </div>
     </div>
 
@@ -73,11 +76,11 @@
  * - 文档内容为平台一侧的静态口径，后续可替换为后端文档接口；
  * - 路由 /docs/:doc 控制当前文档，未知编号回退到第一篇。
  */
-import { computed, type Component } from 'vue'
+import { computed, onMounted, ref, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import {
-  IconBook, IconCode, IconCommand, IconFile, IconLink, IconSafe
+  IconBook, IconCode, IconCommand, IconDownload, IconFile, IconLink, IconSafe
 } from '@arco-design/web-vue/es/icon'
 
 interface DocSection {
@@ -543,10 +546,126 @@ curl -X POST https://[平台域名]/api/v1/public/channel/[渠道ID]/ask \\
       }
     ]
   }
+  {
+    id: 'openapi',
+    title: 'OpenAPI 规范',
+    category: '接入与开发',
+    summary: '平台对外接口的机器可读规范，覆盖认证、对话、任务、文件与调度五类能力，可直接导入 Postman、Apifox 或生成 SDK。',
+    updated: '2026-12-21',
+    icon: IconFile,
+    sections: [
+      {
+        h: '获取方式',
+        p: ['规范以 OpenAPI 3.0.3 描述，由平台后端按对外可用口径维护，与实现同源；页面右上角「下载 OpenAPI 规范」等同于直接调用下列接口。'],
+        code: {
+          lang: 'bash',
+          text: `curl https://[平台域名]/api/v1/openapi/spec -o omnisynth-openapi.json`
+        }
+      },
+      {
+        h: '覆盖范围',
+        list: [
+          '认证：账号密码登录换取 JWT，后续请求携带 Authorization: Bearer <token>',
+          '对话：会话创建与列表、发送消息、SSE 流式对话',
+          '任务：任务创建与列表、启动执行、产物查询',
+          '文件：默认工作空间、目录浏览、多文件上传（multipart 字段名 files）',
+          '调度：调度清单、按 cron 或固定间隔设置触发'
+        ]
+      },
+      {
+        h: '导入第三方工具',
+        list: [
+          'Postman：Import → 选择下载的 JSON 文件，服务器地址自动带入',
+          'Apifox：项目设置 → 导入数据 → OpenAPI/Swagger，选择 3.0 格式',
+          '代码生成：openapi-generator-cli generate -i omnisynth-openapi.json -g typescript-fetch -o ./sdk'
+        ]
+      },
+      {
+        h: '响应包络',
+        p: ['除渠道嵌入等匿名接口外，平台统一使用同一响应包络，业务数据在 data 字段中；code 为 0 表示成功。'],
+        code: {
+          lang: 'json',
+          text: `{
+  "code": 0,
+  "message": "ok",
+  "data": { }
+}`
+        }
+      },
+      {
+        h: '维护约定',
+        list: [
+          '规范只描述对外可用接口，内部管理接口不纳入，避免暴露后台路径',
+          '新增对外接口时同步更新规范与本文档，两侧口径一致',
+          '规范随平台版本号一同递增，页面展示版本即当前实例版本'
+        ]
+      }
+    ]
+  },
+  {
+    id: 'sdk',
+    title: 'JS SDK 接入',
+    category: '接入与开发',
+    summary: '一行 script 把智能体对话挂到任意网页：悬浮挂件与内嵌面板两种形态，鉴权复用所属应用 AppKey。',
+    updated: '2026-12-21',
+    icon: IconLink,
+    sections: [
+      {
+        h: '引入脚本',
+        p: ['在页面底部引入 SDK，data-channel 必填，其余为可选外观参数。脚本异步加载，不阻塞页面渲染。'],
+        code: {
+          lang: 'html',
+          text: `[script] src="https://[平台域名]/sdk/omnisynth-embed.js"
+        data-channel="[渠道ID]"
+        data-appkey="[AppKey]"
+        data-title="在线助手"
+        data-color="#165DFF"
+        data-mode="widget"
+        defer [/script]`
+        }
+      },
+      {
+        h: '形态选择',
+        list: [
+          'widget：右下角悬浮按钮 + 弹出对话框，适合官网、帮助中心，改造成本最低',
+          'embed：直接在指定位置插入 iframe 面板，适合产品页内嵌说明区',
+          '两种形态共用同一渠道配置，主题色、标题与欢迎语在渠道页维护'
+        ]
+      },
+      {
+        h: '运行时控制',
+        p: ['脚本加载完成后可通过全局对象主动控制面板显隐，用于「联系我们」按钮等场景。'],
+        code: {
+          lang: 'javascript',
+          text: `window.OmniSynthEmbed?.open()
+window.OmniSynthEmbed?.close()
+window.OmniSynthEmbed?.toggle()`
+        }
+      },
+      {
+        h: '鉴权与安全',
+        list: [
+          'AppKey 来自渠道所属应用，渠道不额外签发密钥',
+          '务必在渠道中配置域名白名单，否则 AppKey 可能被第三方站点盗用',
+          '浏览器按 Origin 上报来源，服务端非白名单域名直接 403',
+          'AppKey 会在页面源码中可见，请勿在渠道中绑定高权限应用'
+        ]
+      },
+      {
+        h: '常见问题',
+        list: [
+          '面板不显示：检查 data-channel 是否为渠道 ID，以及渠道状态是否为启用',
+          '403 来源不在白名单：白名单只填域名，不要带协议、路径与端口',
+          '样式冲突：SDK 使用 Shadow DOM 隔离，若宿主全局设置了 transform 会影响 fixed 定位',
+          '对话无响应：确认渠道已绑定智能体，且应用下存在启用状态的 AppKey'
+        ]
+      }
+    ]
+  }
 ]
 
 const DOC_GROUPS = [
-  { title: '接入与开发', ids: ['api', 'channel', 'toolchain'] },
+  { title: '接入与开发', ids: ['api', 'openapi', 'sdk', 'channel', 'toolchain'] },
   { title: '服务与合规', ids: ['sla', 'security', 'terms', 'invoice'] }
 ]
 
@@ -572,6 +691,42 @@ async function copyLink() {
     Message.success('文档链接已复制')
   } catch {
     Message.warning('复制失败，请从浏览器地址栏复制')
+  }
+}
+
+/** 探测规范接口是否可用：未部署该版本时按钮不出现，避免点击报错 */
+const specAvailable = ref(false)
+const specLoading = ref(false)
+
+onMounted(async () => {
+  try {
+    const res = await fetch('/api/v1/openapi/spec', { headers: { Accept: 'application/json' } })
+    specAvailable.value = res.ok
+  } catch {
+    specAvailable.value = false
+  }
+})
+
+/** 下载规范：直接保存后端返回的 OpenAPI 文档，保证与实现同源 */
+async function downloadSpec() {
+  specLoading.value = true
+  try {
+    const res = await fetch('/api/v1/openapi/spec', { headers: { Accept: 'application/json' } })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const body = await res.json()
+    const spec = body?.data ?? body
+    const blob = new Blob([JSON.stringify(spec, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'omnisynth-openapi.json'
+    a.click()
+    URL.revokeObjectURL(url)
+    Message.success('规范已下载')
+  } catch (e) {
+    Message.error(`下载失败：${(e as Error).message}`)
+  } finally {
+    specLoading.value = false
   }
 }
 </script>

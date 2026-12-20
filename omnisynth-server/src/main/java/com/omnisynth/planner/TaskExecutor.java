@@ -470,6 +470,13 @@ public class TaskExecutor {
         int retryCount = 0;
         try {
             result = dispatch(ctx, step, stepType, outputs);
+            // 工具调用返回后复查超时（T-M2-07）：卡住的调用一旦返回就立刻判定，
+            // 不再等到下一步边界，避免「慢但成功的调用」把任务拖成无限长。
+            TaskBudgetGuard.BudgetVerdict timeout = budgetGuard.checkTimeout(
+                    taskStore.require(taskId), assembler.readBudget(taskStore.require(taskId)));
+            if (timeout.exhausted()) {
+                throw BizException.conflict(timeout.reason());
+            }
         } catch (BizException e) {
             // 控制闸触顶等确定性终止：不重试、不降级，直接收口
             state.failNode(taskId, step.stepId(), e.getMessage(), 0);
@@ -519,12 +526,41 @@ public class TaskExecutor {
         if (degraded != null) {
             return degraded;
         }
-        // 降级不可用 → 交由主循环把任务收口为「失败」。
-        // 不再伪造一个「等待人工确认」的停点：此前该分支会让任务停在 WAITING_HITL，
-        // 却没有任何待确认待办可点，任务因此永久挂在「执行中」。
+        // 降级不可用 → 先把失败现场固化为一条可人工决策的待办，再由主循环收口为「失败」。
+        // T-M2-09 第三级：escale 不是状态迁移，只写待确认记录，因此不会让任务停在执行中；
+        // 用户在待办里点「继续」即走 hitl 接口从下一步续跑，点「驳回」则保持失败结论。
+        escalateIfConfigured(ctx.taskId, step, tried.lastMessage);
         log.warn("步骤重试与降级均失败，任务将按失败收口：taskId={} stepId={} 原因：{}",
                 ctx.taskId, step.stepId(), tried.lastMessage);
         return null;
+    }
+
+    /**
+     * 失败链路的人工介入登记（T-M2-09 第三级）。
+     *
+     * <p>与旧实现的关键差异：<b>不迁移任务状态</b>。旧代码会把任务置 WAITING_HITL，
+     * 但自动跑批无人值守时任务会永久挂起；现在的做法是保留 FAILED 终态，
+     * 只在待办里留一条「失败待决策」，让值守的人有机会补跑，不值守也不会卡住队列。</p>
+     *
+     * <p>为空的 {@code hitlPolicy} 或策略为「不转人工」时整段跳过，
+     * 因此默认行为仍是「失败即失败」，不改变既有任务语义。</p>
+     */
+    private void escalateIfConfigured(String taskId, TaskPlan.PlanStep step, String failureReason) {
+        if (!shouldEscalate(step)) {
+            return;
+        }
+        try {
+            state.registerFailureHitl(taskId, step, failureReason);
+        } catch (Exception e) {
+            // 登记待办是旁路能力：失败不能反过来影响主流程的收口
+            log.warn("失败待人工决策登记失败（不影响任务收口）：taskId={} stepId={} 原因：{}",
+                    taskId, step.stepId(), e.getMessage());
+        }
+    }
+
+    /** 是否需要为该步骤登记人工决策待办 */
+    private boolean shouldEscalate(TaskPlan.PlanStep step) {
+        return step != null && step.hitlPolicyOrNone().escalateOnFailure();
     }
 
     /** 重试结果：成功时带结果；失败时带最后一次错误文案（降级要用） */
@@ -762,6 +798,12 @@ public class TaskExecutor {
                 TaskBudgetGuard.BudgetVerdict verdict = budgetGuard.checkTokens(fresh, config);
                 if (verdict.exhausted()) {
                     throw BizException.conflict(verdict.reason());
+                }
+                // 超时护栏（T-M2-07）：模型调用是耗时最长的一环，返回后立即复查，
+                // 避免任务在「每次调用都很慢但都没报错」的情况下无限拖长。
+                TaskBudgetGuard.BudgetVerdict timeout = budgetGuard.checkTimeout(fresh, config);
+                if (timeout.exhausted()) {
+                    throw BizException.conflict(timeout.reason());
                 }
 
                 String content = result.content() == null ? "" : result.content().strip();

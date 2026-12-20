@@ -56,8 +56,9 @@ public class ExecutorConfig {
      * 「这次调用属于哪个任务的哪一步」，方法签名里拿不到该上下文。</p>
      */
     @Bean
-    public com.omnisynth.engine.TraceCollector traceCollector(com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
-        return new com.omnisynth.engine.TraceCollector(objectMapper);
+    public com.omnisynth.engine.TraceCollector traceCollector(com.fasterxml.jackson.databind.ObjectMapper objectMapper,
+                                                              com.omnisynth.engine.OtelExporter otelExporter) {
+        return new com.omnisynth.engine.TraceCollector(objectMapper, otelExporter);
     }
 
     /**

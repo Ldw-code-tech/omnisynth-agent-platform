@@ -159,6 +159,8 @@ export const tuning = {
     baseModel?: string
     sampleScope?: string
     trainingParams?: string
+    /** 可选：关联智能体，闭环灰度步骤据此判定 */
+    agentId?: string
   }) {
     return request<FinetuneJob>('/v1/tuning/finetune', { method: 'POST', body })
   },
@@ -169,8 +171,21 @@ export const tuning = {
     })
   },
 
+  /** 从训练平台同步真实进度；平台未配置时后端返回 409 并说明原因 */
+  syncJob(id: string) {
+    return request<FinetuneJob>(`/v1/tuning/finetune/${encodeURIComponent(id)}/sync`, { method: 'POST' })
+  },
+
   loop(jobId: string) {
     return request<LoopView>(`/v1/tuning/loop/${encodeURIComponent(jobId)}`)
+  },
+
+  /** 回流样本同步为评测用例（幂等），返回本次新增条数 */
+  syncEvalCases(jobId: string) {
+    return request<{ jobId: string; created: number }>(
+      `/v1/tuning/loop/${encodeURIComponent(jobId)}/sync-eval`,
+      { method: 'POST' }
+    )
   },
 
   applyLoop(jobId: string, agentId: string) {

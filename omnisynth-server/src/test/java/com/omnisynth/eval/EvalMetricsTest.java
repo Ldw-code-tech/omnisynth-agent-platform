@@ -174,4 +174,51 @@ class EvalMetricsTest {
 
         assertEquals(0, view.total());
     }
+
+    @Test
+    void successRateIgnoresDegradedJudgeButKeepsOutput() {
+        // 降级（LLM 评委不可用，退回规则）不等于调用失败：有实际输出就应计入成功率
+        EvalResultEntity degraded = row("run-1", "v1.2", 1, 100, 10, true, "2025-01-01");
+        degraded.setDegraded(1);
+        EvalResultEntity failed = row("run-1", "v1.2", 0, 100, 0, false, "2025-01-01");
+        when(resultRepository.findAll()).thenReturn(List.of(degraded, failed));
+
+        EvalDtos.MetricsView view = metrics.metrics("agent-1", 0);
+
+        assertEquals(50.0, view.successRate());
+        assertEquals(1, view.degradedCount());
+    }
+
+    @Test
+    void versionMetricMergesRepeatedRunsOfSameVersion() {
+        List<EvalResultEntity> rows = List.of(
+                row("run-1", "v1.2", 1, 100, 10, true, "2025-01-01"),
+                row("run-2", "v1.2", 0, 300, 10, true, "2025-01-02"),
+                row("run-3", "v1.3", 1, 50, 10, true, "2025-01-03"));
+        when(resultRepository.findAll()).thenReturn(rows);
+
+        EvalDtos.MetricsView view = metrics.metrics("agent-1", 0);
+
+        assertEquals(2, view.versions().size());
+        EvalDtos.VersionMetric v12 = view.versions().stream()
+                .filter(item -> "v1.2".equals(item.version())).findFirst().orElseThrow();
+        assertEquals(2, v12.total());
+        assertEquals(1, v12.passed());
+        assertEquals(50.0, v12.accuracy());
+        assertEquals(200, v12.avgLatencyMs());
+        assertEquals("2025-01-02 10:00", v12.lastRunAt());
+    }
+
+    @Test
+    void costAggregatesAcrossTenantScopedRows() {
+        EvalResultEntity first = row("run-1", "v1.2", 1, 100, 1000, true, "2025-01-01");
+        EvalResultEntity second = row("run-2", "v1.2", 1, 100, 500, true, "2025-01-02");
+        first.setCost(BigDecimal.ZERO);
+        when(resultRepository.findAll()).thenReturn(List.of(first, second));
+
+        EvalDtos.MetricsView view = metrics.metrics("agent-1", 0);
+
+        assertEquals(1500L, view.totalTokens());
+        assertEquals(0.5, view.totalCost(), 0.0001);
+    }
 }

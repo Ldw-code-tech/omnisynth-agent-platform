@@ -77,7 +77,19 @@ public class TuningFinetuneJobEntity {
     @Column(length = 40)
     private String tenantId = "t-1";
 
+    /** 关联智能体：产物最终要落到哪个智能体上，闭环的灰度步骤据此判定（T-M13-05） */
+    @Column(length = 64)
+    private String agentId;
+
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;
+
+    public String getAgentId() {
+        return agentId;
+    }
+
+    public void setAgentId(String agentId) {
+        this.agentId = agentId;
+    }
 }

@@ -17,7 +17,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class TraceCollectorTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private final TraceCollector collector = new TraceCollector(objectMapper);
+    private final TraceCollector collector = new TraceCollector(objectMapper, exporter());
+
+    /** 未开启 OTel（默认态），用于验证采集在无 APM 时照常工作 */
+    private static OtelExporter exporter() {
+        com.omnisynth.config.OmniProperties properties = new com.omnisynth.config.OmniProperties();
+        properties.getObserve().setOtelEnabled(false);
+        return OtelExporter.detached(properties, "", "omnisynth-server", 1000, 16);
+    }
 
     private ExecutionNodeEntity node() {
         ExecutionNodeEntity node = new ExecutionNodeEntity();

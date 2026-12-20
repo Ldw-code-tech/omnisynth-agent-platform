@@ -355,6 +355,29 @@ public class TaskExecutionState {
     }
 
     /**
+     * 失败待人工决策登记（T-M2-09 第三级）。
+     *
+     * <p>与 {@link #escalateToHuman} 的区别是<b>不动任务状态</b>：
+     * 任务仍按失败收口，只在待办里留一条「失败待决策」记录。
+     * 这样无人值守的自动跑批不会被挂起，值守的人又有机会补跑。</p>
+     *
+     * <p>若该任务随后被人工「继续」，{@code hitl} 接口会按记录里的节点续跑；
+     * 若被驳回，任务保持失败结论。重复调用只复用已有待办，不会刷出多条。</p>
+     *
+     * @param step          失败的步骤定义
+     * @param failureReason 失败原因（作为决策依据）
+     */
+    @Transactional
+    public void registerFailureHitl(String taskId, TaskPlan.PlanStep step, String failureReason) {
+        taskStore.find(taskId).ifPresent(task -> {
+            String reason = "步骤失败待人工决策：" + (failureReason == null || failureReason.isBlank()
+                    ? "重试与降级均未成功" : failureReason);
+            createHitlTask(task, step.stepId(), step.title(), step.stepType(), step.toolName(), step.detail(), reason);
+        });
+        eventPublisher.task(taskId, "步骤失败待人工决策：" + step.title());
+    }
+
+    /**
      * 失败转人工介入（T-M2-09 第三级）。
      *
      * <p>当重试耗尽且没有可用降级方案时，任务不应该「一步失败、整单判死」，

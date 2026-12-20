@@ -241,6 +241,9 @@
             <a-form-item label="训练超参（JSON，可留空）">
               <a-input v-model="jobForm.trainingParams" placeholder='{"learningRate":"1e-4","maxSteps":1500}' />
             </a-form-item>
+            <a-form-item label="关联智能体 ID（可选，闭环灰度步骤据此判定）">
+              <a-input v-model="jobForm.agentId" placeholder="如 agent-xx，可留空，之后在闭环抽屉里再应用" />
+            </a-form-item>
             <a-space>
               <a-button type="primary" :loading="creating" @click="createJob">提交微调任务</a-button>
               <a-button @click="resetJobForm">重置</a-button>
@@ -271,6 +274,13 @@
                   size="mini"
                   @click="advance(job, '已完成')"
                 >标记完成</a-button>
+                <a-button
+                  v-if="job.providerJobId"
+                  type="text"
+                  size="mini"
+                  :loading="syncingJob === job.id"
+                  @click="syncJob(job)"
+                >同步进度</a-button>
                 <a-button type="text" size="mini" @click="openLoop(job)">闭环追踪</a-button>
               </a-space>
             </div>
@@ -298,6 +308,11 @@
                 :status="stepStatus(step.status)"
               />
             </a-steps>
+            <a-divider />
+            <a-space>
+              <a-button :loading="syncingEval" @click="syncEval">回流样本同步为评测用例</a-button>
+              <span class="small muted">幂等：重复点击不会重复建用例</span>
+            </a-space>
             <a-divider />
             <a-form layout="vertical" auto-label-width>
               <a-form-item label="应用到的智能体 ID">
@@ -404,6 +419,8 @@ const selectedPreset = ref('')
 const loopVisible = ref(false)
 const loop = ref<LoopView | null>(null)
 const applyAgentId = ref('')
+const syncingJob = ref('')
+const syncingEval = ref(false)
 
 const assignVisible = ref(false)
 const assignSample = ref<TuningSample | null>(null)
@@ -417,7 +434,13 @@ const submitForm = reactive({ judge: '修正', resultText: '' })
 const reviewVisible = ref(false)
 const reviewForm = reactive({ approved: true, comment: '' })
 
-const jobForm = reactive({ name: '', baseModel: '', sampleScope: '已入库', trainingParams: '' })
+const jobForm = reactive({
+  name: '',
+  baseModel: '',
+  sampleScope: '已入库',
+  trainingParams: '',
+  agentId: ''
+})
 
 const statCards = computed(() => [
   { label: '样本总量', value: stats.value?.total ?? 0, hint: '已回流的历史信号' },
@@ -618,6 +641,7 @@ function resetJobForm() {
   jobForm.baseModel = ''
   jobForm.sampleScope = '已入库'
   jobForm.trainingParams = ''
+  jobForm.agentId = ''
 }
 
 async function createJob() {
@@ -631,7 +655,8 @@ async function createJob() {
       name: jobForm.name.trim(),
       baseModel: jobForm.baseModel.trim() || undefined,
       sampleScope: jobForm.sampleScope,
-      trainingParams: jobForm.trainingParams.trim() || undefined
+      trainingParams: jobForm.trainingParams.trim() || undefined,
+      agentId: jobForm.agentId.trim() || undefined
     })
     if (job.stage === '已降级') {
       Message.warning(`已降级：${job.failureReason}，已生成提示词优化建议`)
@@ -664,6 +689,37 @@ async function openLoop(job: FinetuneJob) {
     loop.value = await tuning.loop(job.id)
   } catch (error) {
     Message.error((error as Error).message)
+  }
+}
+
+async function syncJob(job: FinetuneJob) {
+  syncingJob.value = job.id
+  try {
+    const updated = await tuning.syncJob(job.id)
+    Message.success(`已同步，当前阶段：${updated.stage}`)
+    await loadJobs()
+  } catch (error) {
+    Message.error((error as Error).message)
+  } finally {
+    syncingJob.value = ''
+  }
+}
+
+async function syncEval() {
+  if (!loop.value) return
+  syncingEval.value = true
+  try {
+    const result = await tuning.syncEvalCases(loop.value.jobId)
+    if (result.created > 0) {
+      Message.success(`已同步 ${result.created} 条评测用例`)
+    } else {
+      Message.info('没有新增用例（此前已同步或暂无已入库样本）')
+    }
+    loop.value = await tuning.loop(loop.value.jobId)
+  } catch (error) {
+    Message.error((error as Error).message)
+  } finally {
+    syncingEval.value = false
   }
 }
 

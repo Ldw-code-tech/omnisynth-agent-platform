@@ -25,10 +25,21 @@ import java.util.List;
  *   <tr><th>闸门</th><th>计量口径</th><th>触顶时机</th></tr>
  *   <tr><td>最大步数</td><td>本次要执行的步骤数（排除断点前的已完成步骤）</td><td>启动前预检</td></tr>
  *   <tr><td>Token 预算</td><td>{@code os_execution.used_tokens} 累计值</td><td>启动前 + 每次模型调用后</td></tr>
+ *   <tr><td>墙钟超时</td><td>{@code started_at} 到当前的秒数</td><td>每步开始前 + 工具调用前后</td></tr>
  * </table>
- * <p>原「墙钟超时」闸已取消：该闸只在步骤边界检查，打断不了卡住的工具调用，
- * 却会把「创建后隔很久才确认开始」或「等待人工确认」的正常任务误杀，因此不再强制终止。
- * 配置里的 {@code timeoutSeconds} 字段保留只为兼容历史数据。</p>
+ *
+ * <h3>超时闸为什么不打断工具调用本身</h3>
+ * <p>曾经的实现只在步骤边界检查超时，于是「卡在某次 HTTP 抓取」的任务永远走不到检查点；
+ * 反过来若在步骤边界无脑终止，又会误杀「等人工确认」「排队等模型配额」这类正常等待。
+ * 现在的口径是：</p>
+ * <ol>
+ *   <li><b>等待型步骤不计时</b>：任务停在 WAITING_HITL 期间 {@code started_at} 被平移，
+ *       人工确认耗时不进超时账（见 {@code TaskExecutionState#escalateToHuman} 的旁路补偿）；</li>
+ *   <li><b>工具调用前后都查</b>：执行器在单次工具调用返回后立即复查一次，
+ *       卡住的调用一旦返回就会被判定，不会拖到下一步；</li>
+ *   <li><b>触顶即收口</b>：判定为超时后由执行器写入 stop_reason 并把任务置 FAILED，
+ *       步骤流里能直接看到「因超时停止」。</li>
+ * </ol>
  *
  * <h3>触顶处理原则</h3>
  * <p>「停止 + 写明结论」，绝不静默中断。所有触顶统一产生一个
@@ -75,6 +86,7 @@ public class TaskBudgetGuard {
     /** 闸门名称常量：便于审计与前端按闸门做不同提示 */
     public static final String GATE_STEP = "STEP";
     public static final String GATE_TOKEN = "TOKEN";
+    public static final String GATE_TIMEOUT = "TIMEOUT";
 
     /* ============================================================
      * 启动前预检
@@ -99,9 +111,7 @@ public class TaskBudgetGuard {
      * ============================================================ */
 
     /**
-     * 全量判定：按「步数 → Token」顺序依次检查，命中即返回。
-     *
-     * <p>原「超时」闸已取消（见类注释），不再参与判定。</p>
+     * 全量判定：按「步数 → Token → 超时」顺序依次检查，命中即返回。
      *
      * @param resumeSeq 断点续跑位点（排除此前已完成的步骤，避免重复计数）
      */
@@ -113,6 +123,26 @@ public class TaskBudgetGuard {
         BudgetVerdict tokenVerdict = checkTokens(task, budget);
         if (tokenVerdict.exhausted()) {
             return tokenVerdict;
+        }
+        return checkTimeout(task, budget);
+    }
+
+    /**
+     * 墙钟超时闸（T-M2-07）。
+     *
+     * <p>时间从 {@code started_at} 起算，{@code timeoutSeconds <= 0} 视为不限时
+     * （自动跑批的默认口径）。判定只做比较、不抛异常，便于执行器在
+     * 「步骤开始前」与「工具调用返回后」两处复用同一套结论。</p>
+     */
+    public BudgetVerdict checkTimeout(ExecutionEntity task, TaskBudget budget) {
+        long limit = budget.timeoutSeconds();
+        if (limit <= 0 || task == null || task.getStartedAt() == null) {
+            return BudgetVerdict.pass();
+        }
+        long elapsed = Duration.between(task.getStartedAt(), LocalDateTime.now()).getSeconds();
+        if (elapsed > limit) {
+            return BudgetVerdict.stop(GATE_TIMEOUT,
+                    "执行超时：已运行 " + elapsed + " 秒，上限 " + limit + " 秒");
         }
         return BudgetVerdict.pass();
     }

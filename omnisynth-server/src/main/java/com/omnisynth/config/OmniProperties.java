@@ -1767,6 +1767,36 @@ public class OmniProperties {
         private String defaultBaseModel = "qwen2.5-7b-instruct";
         /** 单次微调最少样本数，低于该值提示补充语料 */
         private int minSamples = 20;
+        /** 提交训练任务的接口路径（相对 endpoint），默认按常见训练平台约定 */
+        private String submitPath = "/v1/finetune/jobs";
+        /** 查询训练任务状态的接口路径模板，{jobId} 会被替换 */
+        private String statusPath = "/v1/finetune/jobs/{jobId}";
+        /** 训练平台请求超时（毫秒） */
+        private int timeoutMs = 5000;
+
+        public String getSubmitPath() {
+            return submitPath;
+        }
+
+        public void setSubmitPath(String submitPath) {
+            this.submitPath = submitPath;
+        }
+
+        public String getStatusPath() {
+            return statusPath;
+        }
+
+        public void setStatusPath(String statusPath) {
+            this.statusPath = statusPath;
+        }
+
+        public int getTimeoutMs() {
+            return timeoutMs;
+        }
+
+        public void setTimeoutMs(int timeoutMs) {
+            this.timeoutMs = timeoutMs;
+        }
 
         public String getProvider() {
             return provider;

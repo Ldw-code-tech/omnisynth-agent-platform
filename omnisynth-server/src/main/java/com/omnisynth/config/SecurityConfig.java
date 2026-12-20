@@ -82,6 +82,8 @@ public class SecurityConfig {
                             "/v3/api-docs/**",
                             "/swagger-ui/**",
                             "/swagger-ui.html",
+                            // 平台自维护的 OpenAPI 规范：只描述对外接口，不含内部管理路径，可公开下载
+                            "/api/v1/openapi/spec",
                             "/actuator/health/**",
                             "/actuator/info",
                             "/h2-console/**",

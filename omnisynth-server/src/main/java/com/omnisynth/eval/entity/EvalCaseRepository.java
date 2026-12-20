@@ -26,4 +26,7 @@ public interface EvalCaseRepository extends JpaRepository<EvalCaseEntity, String
     long countByAgentId(String agentId);
 
     long countByStatus(String status);
+
+    /** 闭环统计：某个来源（如调优任务）已同步的用例数（T-M13-05） */
+    long countBySourceTypeAndSourceId(String sourceType, String sourceId);
 }

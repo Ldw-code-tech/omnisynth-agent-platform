@@ -108,8 +108,14 @@ public final class TuningDtos {
             @NotBlank(message = "任务名称不能为空") String name,
             String baseModel,
             String sampleScope,
-            String trainingParams
+            String trainingParams,
+            /** 可选：关联智能体，闭环最后一步（灰度验证）据此判定是否已进入灰度 */
+            String agentId
     ) {
+        /** 兼容只有四个参数的老调用 */
+        public FinetuneRequest(String name, String baseModel, String sampleScope, String trainingParams) {
+            this(name, baseModel, sampleScope, trainingParams, null);
+        }
     }
 
     public record FinetuneView(
@@ -150,6 +156,13 @@ public final class TuningDtos {
             String traceId,
             List<LoopStepView> steps,
             boolean finished
+    ) {
+    }
+
+    /** 回流样本同步评测用例的结果：created 为本次新增条数，重复同步返回 0 */
+    public record EvalSyncResult(
+            String jobId,
+            int created
     ) {
     }
 }

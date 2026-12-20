@@ -121,6 +121,12 @@ public class TuningController {
         return ApiResult.ok(finetuneService.advance(id, stage));
     }
 
+    /** 从训练平台同步真实进度（T-M13-04），未配置平台时明确报冲突 */
+    @PostMapping("/finetune/{id}/sync")
+    public ApiResult<TuningDtos.FinetuneView> sync(@PathVariable String id) {
+        return ApiResult.ok(finetuneService.sync(id));
+    }
+
     // ---------------- 闭环联动 ----------------
 
     @GetMapping("/loop/{jobId}")
@@ -132,5 +138,11 @@ public class TuningController {
     public ApiResult<TuningDtos.LoopStepView> apply(@PathVariable String jobId,
                                                     @RequestParam String agentId) {
         return ApiResult.ok(loopService.applyToAgent(jobId, agentId));
+    }
+
+    /** 回流样本同步为评测用例（T-M13-05 第二步），幂等：重复同步不重复建 */
+    @PostMapping("/loop/{jobId}/sync-eval")
+    public ApiResult<TuningDtos.EvalSyncResult> syncEval(@PathVariable String jobId) {
+        return ApiResult.ok(new TuningDtos.EvalSyncResult(jobId, loopService.syncEvalCases(jobId)));
     }
 }

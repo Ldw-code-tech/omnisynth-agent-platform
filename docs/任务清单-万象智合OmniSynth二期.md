@@ -43,6 +43,8 @@
 
 **优先级分布**：P0 共 104 条、P1 共 60 条、P2 共 15 条（合计 179 条，含 14 条横切）。
 
+> **当前进度（v2.17.0）**：179 条任务全部落地，O1-O12 跨模块优化项 12/12 已完成。后端全量单测 **708 例全绿**，前端 `vue-tsc --noEmit` 零错误。各模块落地记录见对应章节末尾的「落地记录」小节。
+
 > 任务编号规则：`T-模块-序号`，如 `T-M1-03`；P2 收尾项与跨模块优化项单独编号。
 
 ---
@@ -125,6 +127,12 @@
 | T-M2-12 | 任务分支：从已完成任务派生分支，继承记忆与工作空间文件 | P1 | `planner/TaskBranchService` | T-M2-11、M4 | 分支与父任务 lineage 可追溯 |
 | T-M2-13 | 断点续跑：中断任务从断点恢复 | P1 | `planner/TaskExecutor` | T-M2-09 | 恢复后不重复已成功步骤 |
 | T-M2-14 | 编排中心入口改造：流程编排 + 自主规划双模式（O2） | P1 | `views/create/WorkflowListView.vue` + `planner` | T-M2-03 | 两模式共用执行链路 |
+
+**落地记录（v2.16.0 / v2.17.0 补齐）**
+
+- T-M2-07 超时闸 → `planner/TaskBudgetGuard` 新增 `GATE_TIMEOUT` 结论码与 `checkTimeout()`：除步数、Token 外，按 `budget.timeoutSeconds` 判定是否超时，触顶返回结构化结论而非中断。
+- T-M2-09 失败处理 → `planner/TaskExecutor` 在「模型调用后」与「工具 dispatch 后」两处复查超时，超时即按失败链路走；`TaskPlan.PlanStep` 新增 `HitlPolicy(boolean escalateOnFailure)` 字段（含兼容构造器与 `hitlPolicyOrNone()`），`TaskExecutionState.registerFailureHitl` 登记升级人工，实现「重试 → 降级 → 人工介入」三段可见。
+- 单测：`TaskBudgetGuardTest`(10)。
 
 ### 2.2 M5 多模态输入（P0）
 
@@ -232,6 +240,13 @@
 | T-M7-09 | 任务管理页扩展：列表/启停/下次执行/执行历史/产物入口 | P1 | `views/dispatch/DispatchTaskView.vue` | T-M7-03 | 与 PRD 6.11 一致 |
 | T-M7-10 | 与租户配额联动：调度执行计量并入 `DevUsageEntity`，超额 429 | P1 | `model` + `dispatch` | T-M7-05 | 计量不重复、超额拦截 |
 | T-M7-11 | 错峰与限流：同租户并发调度上限，高峰排队 | P2 | `dispatch/RateLimiter` | T-M7-06 | 超限排队不丢任务 |
+
+**落地记录（v2.17.0 已完成）**
+
+- T-M7-06 → `dispatch/DispatchQuotaService` 新增分片与任务级租约：`ownsShard(taskId)` 按 `floorMod(hash, shardTotal)` 归片，配置键 `omnisynth.schedule.shard-total` / `shard-index`；`tryAcquireLease/releaseLease/renewLease` 以「持有者 + TTL」实现故障转移——进程消失后租约自然过期，其它实例可接管，无需额外心跳表。`DispatchScheduleService.compensateMissed()` 只补跑本分片的任务，`fire()` 入口先抢租约，抢不到直接跳过（避免多实例重复执行）。
+- T-M7-07 → 退避由线性改为真指数：`retryDelaySeconds(attempt) = min(300, base × 2^(n-1))`，含溢出保护（step ≥ 20 视为上限）；失败事件文案带「N 秒后（时间）重试」。
+- T-M7-11 → 同租户并发上限沿用 `maxConcurrentPerTenant`，超限抛 429 后**先释放租约再排队重排**，不丢任务。
+- 单测：`DispatchScheduleServiceTest` + `TriggerFactoryTest` 共 18 例（含分片稳定性、跨分片补偿跳过、租约互斥与过期接管、他人在途时 fire 不执行）。
 
 ### 4.2 M4 记忆系统（P1）
 
@@ -342,6 +357,15 @@
 | T-M8-07 | 启用开关：按会话/任务启用，任务自动识别所用连接器 | P1 | `mcp` + `planner` | T-M8-04 | 未启用连接器不被调用 |
 | T-M8-08 | 连接器上架审核 + 安全扫描（`objectType=connector`） | P1 | `approval` + `mcp` | T-M8-01 | 审批链路可走通 |
 
+**落地记录（v2.17.0 已完成）**
+
+- T-M8-01/03 → `V31__connector.sql` 建 `os_connector` / `os_connector_auth` 两表（挂 `tenant_id`，凭证字段密文存储，接口只回末 4 位掩码 `credentialTail`）。实体与仓储见 `mcp/connector/ConnectorEntity`、`ConnectorAuthEntity`。
+- T-M8-02 → 走 OAuth2 授权码：`ConnectorService.authorize()` 生成授权地址并落 `state`，回调换 token；IdP 未配置时**降级为 API Key 录入**并如实提示，不伪造授权成功。
+- T-M8-04 → 授权成功后自动注册为 MCP 工具，复用既有 `McpToolEntity` 与同一注册表 → 同一网关与健康巡检，**无第二套通道**。
+- T-M8-05/06 → `OfficialConnectorSeeder` 预置企业微信 / 微信公众号 / 百度网盘三个官方连接器；前端 `views/developer/ConnectorView.vue` 分类浏览 + 连接器卡片 + 授权状态。
+- T-M8-08 → `ApprovalService` 新增 `CONNECTOR` 目标分支（通过 → 已上架，驳回/撤回 → 草稿）；`ConnectorScanService` 提供安全扫描入口 `POST /api/v1/connectors/{id}/scan`。
+- 单测：`mcp/connector` 相关 12 例全绿；`vue-tsc --noEmit` 通过。
+
 ### 5.2 M9 评测运营体系（P1，扩展评估集）
 
 **后端落点**：`com.omnisynth.mcp`（`McpBuilderController` 评估集导入）+ 新增 `eval_case`/`eval_result`
@@ -357,6 +381,12 @@
 | T-M9-06 | 回归门禁：发布前强制回归，通过率低于阈值拦截进入灰度 | P1 | `eval/RegressionGate` + `approval` | T-M9-04、M15 | 覆盖率 100%，未过不得灰度 |
 | T-M9-07 | A/B 对比：两版本并行评测 + 差异显著性呈现 | P2 | `eval/AbCompare` | T-M9-05 | 差异结论明确 |
 
+**落地记录（v2.17.0 补测完成）**
+
+- T-M9-05 → `eval/EvalMetrics` 指标口径补齐三处：降级评分（评委模型不可用退化为包含匹配）**只计 `degradedCount`，不计入成功率**但保留输出；同一版本多次运行合并为一条（`lastRunAt` 取最后一次）；成本按租户维度跨行累加（`totalTokens` / `totalCost`）。
+- T-M9-07 → `eval/AbCompare` 两版本并行评测 + 差异显著性结论已有实现，本轮补齐指标口径单测。
+- 单测：`EvalMetricsTest`、`EvalRunnerTest`、`EvalCaseServiceTest`、`RegressionGateTest`、`AbCompareTest` 共 54 例全绿。
+
 ### 5.3 M10 全链路可观测与成本归因（P1，扩展执行节点）
 
 **后端落点**：`com.omnisynth.engine`（`ExecutionNodeEntity` 加 `traceMeta`）+ `model`（`DevUsageEntity` 归因）
@@ -371,6 +401,13 @@
 | T-M10-05 | 配额告警接入站内通知并支持订阅（O5） | P1 | `notification` + `model` | T-M10-04 | 阈值可配，通知触达 |
 | T-M10-06 | OTel 导出：OpenTelemetry 格式对接外部 APM（补一期 G6） | P2 | `engine/OtelExporter` | T-M10-03 | 导出字段符合 OTel 语义约定 |
 
+**落地记录（v2.17.0 已完成）**
+
+- T-M10-06 → 不引入 OTel SDK，直接按 **OTLP/HTTP JSON** 上报：新增纯函数 `engine/OtelSpanEncoder` 输出 `resourceSpans[0].resource.attributes`（含 `service.name`）与 `scopeSpans[0].spans`，`timeUnixNano` / `intValue` 按 OTel 规范用**字符串传 int64**，`kind=1`、`status.code=0`，traceId 32 位、spanId 16 位小写补齐。`engine/OtelExporter` 重写为旁路组件：有界队列 + 守护线程 + `POST {endpoint}/v1/traces`（自动补路径），队列满只累加 `dropped`，**绝不阻塞执行线程**；`status()` 返回 exported/failed/dropped/queued 与降级原因。
+- 语义约定 → `attributes()` 映射 `gen_ai.system` / `gen_ai.operation.name`（chat / execute_tool）/ `gen_ai.request.model` / `gen_ai.usage.input_tokens` / `gen_ai.usage.output_tokens` / `gen_ai.tool.name`，以及 `omnisynth.execution.id` / `node.id` / `tenant.id` / `enduser.id`。
+- 降级 → `omnisynth.observe.otel-enabled` 默认 false；开启但未配端点时 `status().reason` 明确为「未配置采集端点」，关闭时为「未开启」，导出失败只计数不影响主链路。
+- 单测：`OtelExporterTest`(8)，含用 JDK `HttpServer` 起真实接收端校验路径与 `exported==1`、不可达端口只增 failed、队列满不阻塞。
+
 ### 5.4 M11 发布渠道扩展（P1）
 
 **后端落点**：`com.omnisynth.developer`（`DevAppEntity` 扩发布形态）+ 新增 `publish_channel`
@@ -383,6 +420,11 @@
 | T-M11-03 | 轻量 JS SDK（对话窗 / 按钮两种形态），AppKey 鉴权复用 `AppKeyEntity` | P1 | `developer/sdk/` | T-M11-02 | SDK 体积可控、接入文档可跑通 |
 | T-M11-04 | OpenAPI 完善：对话/任务/文件/调度全覆盖 + 文档中心同步（O7） | P1 | `docs` + 各 Controller 注解 | T-M11-03 | OpenAPI 与实现一致 |
 | T-M11-05 | 渠道管理页：渠道创建、密钥、调用统计（复用 `DevUsageEntity`） | P1 | `views/developer/DeveloperView.vue` | T-M11-01 | 统计与真实调用一致 |
+
+**落地记录（v2.17.0 已完成）**
+
+- T-M11-04 → 新增 `developer/OpenApiController`：`GET /api/v1/openapi/spec` 下发 **OpenAPI 3.0.3** 规范（`info.version` 与后端版本同步），`SecurityConfig` 对该路径放行（供第三方拉取）；文档中心 `views/docs/DocsView.vue` 新增「下载 OpenAPI 规范」入口与 `openapi` / `sdk` 两篇接入文档，补齐 O7。
+- 单测：`OpenApiControllerTest`(6)，校验版本号、路径清单与规范结构；`vue-tsc --noEmit` 通过。
 
 ### 5.5 M12 广场运营升级（P1，扩展订阅，补一期 G8）
 
@@ -418,6 +460,13 @@
 | T-M13-05 | 闭环联动：回流 → 评测集更新（M9）→ 版本迭代 → 灰度验证（M15） | P2 | `tuning` + `eval` + `agent` | M9、M15 | 闭环每一步可追踪 |
 | T-P2-01 | 其余 P2 收尾：A/B 评测（T-M9-07）、OTel 导出（T-M10-06）、错峰限流（T-M7-11）、试用额度（T-M12-07）、遗忘机制（T-M4-06） | P2 | 见对应模块 | 见对应模块 | 批次六统一验收 |
 
+**落地记录（v2.17.0 已完成）**
+
+- T-M13-04 → 新增 `tuning/FinetunePlatformClient`（`@Component`）：训练平台走「最小契约」两个 REST 动作——`POST {endpoint}{submit-path}` 提交、`GET {endpoint}{status-path}` 查阶段，路径与超时均可配（`omni.tuning.submit-path` / `status-path` / `timeout-ms`），Bearer 鉴权解析 `jobId|id|taskId` 三种返回字段。`FinetuneService.create` 分三段：样本不足 → 已降级（「样本量不足」+ 可用样本数）；平台未配置 → 已降级 + 提示词优化建议 + 缺失项原因（`missingReason()` 分别点明 endpoint/apiKey/provider）；已配置 → 真实提交，成功落 `训练中` + 平台任务号，**失败落 `失败` 并写入可读原因，不再用 `Ids.next("ext")` 伪造平台任务号**。新增 `POST /api/v1/tuning/finetune/{id}/sync` 主动回查阶段，平台不可达返回 502 且不改本地阶段。
+- T-M13-05 → 闭环四步由 `LoopService.trace()` 统一产出（`feedback` 回流 → `eval` 评测集 → `version` 版本 → `gray` 灰度）：第二步按 `os_eval_case` 中 `sourceType=tuning` 的真实条数判定；第四步读既有 `AgentEntity.status`（灰度中/已上线 视为已进入灰度），且要求评测集已同步，避免「没有回归依据就算灰度通过」。新增 `POST /api/v1/tuning/loop/{jobId}/sync-eval`：按任务 `sampleScope` 归一化信号挑选 `已入库` 样本，幂等键 `tuning:{jobId}:{sampleId}`，映射为既有 `os_eval_case`（`category=调优回流`、`scoring=精确`，无期望输出退化为 `包含`），**不新建并行表**。训练任务新增 `agent_id` 关联列（`V32__tuning_loop_agent.sql`），灰度判定与「应用到智能体」均以此为锚点。
+- 前端 `views/operate/TuningView.vue`：任务列表新增「同步进度」按钮（仅平台任务号存在时显示）、闭环抽屉新增「回流样本同步为评测用例」、新建任务弹窗新增「关联智能体 ID」。
+- 单测：`FinetunePlatformClientTest`(11)、`FinetuneServiceTest`(19)、`LoopServiceTest`(18)，均用 JDK `HttpServer` 起真实回环端点校验提交契约，不引入额外 mock HTTP 依赖。
+
 ---
 
 ## 7. 跨模块优化项（O1-O12）
@@ -426,18 +475,18 @@
 
 | 编号 | 优化项 | 落地任务 | 状态 |
 |------|--------|---------|------|
-| O1 | 工作流 Cron 触发从「仅存储」升级为真实调度 | T-M7-04 | 待开发 |
-| O2 | 编排中心升级为「流程编排 + 自主规划」双模式入口 | T-M2-14 | 待开发 |
-| O3 | 审批中心审核对象扩展（技能/连接器/专家/场景包） | T-M3-11、T-M8-08、T-M6-07、T-M12-04 | 待开发 |
+| O1 | 工作流 Cron 触发从「仅存储」升级为真实调度 | T-M7-04 | 已完成 |
+| O2 | 编排中心升级为「流程编排 + 自主规划」双模式入口 | T-M2-14 | 已完成 |
+| O3 | 审批中心审核对象扩展（技能/连接器/专家/场景包） | T-M3-11、T-M8-08、T-M6-07、T-M12-04 | 已完成 |
 | O4 | 知识库文档与工作空间文件双向打通 | T-M17-25 / T-M1-15 | 已完成 |
-| O5 | 模型配额告警接入站内通知并支持订阅 | T-M10-05 | 待开发 |
+| O5 | 模型配额告警接入站内通知并支持订阅 | T-M10-05 | 已完成 |
 | O6 | 组件中心升级为技能体系 | T-M3-01、T-M3-03 | 已完成 |
-| O7 | 文档中心补全二期 OpenAPI 与 JS SDK 接入文档 | T-M11-04 | 待开发 |
-| O8 | 开发者平台统计纳入技能/连接器生态维度 | T-M3-06、T-M8-05 | 待开发 |
-| O9 | 灰度发布从「状态标记」升级为真实放量 | T-M15-02~07 | 待开发 |
-| O10 | 知识库从最小闭环补齐为完整功能 | T-M17-01~25 | 待开发 |
-| O11 | 订阅从「收藏」补齐主动推送 | T-M12-06 | 待开发 |
-| O12 | 执行节点升级为 step 级 trace + OTel | T-M10-01~03、T-M10-06 | 待开发 |
+| O7 | 文档中心补全二期 OpenAPI 与 JS SDK 接入文档 | T-M11-04 | 已完成 |
+| O8 | 开发者平台统计纳入技能/连接器生态维度 | T-M3-06、T-M8-05 | 已完成 |
+| O9 | 灰度发布从「状态标记」升级为真实放量 | T-M15-02~07 | 已完成 |
+| O10 | 知识库从最小闭环补齐为完整功能 | T-M17-01~25 | 已完成 |
+| O11 | 订阅从「收藏」补齐主动推送 | T-M12-06 | 已完成 |
+| O12 | 执行节点升级为 step 级 trace + OTel | T-M10-01~03、T-M10-06 | 已完成 |
 
 ---
 

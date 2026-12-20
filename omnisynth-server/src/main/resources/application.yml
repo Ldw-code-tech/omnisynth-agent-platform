@@ -66,6 +66,19 @@ omnisynth:
     # JWT 签名密钥：生产必须通过环境变量注入至少 32 字节随机串
     jwt-secret: ${OMNI_JWT_SECRET:omnisynth-dev-secret-please-change-in-production}
     jwt-issuer: ${OMNI_JWT_ISSUER:omnisynth}
+  # P2 可观测（T-M10-05 / 06）
+  observe:
+    # 配额使用率告警扫描
+    quota-alert-enabled: ${OMNI_QUOTA_ALERT_ENABLED:true}
+    quota-alert-percent: ${OMNI_QUOTA_ALERT_PERCENT:80}
+    quota-alert-interval-hours: ${OMNI_QUOTA_ALERT_INTERVAL:24}
+    # OTel 导出：开关打开且配置端点后，节点 trace 按 OTLP/HTTP 上报到 APM；
+    # 端点留空时只做字段映射、不发起网络调用（如实降级，不伪造上报成功）
+    otel-enabled: ${OMNI_OTEL_ENABLED:false}
+    otel-endpoint: ${OMNI_OTEL_ENDPOINT:}
+    otel-service-name: ${OMNI_OTEL_SERVICE_NAME:omnisynth-server}
+    otel-timeout-ms: ${OMNI_OTEL_TIMEOUT_MS:3000}
+    otel-queue-capacity: ${OMNI_OTEL_QUEUE_CAPACITY:512}
   engine:
     # 节点模拟耗时（毫秒）：二期接入真实 Dify/LangGraph 后由真实节点耗时取代
     node-delay-ms: ${OMNI_NODE_DELAY_MS:350}
@@ -139,10 +152,16 @@ omnisynth:
     max-concurrent-per-tenant: ${OMNI_SCHED_MAX_PER_TENANT:2}
     # 连续失败重试上限，超过后自动停止调度并通知负责人（T-M7-07）
     max-retry: ${OMNI_SCHED_MAX_RETRY:3}
-    # 退避基数（秒）：第 n 次重试等待 base × n，单次最多 300 秒
+    # 退避基数（秒）：第 n 次重试等待 base × 2^(n-1)，单次最多 300 秒
     retry-base-seconds: ${OMNI_SCHED_RETRY_BASE:60}
     # 并发排队后的重排间隔（秒）
     busy-retry-seconds: ${OMNI_SCHED_BUSY_RETRY:30}
+    # 调度分片总数（T-M7-06）：多实例部署时设为实例数，补跑类动作按任务 ID 分片归属
+    shard-total: ${OMNI_SCHED_SHARD_TOTAL:1}
+    # 当前实例分片序号，从 0 开始
+    shard-index: ${OMNI_SCHED_SHARD_INDEX:0}
+    # 任务在途租约有效期（秒），持有实例失联后由其它实例接管（T-M7-06 故障转移）
+    lease-seconds: ${OMNI_SCHED_LEASE_SECONDS:300}
   # P2-C 密钥托管：MCP / LLM / Embedding 共用引用解析
   secret:
     provider: ${OMNI_SECRET_PROVIDER:local}
