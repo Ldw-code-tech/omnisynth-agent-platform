@@ -25,6 +25,8 @@ public class OmniProperties {
     private final Channel channel = new Channel();
     private final Tuning tuning = new Tuning();
     private final Eval eval = new Eval();
+    private final Sso sso = new Sso();
+    private final Opa opa = new Opa();
 
     public Auth getAuth() {
         return auth;
@@ -84,6 +86,378 @@ public class OmniProperties {
 
     public Eval getEval() {
         return eval;
+    }
+
+    public Sso getSso() {
+        return sso;
+    }
+
+    public Opa getOpa() {
+        return opa;
+    }
+
+    /**
+     * 企业 SSO 配置（T-M16-01）。
+     *
+     * <p>三协议共用一套账号映射：{@code protocol} 决定走 OIDC / SAML / LDAP；
+     * 任一协议缺少必填项时 {@code config()} 返回 enabled=false 并在设置页标注缺项，
+     * 接口调用返回 501，不静默放行。</p>
+     */
+    public static class Sso {
+        /** 是否启用：关闭时登录页不展示入口 */
+        private boolean enabled = false;
+        /** 协议：oidc / saml / ldap */
+        private String protocol = "oidc";
+        /** 展示名称 */
+        private String provider = "企业 SSO";
+        /** OIDC 授权端点 */
+        private String authorizeUrl = "";
+        /** OIDC 令牌端点 */
+        private String tokenUrl = "";
+        /** OIDC JWKS 端点：留空时由 issuer 派生 {issuer}/.well-known/jwks.json */
+        private String jwksUrl = "";
+        /** 期望的 issuer；配置后强校验 id_token.iss */
+        private String issuer = "";
+        /** 期望的 audience，缺省用 client-id */
+        private String audience = "";
+        private String clientId = "";
+        private String clientSecretRef = "env:OIDC_CLIENT_SECRET";
+        private String redirectUri = "http://localhost:5173/login";
+        private String scopes = "openid profile email";
+        /** SAML SP 实体 ID */
+        private String samlSpEntityId = "";
+        /** SAML IdP 元数据地址（可选，配置后自动读取验签证书） */
+        private String samlIdpMetadataUrl = "";
+        /** SAML IdP 签名证书（PEM，Base64 DER），与元数据二选一 */
+        private String samlIdpCertificate = "";
+        /** SAML 断言中承载账号的属性名，逗号分隔按序取首个非空 */
+        private String samlAccountAttribute = "NameID,email,urn:oid:0.9.2342.19200300.100.1.3";
+        /** SAML 断言中承载角色/组的属性名 */
+        private String samlRoleAttribute = "Role,memberOf,groups";
+        /** SAML 允许的时钟偏移（秒） */
+        private int samlClockSkewSeconds = 120;
+        /** LDAP 地址，例如 ldap://ad.example.com:389 */
+        private String ldapUrl = "";
+        /** LDAP 绑定 DN 模板，{0} 替换为登录账号 */
+        private String ldapBindDnPattern = "uid={0},ou=people,dc=example,dc=com";
+        /** LDAP 服务账号 DN（用于搜索用户与组） */
+        private String ldapManagerDn = "";
+        /** LDAP 服务账号密码引用 */
+        private String ldapManagerPasswordRef = "env:LDAP_MANAGER_PASSWORD";
+        /** 用户搜索基准 DN */
+        private String ldapUserBase = "";
+        /** 用户搜索过滤模板，{0} 替换为账号 */
+        private String ldapUserFilter = "(uid={0})";
+        /** 组搜索基准 DN 与过滤模板（{0} 替换为用户 DN） */
+        private String ldapGroupBase = "";
+        private String ldapGroupFilter = "(member={0})";
+        /** 组属性名：AD 为 memberOf，OpenLDAP 需反向搜索 */
+        private String ldapGroupAttribute = "memberOf";
+        /** LDAP 连接/读取超时（毫秒） */
+        private int ldapTimeoutMs = 3000;
+        /** 首次登录未映射角色的默认角色：最小权限 */
+        private String defaultRole = "user";
+        /** IdP 不可达时是否允许回落本地账号密码登录（T-M16-06） */
+        private boolean fallbackLocal = true;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public String getProtocol() {
+            return protocol;
+        }
+
+        public void setProtocol(String protocol) {
+            this.protocol = protocol;
+        }
+
+        public String getProvider() {
+            return provider;
+        }
+
+        public void setProvider(String provider) {
+            this.provider = provider;
+        }
+
+        public String getAuthorizeUrl() {
+            return authorizeUrl;
+        }
+
+        public void setAuthorizeUrl(String authorizeUrl) {
+            this.authorizeUrl = authorizeUrl;
+        }
+
+        public String getTokenUrl() {
+            return tokenUrl;
+        }
+
+        public void setTokenUrl(String tokenUrl) {
+            this.tokenUrl = tokenUrl;
+        }
+
+        public String getJwksUrl() {
+            return jwksUrl;
+        }
+
+        public void setJwksUrl(String jwksUrl) {
+            this.jwksUrl = jwksUrl;
+        }
+
+        public String getIssuer() {
+            return issuer;
+        }
+
+        public void setIssuer(String issuer) {
+            this.issuer = issuer;
+        }
+
+        public String getAudience() {
+            return audience;
+        }
+
+        public void setAudience(String audience) {
+            this.audience = audience;
+        }
+
+        public String getClientId() {
+            return clientId;
+        }
+
+        public void setClientId(String clientId) {
+            this.clientId = clientId;
+        }
+
+        public String getClientSecretRef() {
+            return clientSecretRef;
+        }
+
+        public void setClientSecretRef(String clientSecretRef) {
+            this.clientSecretRef = clientSecretRef;
+        }
+
+        public String getRedirectUri() {
+            return redirectUri;
+        }
+
+        public void setRedirectUri(String redirectUri) {
+            this.redirectUri = redirectUri;
+        }
+
+        public String getScopes() {
+            return scopes;
+        }
+
+        public void setScopes(String scopes) {
+            this.scopes = scopes;
+        }
+
+        public String getSamlSpEntityId() {
+            return samlSpEntityId;
+        }
+
+        public void setSamlSpEntityId(String samlSpEntityId) {
+            this.samlSpEntityId = samlSpEntityId;
+        }
+
+        public String getSamlIdpMetadataUrl() {
+            return samlIdpMetadataUrl;
+        }
+
+        public void setSamlIdpMetadataUrl(String samlIdpMetadataUrl) {
+            this.samlIdpMetadataUrl = samlIdpMetadataUrl;
+        }
+
+        public String getSamlIdpCertificate() {
+            return samlIdpCertificate;
+        }
+
+        public void setSamlIdpCertificate(String samlIdpCertificate) {
+            this.samlIdpCertificate = samlIdpCertificate;
+        }
+
+        public String getSamlAccountAttribute() {
+            return samlAccountAttribute;
+        }
+
+        public void setSamlAccountAttribute(String samlAccountAttribute) {
+            this.samlAccountAttribute = samlAccountAttribute;
+        }
+
+        public String getSamlRoleAttribute() {
+            return samlRoleAttribute;
+        }
+
+        public void setSamlRoleAttribute(String samlRoleAttribute) {
+            this.samlRoleAttribute = samlRoleAttribute;
+        }
+
+        public int getSamlClockSkewSeconds() {
+            return samlClockSkewSeconds;
+        }
+
+        public void setSamlClockSkewSeconds(int samlClockSkewSeconds) {
+            this.samlClockSkewSeconds = samlClockSkewSeconds;
+        }
+
+        public String getLdapUrl() {
+            return ldapUrl;
+        }
+
+        public void setLdapUrl(String ldapUrl) {
+            this.ldapUrl = ldapUrl;
+        }
+
+        public String getLdapBindDnPattern() {
+            return ldapBindDnPattern;
+        }
+
+        public void setLdapBindDnPattern(String ldapBindDnPattern) {
+            this.ldapBindDnPattern = ldapBindDnPattern;
+        }
+
+        public String getLdapManagerDn() {
+            return ldapManagerDn;
+        }
+
+        public void setLdapManagerDn(String ldapManagerDn) {
+            this.ldapManagerDn = ldapManagerDn;
+        }
+
+        public String getLdapManagerPasswordRef() {
+            return ldapManagerPasswordRef;
+        }
+
+        public void setLdapManagerPasswordRef(String ldapManagerPasswordRef) {
+            this.ldapManagerPasswordRef = ldapManagerPasswordRef;
+        }
+
+        public String getLdapUserBase() {
+            return ldapUserBase;
+        }
+
+        public void setLdapUserBase(String ldapUserBase) {
+            this.ldapUserBase = ldapUserBase;
+        }
+
+        public String getLdapUserFilter() {
+            return ldapUserFilter;
+        }
+
+        public void setLdapUserFilter(String ldapUserFilter) {
+            this.ldapUserFilter = ldapUserFilter;
+        }
+
+        public String getLdapGroupBase() {
+            return ldapGroupBase;
+        }
+
+        public void setLdapGroupBase(String ldapGroupBase) {
+            this.ldapGroupBase = ldapGroupBase;
+        }
+
+        public String getLdapGroupFilter() {
+            return ldapGroupFilter;
+        }
+
+        public void setLdapGroupFilter(String ldapGroupFilter) {
+            this.ldapGroupFilter = ldapGroupFilter;
+        }
+
+        public String getLdapGroupAttribute() {
+            return ldapGroupAttribute;
+        }
+
+        public void setLdapGroupAttribute(String ldapGroupAttribute) {
+            this.ldapGroupAttribute = ldapGroupAttribute;
+        }
+
+        public int getLdapTimeoutMs() {
+            return ldapTimeoutMs;
+        }
+
+        public void setLdapTimeoutMs(int ldapTimeoutMs) {
+            this.ldapTimeoutMs = ldapTimeoutMs;
+        }
+
+        public String getDefaultRole() {
+            return defaultRole;
+        }
+
+        public void setDefaultRole(String defaultRole) {
+            this.defaultRole = defaultRole;
+        }
+
+        public boolean isFallbackLocal() {
+            return fallbackLocal;
+        }
+
+        public void setFallbackLocal(boolean fallbackLocal) {
+            this.fallbackLocal = fallbackLocal;
+        }
+    }
+
+    /**
+     * 策略引擎（OPA）配置（T-M16-10）。
+     *
+     * <p>{@code url} 为空时走内置 RBAC；配置后每个裁决请求 POST 到
+     * {@code {url}}（默认已带 {@code /v1/data/omnisynth/authz/allow}），
+     * 超过 {@code timeoutMs} 回落内置 RBAC 并计数。</p>
+     */
+    public static class Opa {
+        /** OPA 数据接口完整地址，例如 http://opa:8181/v1/data/omnisynth/authz/allow */
+        private String url = "";
+        /** 裁决超时（毫秒）：超过即降级，默认 200ms */
+        private int timeoutMs = 200;
+        /** 连续失败达到阈值后熔断若干秒，避免每个请求都等超时 */
+        private int breakerThreshold = 5;
+        private int breakerOpenSeconds = 30;
+        /** 降级时是否放行（true 保证功能不失效；false 走内置 RBAC 判定） */
+        private boolean failOpen = false;
+
+        public String getUrl() {
+            return url;
+        }
+
+        public void setUrl(String url) {
+            this.url = url;
+        }
+
+        public int getTimeoutMs() {
+            return timeoutMs;
+        }
+
+        public void setTimeoutMs(int timeoutMs) {
+            this.timeoutMs = timeoutMs;
+        }
+
+        public int getBreakerThreshold() {
+            return breakerThreshold;
+        }
+
+        public void setBreakerThreshold(int breakerThreshold) {
+            this.breakerThreshold = breakerThreshold;
+        }
+
+        public int getBreakerOpenSeconds() {
+            return breakerOpenSeconds;
+        }
+
+        public void setBreakerOpenSeconds(int breakerOpenSeconds) {
+            this.breakerOpenSeconds = breakerOpenSeconds;
+        }
+
+        public boolean isFailOpen() {
+            return failOpen;
+        }
+
+        public void setFailOpen(boolean failOpen) {
+            this.failOpen = failOpen;
+        }
     }
 
     /**
@@ -404,6 +778,16 @@ public class OmniProperties {
         private boolean healthCheckEnabled = true;
         /** 健康巡检间隔（毫秒） */
         private long healthIntervalMs = 60000;
+        /** SSE 传输：等待 endpoint 事件的超时（毫秒），老版本 MCP 服务端先推 endpoint 再收消息 */
+        private int sseEndpointTimeoutMs = 5000;
+        /** 是否允许 stdio 传输；需在网关所在主机白名单内才放行，默认关闭 */
+        private boolean allowStdio = false;
+        /** stdio 可执行程序白名单（逗号分隔的绝对路径或程序名），留空表示全部禁止 */
+        private String stdioAllowCommands = "";
+        /** stdio 单次调用整体超时（毫秒），超时强制结束子进程 */
+        private int stdioTimeoutMs = 10000;
+        /** stdio 单进程可输出的最大字节数，超出立即终止，防止子进程刷屏打满内存 */
+        private int stdioMaxOutputBytes = 1048576;
 
         public int getCallTimeoutMs() {
             return callTimeoutMs;
@@ -483,6 +867,46 @@ public class OmniProperties {
 
         public void setHealthIntervalMs(long healthIntervalMs) {
             this.healthIntervalMs = healthIntervalMs;
+        }
+
+        public int getSseEndpointTimeoutMs() {
+            return sseEndpointTimeoutMs;
+        }
+
+        public void setSseEndpointTimeoutMs(int sseEndpointTimeoutMs) {
+            this.sseEndpointTimeoutMs = sseEndpointTimeoutMs;
+        }
+
+        public boolean isAllowStdio() {
+            return allowStdio;
+        }
+
+        public void setAllowStdio(boolean allowStdio) {
+            this.allowStdio = allowStdio;
+        }
+
+        public String getStdioAllowCommands() {
+            return stdioAllowCommands;
+        }
+
+        public void setStdioAllowCommands(String stdioAllowCommands) {
+            this.stdioAllowCommands = stdioAllowCommands;
+        }
+
+        public int getStdioTimeoutMs() {
+            return stdioTimeoutMs;
+        }
+
+        public void setStdioTimeoutMs(int stdioTimeoutMs) {
+            this.stdioTimeoutMs = stdioTimeoutMs;
+        }
+
+        public int getStdioMaxOutputBytes() {
+            return stdioMaxOutputBytes;
+        }
+
+        public void setStdioMaxOutputBytes(int stdioMaxOutputBytes) {
+            this.stdioMaxOutputBytes = stdioMaxOutputBytes;
         }
     }
 
@@ -675,8 +1099,8 @@ public class OmniProperties {
      * 生产环境建议将 provider 设为 vault，并把 Vault Token 通过环境变量注入。</p>
      */
     public static class Secret {
-        /** 首选密钥提供方：env / vault，仅用于运维说明；实际按引用前缀解析 */
-        private String provider = "env";
+        /** 首选密钥提供方：local / vault；实际按引用前缀解析，切换无需重启 */
+        private String provider = "local";
         /** Vault 地址 */
         private String vaultAddr = "http://127.0.0.1:8200";
         /** Vault Token 引用，例如 env:VAULT_TOKEN */
@@ -687,6 +1111,8 @@ public class OmniProperties {
         private int vaultKvVersion = 2;
         /** Vault 读取超时（毫秒） */
         private int vaultTimeoutMs = 3000;
+        /** 密钥轮换周期（天）：上限 90 天，超出自动压到 90（T-M16-08） */
+        private int rotationDays = 90;
 
         public String getProvider() {
             return provider;
@@ -734,6 +1160,14 @@ public class OmniProperties {
 
         public void setVaultTimeoutMs(int vaultTimeoutMs) {
             this.vaultTimeoutMs = vaultTimeoutMs;
+        }
+
+        public int getRotationDays() {
+            return rotationDays;
+        }
+
+        public void setRotationDays(int rotationDays) {
+            this.rotationDays = rotationDays;
         }
     }
 

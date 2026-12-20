@@ -68,19 +68,29 @@ public class AuthController {
         return ApiResult.ok(new LoginResponse(result.token(), expiresAt, result.user()));
     }
 
-    /** SSO 登录配置：登录页据此决定是否展示企业 SSO 入口 */
+    /** SSO 登录配置：登录页据此决定是否展示企业 SSO 入口（含 state/nonce） */
     @GetMapping("/sso/config")
     public ApiResult<Map<String, Object>> ssoConfig() {
         return ApiResult.ok(ssoService.config());
     }
 
-    /** SSO 回调：授权码换令牌并映射平台账号 */
-    public record SsoCallbackRequest(@NotBlank String code) {
+    /**
+     * 统一身份回调（T-M16-01 / 03 / 04）。
+     *
+     * <p>一个入口服务三种协议，字段含义随协议变化：</p>
+     * <ul>
+     *   <li>OIDC：{@code code} 授权码 + {@code state} 防重放；</li>
+     *   <li>SAML：{@code code} 为 Base64 SAMLResponse，{@code state} 即 RelayState；</li>
+     *   <li>LDAP：{@code account} 账号 + {@code code} 密码。</li>
+     * </ul>
+     */
+    public record SsoCallbackRequest(@NotBlank String code, String account, String state) {
     }
 
     @PostMapping("/sso/callback")
     public ApiResult<LoginResponse> ssoCallback(@Valid @RequestBody SsoCallbackRequest request) {
-        AuthService.LoginResult result = ssoService.callback(request.code());
+        AuthService.LoginResult result = ssoService.callback(request.code(), request.account(),
+                request.state());
         String expiresAt = result.session().expiresAt()
                 .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
         return ApiResult.ok(new LoginResponse(result.token(), expiresAt, result.user()));

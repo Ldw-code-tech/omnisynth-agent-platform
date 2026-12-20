@@ -56,6 +56,12 @@ public class AuthInterceptor implements HandlerInterceptor {
             return true;
         }
 
+        // 统一身份入口：登录页需在认证前读取协议配置并发起回调（T-M16-01）
+        String uri = request.getRequestURI();
+        if ("/api/v1/auth/sso/config".equals(uri) || "/api/v1/auth/sso/callback".equals(uri)) {
+            return true;
+        }
+
         if (!properties.getAuth().isEnabled()) {
             // 开发态：优先使用有效 JWT 解析出的操作人（JwtAuthenticationFilter 已写入），
             // 保证租户隔离与配额计量在联调时按真实身份生效

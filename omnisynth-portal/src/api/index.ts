@@ -990,8 +990,106 @@ export interface SystemSettings {
   updatedAt: string
 }
 
-/** 全局搜索命中项：type 为中文资源类型（智能体/工作流/知识库/MCP 服务/用户/公告/知识片段） */
-export interface ApiSearchHit {
+/** 单行加固状态：四条外部依赖共用「启用 / 模式 / 是否降级 / 说明」口径 */
+export interface PlatformStatusRow {
+  enabled: boolean
+  mode: string
+  ready: boolean
+  degraded: boolean
+  detail: string
+  [key: string]: unknown
+}
+
+/** 统一身份行：附带协议自检信息 */
+export interface PlatformSsoRow extends PlatformStatusRow {
+  provider: string
+  fallbackLocal: boolean
+  issues: string[]
+}
+
+/** 密钥托管行：附带轮换周期与最近一次轮换结果 */
+export interface PlatformSecretRow extends PlatformStatusRow {
+  provider: string
+  fallbackCount: number
+  lastDegradeReason: string
+  rotationDays: number
+  rotationResult: string
+  rotationAt: string
+}
+
+/** 策略引擎行：附带降级计数与 fail-open 口径 */
+export interface PlatformAuthzRow extends PlatformStatusRow {
+  activeDecisionPoint: string
+  failOpen: boolean
+  degradedCount: number
+  totalCount: number
+  lastDegradeReason: string
+}
+
+/** MCP 传输行：附带 stdio 闸门与真实调用开关 */
+export interface PlatformMcpRow extends PlatformStatusRow {
+  allowRealCalls: boolean
+  allowStdio: boolean
+  stdioWhitelist: number
+  sseEndpointTimeoutMs: number
+}
+
+export interface PlatformStatus {
+  sso: PlatformSsoRow
+  secret: PlatformSecretRow
+  authz: PlatformAuthzRow
+  mcp: PlatformMcpRow
+}
+
+/** SSO 自检详情：ready=false 时 issues 列出缺失项 */
+export interface SsoStatus {
+  enabled: boolean
+  protocol: string
+  provider: string
+  ready: boolean
+  issues: string[]
+  fallbackLocal: boolean
+  defaultRole: string
+  configured: Record<string, string>
+}
+
+/** SSO 角色映射：IdP 组 → 平台角色，protocol 为 * 表示任意协议 */
+export interface SsoRoleMapping {
+  id: string
+  protocol: string
+  idpGroup: string
+  roleKey: string
+  enabled: boolean
+  description: string
+  updatedAt: string
+}
+
+export interface SsoRoleMappingPayload {
+  protocol: string
+  idpGroup: string
+  roleKey: string
+  description: string
+  enabled: boolean
+}
+
+export interface SsoRoleOption {
+  roleKey: string
+  name: string
+}
+
+/** SSO 登录流水：用于排查失败原因 */
+export interface SsoLoginLog {
+  protocol: string
+  account: string
+  accountStatus: string
+  mappedRole: string
+  degraded: boolean
+  success: boolean
+  detail: string
+  createdAt: string
+}
+
+/** 全局搜索命中项：type 为中文资源类型（智能体/工作流/知识库/MCP 服务/用户/公告/知识片段） */export interface ApiSearchHit {
   type: string
   id: string
   title: string
@@ -1138,6 +1236,37 @@ export const api = {
   },
   async updateSettings(payload: Partial<SystemSettings>): Promise<SystemSettings> {
     return request<SystemSettings>('/v1/system/settings', { method: 'PUT', body: payload })
+  },
+
+  /* ============ 平台加固状态（T-M16-14） ============ */
+  /** 四行降级状态：统一身份 / 密钥托管 / 策略引擎 / MCP 传输 */
+  async platformStatus(): Promise<PlatformStatus> {
+    return request<PlatformStatus>('/v1/system/platform-status')
+  },
+  /** SSO 自检详情：协议、必填项缺失、是否可降级 */
+  async ssoStatus(): Promise<SsoStatus> {
+    return request<SsoStatus>('/v1/auth/sso/status')
+  },
+  async listSsoRoleMappings(): Promise<SsoRoleMapping[]> {
+    return request<SsoRoleMapping[]>('/v1/auth/sso/role-mappings')
+  },
+  async listSsoRoleOptions(): Promise<SsoRoleOption[]> {
+    return request<SsoRoleOption[]>('/v1/auth/sso/role-options')
+  },
+  async createSsoRoleMapping(payload: SsoRoleMappingPayload): Promise<SsoRoleMapping> {
+    return request<SsoRoleMapping>('/v1/auth/sso/role-mappings', { method: 'POST', body: payload })
+  },
+  async updateSsoRoleMapping(id: string, payload: SsoRoleMappingPayload): Promise<SsoRoleMapping> {
+    return request<SsoRoleMapping>(`/v1/auth/sso/role-mappings/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: payload
+    })
+  },
+  async deleteSsoRoleMapping(id: string): Promise<void> {
+    await request(`/v1/auth/sso/role-mappings/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+  async listSsoLogins(limit = 20): Promise<SsoLoginLog[]> {
+    return request<SsoLoginLog[]>(`/v1/auth/sso/logins?limit=${limit}`)
   },
 
   async listPermissions(): Promise<PermissionItem[]> {

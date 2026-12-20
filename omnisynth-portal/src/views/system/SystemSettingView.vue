@@ -162,15 +162,135 @@
     <div class="panel meta-line">
       <span class="small muted">最近更新：{{ settings.data.updatedAt || '从未修改，当前为内置默认配置' }}</span>
     </div>
+
+    <!-- 平台加固状态：四条外部依赖的当前口径与降级情况（T-M16-14） -->
+    <div class="panel harden-panel">
+      <div class="panel-head">
+        <b>平台加固状态</b>
+        <span class="small muted">外部依赖不可用时平台自动降级，业务不中断；真实凭据与密钥不在此展示</span>
+      </div>
+      <a-spin v-if="statusLoading" class="avatar-spin" />
+      <div v-else class="harden-list">
+        <div v-for="row in statusRows" :key="row.key" class="harden-row">
+          <div class="harden-name">
+            <b>{{ row.name }}</b>
+            <span class="small muted">{{ row.desc }}</span>
+          </div>
+          <div class="harden-mode">
+            <a-tag :color="row.degraded ? 'orange' : (row.ready ? 'green' : 'gray')" size="small">
+              {{ row.mode }}
+            </a-tag>
+            <a-tag v-if="row.degraded" color="red" size="small">已降级</a-tag>
+          </div>
+          <div class="harden-detail small">{{ row.detail }}</div>
+        </div>
+        <div v-if="!statusRows.length" class="empty-box">暂无状态数据</div>
+      </div>
+    </div>
+
+    <!-- SSO 角色映射：IdP 组 → 平台角色 -->
+    <div class="panel harden-panel">
+      <div class="panel-head row between">
+        <div class="col">
+          <b>统一身份角色映射</b>
+          <span class="small muted">IdP 组命中后覆盖平台角色；未命中沿用用户已有角色，不会提权</span>
+        </div>
+        <a-button size="small" type="primary" @click="openMapping()">
+          <template #icon><icon-plus /></template>
+          新增映射
+        </a-button>
+      </div>
+
+      <div v-if="ssoStatus" class="sso-hint">
+        <a-tag :color="ssoStatus.enabled ? 'green' : 'gray'" size="small">
+          {{ ssoStatus.enabled ? '已启用' : '未启用' }}
+        </a-tag>
+        <span class="small">协议 {{ ssoStatus.protocol.toUpperCase() }}</span>
+        <a-tag v-if="ssoStatus.issues.length" color="orange" size="small">
+          配置缺失 {{ ssoStatus.issues.length }} 项
+        </a-tag>
+        <span v-if="ssoStatus.issues.length" class="small muted">{{ ssoStatus.issues.join('；') }}</span>
+        <span class="small muted">降级：{{ ssoStatus.fallbackLocal ? '允许回落本地登录' : '禁用（仅统一身份）' }}</span>
+      </div>
+
+      <a-table :data="mappings" :loading="mappingLoading" :pagination="false" size="small" row-key="id">
+        <template #columns>
+          <a-table-column title="协议" :width="90">
+            <template #cell="{ record }">
+              <a-tag size="small">{{ record.protocol === '*' ? '全部' : String(record.protocol).toUpperCase() }}</a-tag>
+            </template>
+          </a-table-column>
+          <a-table-column title="IdP 组" data-index="idpGroup" ellipsis />
+          <a-table-column title="平台角色" :width="130">
+            <template #cell="{ record }">{{ roleLabel(record.roleKey) }}</template>
+          </a-table-column>
+          <a-table-column title="说明" data-index="description" ellipsis />
+          <a-table-column title="状态" :width="80">
+            <template #cell="{ record }">
+              <a-tag :color="record.enabled ? 'green' : 'gray'" size="small">
+                {{ record.enabled ? '启用' : '停用' }}
+              </a-tag>
+            </template>
+          </a-table-column>
+          <a-table-column title="操作" :width="120">
+            <template #cell="{ record }">
+              <a-button size="mini" type="text" @click="openMapping(record)">编辑</a-button>
+              <a-popconfirm content="确认删除该映射？" @ok="removeMapping(record.id)">
+                <a-button size="mini" type="text" status="danger">删除</a-button>
+              </a-popconfirm>
+            </template>
+          </a-table-column>
+        </template>
+      </a-table>
+
+      <a-modal v-model:visible="mappingVisible" :title="mappingForm.id ? '编辑角色映射' : '新增角色映射'"
+               :on-before-ok="saveMapping" unmount-on-close>
+        <div class="frow">
+          <label>协议</label>
+          <a-select v-model="mappingForm.protocol">
+            <a-option value="oidc">OIDC</a-option>
+            <a-option value="saml">SAML</a-option>
+            <a-option value="ldap">LDAP / AD</a-option>
+            <a-option value="*">全部协议</a-option>
+          </a-select>
+        </div>
+        <div class="frow">
+          <label>IdP 组名</label>
+          <a-input v-model="mappingForm.idpGroup" placeholder="如：omni-dev（大小写不敏感）" allow-clear />
+        </div>
+        <div class="frow">
+          <label>平台角色</label>
+          <a-select v-model="mappingForm.roleKey" placeholder="选择命中后授予的角色">
+            <a-option v-for="r in roleOptions" :key="r.roleKey" :value="r.roleKey">
+              {{ r.name }}（{{ r.roleKey }}）
+            </a-option>
+          </a-select>
+        </div>
+        <div class="frow">
+          <label>说明</label>
+          <a-input v-model="mappingForm.description" placeholder="可选，记录该映射的用途" allow-clear />
+        </div>
+        <div class="frow">
+          <label>启用</label>
+          <a-switch v-model="mappingForm.enabled" />
+        </div>
+      </a-modal>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Message } from '@arco-design/web-vue'
-import { IconSave } from '@arco-design/web-vue/es/icon'
+import { IconSave, IconPlus } from '@arco-design/web-vue/es/icon'
 import { useSettingsStore } from '@/stores/settings'
 import { api } from '@/api'
+import type {
+  PlatformStatus,
+  SsoRoleMapping,
+  SsoRoleOption,
+  SsoStatus
+} from '@/api'
 import type { Agent } from '@/types'
 
 const settings = useSettingsStore()
@@ -199,6 +319,121 @@ const avatarInput = ref<HTMLInputElement>()
 /** 头像上传目标：点「上传/更换」时记录，选图后写入该智能体 */
 let avatarTarget: Agent | null = null
 
+/* ---------------- 平台加固状态（T-M16-14） ---------------- */
+const statusLoading = ref(false)
+const platformStatus = ref<PlatformStatus | null>(null)
+
+/** 四行状态：统一身份 / 密钥托管 / 策略引擎 / MCP 传输 */
+const statusRows = computed(() => {
+  const s = platformStatus.value
+  if (!s) return []
+  return [
+    { key: 'sso', name: '统一身份', desc: 'OIDC / SAML / LDAP', ...s.sso },
+    { key: 'secret', name: '密钥托管', desc: 'Vault / 本地加密', ...s.secret },
+    { key: 'authz', name: '策略引擎', desc: 'OPA / 内置 RBAC', ...s.authz },
+    { key: 'mcp', name: 'MCP 传输', desc: 'HTTP / SSE / stdio', ...s.mcp }
+  ]
+})
+
+async function loadPlatformStatus() {
+  statusLoading.value = true
+  try {
+    platformStatus.value = await api.platformStatus()
+  } catch {
+    platformStatus.value = null
+  } finally {
+    statusLoading.value = false
+  }
+}
+
+/* ---------------- SSO 角色映射 ---------------- */
+const ssoStatus = ref<SsoStatus | null>(null)
+const mappings = ref<SsoRoleMapping[]>([])
+const roleOptions = ref<SsoRoleOption[]>([])
+const mappingLoading = ref(false)
+const mappingVisible = ref(false)
+const mappingForm = reactive({
+  id: '',
+  protocol: 'oidc',
+  idpGroup: '',
+  roleKey: '',
+  description: '',
+  enabled: true
+})
+
+function roleLabel(roleKey: string) {
+  return roleOptions.value.find(r => r.roleKey === roleKey)?.name || roleKey
+}
+
+async function loadSso() {
+  mappingLoading.value = true
+  try {
+    const [status, rows, options] = await Promise.all([
+      api.ssoStatus().catch(() => null),
+      api.listSsoRoleMappings().catch(() => [] as SsoRoleMapping[]),
+      api.listSsoRoleOptions().catch(() => [] as SsoRoleOption[])
+    ])
+    ssoStatus.value = status
+    mappings.value = rows
+    roleOptions.value = options
+  } finally {
+    mappingLoading.value = false
+  }
+}
+
+function openMapping(record?: SsoRoleMapping) {
+  mappingForm.id = record?.id || ''
+  mappingForm.protocol = record?.protocol || 'oidc'
+  mappingForm.idpGroup = record?.idpGroup || ''
+  mappingForm.roleKey = record?.roleKey || ''
+  mappingForm.description = record?.description || ''
+  mappingForm.enabled = record?.enabled ?? true
+  mappingVisible.value = true
+}
+
+/** 返回 false 阻止弹窗关闭，避免校验失败后用户输入丢失 */
+async function saveMapping(): Promise<boolean> {
+  if (!mappingForm.idpGroup.trim()) {
+    Message.warning('IdP 组名不能为空')
+    return false
+  }
+  if (!mappingForm.roleKey) {
+    Message.warning('请选择平台角色')
+    return false
+  }
+  const payload = {
+    protocol: mappingForm.protocol,
+    idpGroup: mappingForm.idpGroup.trim(),
+    roleKey: mappingForm.roleKey,
+    description: mappingForm.description.trim(),
+    enabled: mappingForm.enabled
+  }
+  try {
+    if (mappingForm.id) {
+      await api.updateSsoRoleMapping(mappingForm.id, payload)
+      Message.success('映射已更新')
+    } else {
+      await api.createSsoRoleMapping(payload)
+      Message.success('映射已新增')
+    }
+    await loadSso()
+    return true
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '保存失败，请稍后重试')
+    return false
+  }
+}
+
+async function removeMapping(id: string) {
+  try {
+    await api.deleteSsoRoleMapping(id)
+    Message.success('映射已删除')
+    await loadSso()
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '删除失败，请稍后重试')
+  }
+}
+
 onMounted(async () => {
   // 强制拉取最新配置回填表单；后端不可用时 store 回退默认值
   await settings.load(true)
@@ -219,6 +454,9 @@ onMounted(async () => {
   } finally {
     agentsLoading.value = false
   }
+  // 加固状态与 SSO 映射：失败不影响品牌设置的主流程
+  loadPlatformStatus()
+  loadSso()
 })
 
 /** 未配置头像时的兜底底色：与广场卡片 / 详情页的形态配色保持一致 */
@@ -533,6 +771,76 @@ async function save() {
 @media (max-width: 960px) {
   .set-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* ---------------- 平台加固状态 ---------------- */
+.harden-panel {
+  margin-top: 16px;
+}
+
+.harden-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.harden-row {
+  display: grid;
+  grid-template-columns: 180px 160px 1fr;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px dashed var(--line);
+}
+
+.harden-row:last-child {
+  border-bottom: 0;
+}
+
+.harden-name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.harden-mode {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.harden-detail {
+  color: var(--ink-2);
+}
+
+.sso-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: 8px;
+  background: var(--fill-1);
+}
+
+.panel-head.row.between {
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+@media (max-width: 960px) {
+  .harden-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
   }
 }
 </style>

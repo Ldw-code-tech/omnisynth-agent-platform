@@ -3,6 +3,8 @@ package com.omnisynth.governance;
 import com.omnisynth.audit.AuditEntity;
 import com.omnisynth.audit.AuditRepository;
 import com.omnisynth.audit.AuditService;
+import com.omnisynth.authz.AuthorizationDecisionPoint;
+import com.omnisynth.authz.AuthorizationRouter;
 import com.omnisynth.common.ActorContext;
 import com.omnisynth.common.BizException;
 import com.omnisynth.common.Ids;
@@ -52,10 +54,8 @@ public class GovernanceService {
     private final SecretResolver secretResolver;
     private final OmniProperties properties;
     private final com.omnisynth.common.TenantScope tenantScope;
-
-    /** 远程 OPA 数据接口，例如 http://opa:8181/v1/data/omnisynth/decision；为空时使用内置策略引擎 */
-    @Value("${omnisynth.opa.url:}")
-    private String opaUrl;
+    /** 统一策略裁决入口：与接口鉴权共用同一套 OPA 调用、超时、熔断与降级口径 */
+    private final AuthorizationRouter authorizationRouter;
 
     public GovernanceService(AuditService auditService, AuditRepository auditRepository,
                              SensitiveWordRepository sensitiveWordRepository,
@@ -63,7 +63,8 @@ public class GovernanceService {
                              RiskEventRepository riskEventRepository,
                              McpServiceRepository mcpServiceRepository,
                              SecretResolver secretResolver, OmniProperties properties,
-                             com.omnisynth.common.TenantScope tenantScope) {
+                             com.omnisynth.common.TenantScope tenantScope,
+                             AuthorizationRouter authorizationRouter) {
         this.auditService = auditService;
         this.auditRepository = auditRepository;
         this.sensitiveWordRepository = sensitiveWordRepository;
@@ -73,6 +74,7 @@ public class GovernanceService {
         this.secretResolver = secretResolver;
         this.properties = properties;
         this.tenantScope = tenantScope;
+        this.authorizationRouter = authorizationRouter;
     }
 
     /* ============================================================
@@ -306,7 +308,7 @@ public class GovernanceService {
         String scope = request.scope() == null ? "" : request.scope();
         String role = request.role() == null || request.role().isBlank() ? "user" : request.role();
         String action = request.action() == null ? "" : request.action();
-        if (opaUrl != null && !opaUrl.isBlank()) {
+        if (authorizationRouter.opaConfigured()) {
             return remoteDecision(level, scope, role, action);
         }
         if ("admin".equals(role)) {
@@ -332,36 +334,24 @@ public class GovernanceService {
         return new GovernanceDtos.PolicyDecision(true, "allow", "未命中拒绝策略", "", false);
     }
 
-    /** 远程 OPA 调用：POST {input} 到 data 接口，解析 result.allowed / result.reason */
+    /**
+     * 远程 OPA 裁决：复用 {@link AuthorizationRouter}，与接口鉴权共用超时、熔断与降级口径。
+     *
+     * <p>数据分级策略关注的是「数据级别 + 使用范围」，因此 resource 传 level、resourceId 传 scope，
+     * Rego 侧两个入口各自取用自己关心的字段。</p>
+     */
     private GovernanceDtos.PolicyDecision remoteDecision(String level, String scope,
                                                          String role, String action) {
-        try {
-            Map<String, Object> input = new LinkedHashMap<>();
-            input.put("level", level);
-            input.put("scope", scope);
-            input.put("role", role);
-            input.put("action", action);
-            String body = new com.fasterxml.jackson.databind.ObjectMapper()
-                    .writeValueAsString(Map.of("input", input));
-            HttpRequest request = HttpRequest.newBuilder(URI.create(opaUrl))
-                    .timeout(Duration.ofSeconds(3))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(body))
-                    .build();
-            HttpResponse<String> response = HttpClient.newHttpClient()
-                    .send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            if (response.statusCode() >= 200 && response.statusCode() < 300) {
-                var node = new com.fasterxml.jackson.databind.ObjectMapper()
-                        .readTree(response.body()).path("result");
-                boolean allowed = node.path("allowed").asBoolean(true);
-                return new GovernanceDtos.PolicyDecision(allowed,
-                        allowed ? "allow" : "deny",
-                        node.path("reason").asText("OPA 裁决"), "OPA", true);
-            }
-        } catch (Exception ignored) {
-            // 远程不可用时降级到内置引擎，避免治理中心整体不可用
+        AuthorizationDecisionPoint.Decision decision = authorizationRouter.decide(
+                new AuthorizationDecisionPoint.Request(ActorContext.get(), role,
+                        tenantScope.currentTenantId(), action, level, scope));
+        if (decision.degraded()) {
+            // 策略引擎不可用：治理中心不能整体不可用，按 fail-open 放行并标注降级
+            return new GovernanceDtos.PolicyDecision(true, "allow",
+                    "OPA 不可用（" + decision.reason() + "），已降级为放行", "OPA", true);
         }
-        return new GovernanceDtos.PolicyDecision(true, "allow", "OPA 不可用，已降级为放行", "OPA", true);
+        return new GovernanceDtos.PolicyDecision(decision.allowed(), decision.decision(),
+                decision.reason(), decision.policy(), true);
     }
 
     /* ============================================================

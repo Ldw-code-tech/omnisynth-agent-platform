@@ -2,6 +2,7 @@ package com.omnisynth.common;
 
 import com.omnisynth.auth.UserEntity;
 import com.omnisynth.auth.UserRepository;
+import com.omnisynth.config.OmniProperties;
 import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -17,9 +18,16 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 public class TenantScope {
 
     private final UserRepository userRepository;
+    private final OmniProperties properties;
 
-    public TenantScope(UserRepository userRepository) {
+    public TenantScope(UserRepository userRepository, OmniProperties properties) {
         this.userRepository = userRepository;
+        this.properties = properties;
+    }
+
+    /** 是否启用了强制鉴权：开发态（false）允许匿名联调，管理类接口据此放宽 */
+    public boolean isAuthEnabled() {
+        return properties.getAuth().isEnabled();
     }
 
     /** 当前用户是否可以访问指定租户的数据 */

@@ -5,10 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.omnisynth.audit.AuditService;
 import com.omnisynth.common.BizException;
 import com.omnisynth.common.Ids;
-import com.omnisynth.common.SecretResolver;
 import com.omnisynth.common.TenantQuotaService;
 import com.omnisynth.config.OmniProperties;
 import com.omnisynth.governance.GovernanceService;
+import com.omnisynth.secret.SecretProviderRouter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -30,7 +30,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 
@@ -62,7 +61,7 @@ public class McpGatewayService {
     private final OmniProperties properties;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
-    private final SecretResolver secretResolver;
+    private final SecretProviderRouter secretProviderRouter;
     private final McpSchemaValidator schemaValidator;
     private final com.omnisynth.wecom.WeComClient weComClient;
     private final com.omnisynth.common.TenantScope tenantScope;
@@ -83,7 +82,7 @@ public class McpGatewayService {
                              AuditService auditService,
                              OmniProperties properties,
                              ObjectMapper objectMapper,
-                             SecretResolver secretResolver,
+                             SecretProviderRouter secretProviderRouter,
                              McpSchemaValidator schemaValidator,
                              com.omnisynth.wecom.WeComClient weComClient,
                              com.omnisynth.common.TenantScope tenantScope,
@@ -95,7 +94,7 @@ public class McpGatewayService {
         this.auditService = auditService;
         this.properties = properties;
         this.objectMapper = objectMapper;
-        this.secretResolver = secretResolver;
+        this.secretProviderRouter = secretProviderRouter;
         this.schemaValidator = schemaValidator;
         this.weComClient = weComClient;
         this.tenantScope = tenantScope;
@@ -640,14 +639,14 @@ public class McpGatewayService {
         }
     }
 
-    /** 按传输协议转发：HTTP 走真实 / mock，SSE 与 stdio 暂未启用 */
+    /** 按传输协议转发：stdio / SSE / Streamable HTTP 三种传输统一 JSON-RPC 信封 */
     private Object call(McpServiceEntity service, String tool, Map<String, Object> params, String traceId) throws Exception {
         String transport = service.getTransport() == null ? "Streamable HTTP" : service.getTransport();
         if ("stdio".equalsIgnoreCase(transport)) {
-            throw new BizException(501, "stdio 传输需通过本地代理接入，当前网关暂未启用");
+            return realStdioCall(service, tool, params, traceId);
         }
         if ("SSE".equalsIgnoreCase(transport)) {
-            throw new BizException(501, "SSE 传输需专用长连接管理，当前网关暂未启用");
+            return realSseCall(service, tool, params, traceId);
         }
         // 企业微信走应用 API 直连，不使用 MCP 端点
         if ("wecom".equalsIgnoreCase(service.getCode())) {
@@ -661,6 +660,366 @@ public class McpGatewayService {
             return mockResult(service, tool, params, traceId);
         }
         return realCall(service, tool, params, traceId);
+    }
+
+    /**
+     * SSE 传输调用（T-M16-12）。
+     *
+     * <p>兼容旧版 MCP 的 HTTP+SSE 形态：先 GET 端点接收 {@code endpoint} 事件拿到消息地址，
+     * 再向该地址 POST JSON-RPC，响应由同一条 SSE 流的 {@code message} 事件返回。
+     * 因为响应与请求在同一连接上，这里用 JDK HttpClient 的流式 BodyHandler 逐行读取，
+     * 读到匹配 id 的响应即刻返回并关闭流，避免长连接挂住工作流线程。</p>
+     */
+    private Object realSseCall(McpServiceEntity service, String tool, Map<String, Object> params,
+                               String traceId) throws Exception {
+        String endpoint = service.getEndpoint();
+        if (endpoint == null || endpoint.isBlank() || endpoint.startsWith("mock://")
+                || !properties.getMcp().isAllowRealCalls()) {
+            return mockResult(service, tool, params, traceId);
+        }
+        validateEndpoint(endpoint);
+        int timeout = Math.max(1000, properties.getMcp().getCallTimeoutMs());
+        int endpointTimeout = Math.max(500, properties.getMcp().getSseEndpointTimeoutMs());
+
+        HttpRequest.Builder streamBuilder = HttpRequest.newBuilder(URI.create(endpoint))
+                .timeout(Duration.ofMillis(timeout))
+                .header("Accept", "text/event-stream")
+                .header("Cache-Control", "no-cache")
+                .GET();
+        applyAuthHeader(streamBuilder, service);
+
+        HttpResponse<java.util.stream.Stream<String>> stream = httpClient.send(streamBuilder.build(),
+                HttpResponse.BodyHandlers.ofLines());
+        if (stream.statusCode() >= 400) {
+            try {
+                stream.body().close();
+            } catch (Exception ignored) {
+                // 关闭失败不影响错误上报
+            }
+            throw new BizException(502, "SSE 端点返回 HTTP " + stream.statusCode());
+        }
+
+        java.util.Iterator<String> lines = stream.body().iterator();
+        String messageUrl = null;
+        String event = "";
+        StringBuilder data = new StringBuilder();
+        long deadline = System.currentTimeMillis() + endpointTimeout;
+        try {
+            while (lines.hasNext()) {
+                String line = lines.next();
+                if (line.isEmpty()) {
+                    // 空行代表一个事件结束
+                    if ("endpoint".equals(event) && !data.isEmpty()) {
+                        messageUrl = resolveSseMessageUrl(endpoint, data.toString().trim());
+                    } else if (!"endpoint".equals(event) && !data.isEmpty()) {
+                        // 部分服务端直接推 message 而没有 endpoint：无法回发请求，明确报错
+                        throw new BizException(502, "SSE 端点未先返回 endpoint 事件：" + data);
+                    }
+                    event = "";
+                    data.setLength(0);
+                    if (messageUrl != null) {
+                        break;
+                    }
+                } else if (line.startsWith("event:")) {
+                    event = line.substring(6).trim();
+                } else if (line.startsWith("data:")) {
+                    if (!data.isEmpty()) {
+                        data.append('\n');
+                    }
+                    data.append(line.substring(5).trim());
+                }
+                if (System.currentTimeMillis() > deadline) {
+                    throw new BizException(504, "等待 SSE endpoint 事件超时（" + endpointTimeout + "ms）");
+                }
+            }
+        } catch (BizException e) {
+            stream.body().close();
+            throw e;
+        }
+        if (messageUrl == null) {
+            stream.body().close();
+            throw new BizException(502, "SSE 端点未返回 endpoint 事件，无法提交 JSON-RPC 请求");
+        }
+
+        Map<String, Object> envelope = new LinkedHashMap<>();
+        envelope.put("jsonrpc", "2.0");
+        envelope.put("id", traceId);
+        envelope.put("method", "tools/call");
+        envelope.put("params", Map.of("name", tool, "arguments", params));
+        String body = objectMapper.writeValueAsString(envelope);
+
+        HttpRequest.Builder postBuilder = HttpRequest.newBuilder(URI.create(messageUrl))
+                .timeout(Duration.ofMillis(timeout))
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
+        applyAuthHeader(postBuilder, service);
+        HttpResponse<String> posted = httpClient.send(postBuilder.build(),
+                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        if (posted.statusCode() >= 400) {
+            stream.body().close();
+            throw new BizException(502, "SSE 消息端点返回 HTTP " + posted.statusCode());
+        }
+
+        // 个别实现会直接在 POST 响应里返回结果；为空才回到流里读取
+        String postedBody = posted.body() == null ? "" : posted.body().trim();
+        if (!postedBody.isEmpty() && postedBody.startsWith("{")) {
+            stream.body().close();
+            return resultOf(postedBody);
+        }
+
+        JsonNode matched = null;
+        String currentEvent = "";
+        StringBuilder buffer = new StringBuilder();
+        long messageDeadline = System.currentTimeMillis() + timeout;
+        try {
+            while (lines.hasNext()) {
+                String line = lines.next();
+                if (line.isEmpty()) {
+                    if (!"endpoint".equals(currentEvent) && !buffer.isEmpty()) {
+                        JsonNode node = tryReadTree(buffer.toString());
+                        if (node != null && traceId.equals(node.path("id").asText())) {
+                            matched = node;
+                            break;
+                        }
+                    }
+                    currentEvent = "";
+                    buffer.setLength(0);
+                } else if (line.startsWith("event:")) {
+                    currentEvent = line.substring(6).trim();
+                } else if (line.startsWith("data:")) {
+                    if (!buffer.isEmpty()) {
+                        buffer.append('\n');
+                    }
+                    buffer.append(line.substring(5).trim());
+                }
+                if (System.currentTimeMillis() > messageDeadline) {
+                    throw new BizException(504, "等待 SSE 响应超时（" + timeout + "ms）");
+                }
+            }
+        } finally {
+            try {
+                stream.body().close();
+            } catch (Exception ignored) {
+                // 流已结束或已关闭
+            }
+        }
+        if (matched == null) {
+            throw new BizException(502, "SSE 连接未返回匹配的 JSON-RPC 响应（id=" + traceId + "）");
+        }
+        if (matched.hasNonNull("error")) {
+            throw new BizException(502, "下游返回错误：" + matched.get("error"));
+        }
+        JsonNode result = matched.get("result");
+        return result == null ? objectMapper.convertValue(matched, Object.class)
+                : objectMapper.convertValue(result, Object.class);
+    }
+
+    /** endpoint 事件的 URL 可能是相对路径，按 SSE 地址解析成绝对地址 */
+    private String resolveSseMessageUrl(String streamEndpoint, String message) {
+        try {
+            URI base = URI.create(streamEndpoint);
+            URI resolved = base.resolve(message);
+            return resolved.toString();
+        } catch (Exception e) {
+            throw new BizException(502, "SSE endpoint 事件地址不合法：" + message);
+        }
+    }
+
+    /**
+     * stdio 传输调用（T-M16-13）。
+     *
+     * <p>相对 HTTP 传输，本机子进程属于更高危能力，因此设置三道闸门：</p>
+     * <ol>
+     *   <li>{@code omnisynth.mcp.allow-stdio} 默认关闭，必须显式开启；</li>
+     *   <li>可执行程序必须命中 {@code stdio-allow-commands} 白名单（绝对路径精确匹配，或程序名匹配）；</li>
+     *   <li>参数只作为 {@code tools/call} 的 arguments 通过 stdin 传入，不拼接进命令行，
+     *       输出字节数超限或超时立即强制结束进程。</li>
+     * </ol>
+     * <p>端点格式：{@code stdio://<command>?arg=...}，例如
+     * {@code stdio:///usr/local/bin/mcp-server?arg=--stdio}。</p>
+     */
+    private Object realStdioCall(McpServiceEntity service, String tool, Map<String, Object> params,
+                                 String traceId) throws Exception {
+        if (!properties.getMcp().isAllowStdio()) {
+            throw new BizException(501, "stdio 传输未开启：请先设置 omnisynth.mcp.allow-stdio=true 并配置命令白名单");
+        }
+        String endpoint = service.getEndpoint();
+        StdioCommand command = parseStdioEndpoint(endpoint);
+        requireStdioAllowed(command.program());
+
+        Map<String, Object> envelope = new LinkedHashMap<>();
+        envelope.put("jsonrpc", "2.0");
+        envelope.put("id", traceId);
+        envelope.put("method", "tools/call");
+        envelope.put("params", Map.of("name", tool, "arguments", params));
+        String body = objectMapper.writeValueAsString(envelope);
+
+        int timeout = Math.max(1000, properties.getMcp().getStdioTimeoutMs());
+        int maxOutput = Math.max(4096, properties.getMcp().getStdioMaxOutputBytes());
+        ProcessBuilder builder = new ProcessBuilder(command.asCommandLine());
+        builder.redirectErrorStream(false);
+        Process process = builder.start();
+        try {
+            try (java.io.Writer stdin = new java.io.OutputStreamWriter(
+                    process.getOutputStream(), StandardCharsets.UTF_8)) {
+                stdin.write(body);
+                stdin.write('\n');
+                stdin.flush();
+            }
+            // 半关闭 stdin 通知一次性服务端结束读取，长时间运行的服务端不受影响
+            String output = readProcessOutput(process, timeout, maxOutput);
+            if (process.isAlive()) {
+                process.destroyForcibly();
+            }
+            JsonNode node = findJsonRpcResponse(output, traceId);
+            if (node == null) {
+                throw new BizException(502, "stdio 服务未返回匹配的 JSON-RPC 响应（id=" + traceId + "）");
+            }
+            if (node.hasNonNull("error")) {
+                throw new BizException(502, "stdio 服务返回错误：" + node.get("error"));
+            }
+            JsonNode result = node.get("result");
+            return result == null ? objectMapper.convertValue(node, Object.class)
+                    : objectMapper.convertValue(result, Object.class);
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly();
+            }
+        }
+    }
+
+    /** 读取子进程 stdout：超时或超限都会中断并抛出明确错误 */
+    private String readProcessOutput(Process process, int timeoutMs, int maxOutputBytes) throws Exception {
+        StringBuilder output = new StringBuilder();
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                new java.io.InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                output.append(line).append('\n');
+                if (output.length() > maxOutputBytes) {
+                    throw new BizException(502, "stdio 输出超过上限（" + maxOutputBytes + " 字节），已强制终止");
+                }
+                if (System.currentTimeMillis() > deadline) {
+                    throw new BizException(504, "stdio 调用超时（" + timeoutMs + "ms），已强制终止");
+                }
+            }
+        } catch (java.io.IOException e) {
+            // 进程被强制结束时读流会抛异常，交由调用方按是否已有结果判断
+            log.debug("stdio 读取结束：{}", e.getMessage());
+        }
+        if (System.currentTimeMillis() > deadline && output.isEmpty()) {
+            throw new BizException(504, "stdio 调用超时（" + timeoutMs + "ms）");
+        }
+        return output.toString();
+    }
+
+    /** 在逐行输出中定位 JSON-RPC 响应（服务端可能先打印日志） */
+    private JsonNode findJsonRpcResponse(String output, String traceId) {
+        JsonNode fallback = null;
+        for (String line : output.split("\\R")) {
+            JsonNode node = tryReadTree(line);
+            if (node == null || node.isMissingNode()) {
+                continue;
+            }
+            if (node.has("jsonrpc") || node.has("result") || node.has("error")) {
+                if (fallback == null) {
+                    fallback = node;
+                }
+                if (traceId.equals(node.path("id").asText())) {
+                    return node;
+                }
+            }
+        }
+        return fallback;
+    }
+
+    private JsonNode tryReadTree(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        String trimmed = text.trim();
+        if (!trimmed.startsWith("{")) {
+            return null;
+        }
+        try {
+            return objectMapper.readTree(trimmed);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** POST 响应体解析，复用与 HTTP 传输一致的错误口径 */
+    private Object resultOf(String body) throws Exception {
+        JsonNode root = objectMapper.readTree(body);
+        if (root.hasNonNull("error")) {
+            throw new BizException(502, "下游返回错误：" + root.get("error"));
+        }
+        JsonNode result = root.get("result");
+        return result == null ? objectMapper.convertValue(root, Object.class)
+                : objectMapper.convertValue(result, Object.class);
+    }
+
+    /** stdio 端点：stdio://<program>?arg=a&arg=b */
+    private StdioCommand parseStdioEndpoint(String endpoint) {
+        if (endpoint == null || !endpoint.startsWith("stdio://")) {
+            throw BizException.badRequest("stdio 端点格式应为 stdio://<command>?arg=...：" + endpoint);
+        }
+        String rest = endpoint.substring("stdio://".length());
+        int queryAt = rest.indexOf('?');
+        String programPath = queryAt < 0 ? rest : rest.substring(0, queryAt);
+        if (programPath.isBlank()) {
+            throw BizException.badRequest("stdio 端点缺少可执行程序：" + endpoint);
+        }
+        List<String> args = new ArrayList<>();
+        if (queryAt >= 0) {
+            for (String pair : rest.substring(queryAt + 1).split("&")) {
+                if (pair.isBlank()) {
+                    continue;
+                }
+                int eq = pair.indexOf('=');
+                if (eq < 0) {
+                    args.add(java.net.URLDecoder.decode(pair, StandardCharsets.UTF_8));
+                } else {
+                    args.add(java.net.URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8));
+                }
+            }
+        }
+        return new StdioCommand(java.net.URLDecoder.decode(programPath, StandardCharsets.UTF_8), args);
+    }
+
+    /** 命令白名单校验：绝对路径精确匹配，或仅给程序名时匹配文件名 */
+    private void requireStdioAllowed(String program) {
+        String allowed = properties.getMcp().getStdioAllowCommands();
+        if (allowed == null || allowed.isBlank()) {
+            throw new BizException(403, "stdio 命令白名单为空，拒绝启动任何本地进程");
+        }
+        boolean matched = Arrays.stream(allowed.split(","))
+                .map(String::trim)
+                .filter(rule -> !rule.isBlank())
+                .anyMatch(rule -> rule.equals(program)
+                        || (!rule.contains("/") && !rule.contains("\\")
+                        && rule.equalsIgnoreCase(fileName(program))));
+        if (!matched) {
+            throw new BizException(403, "stdio 可执行程序不在白名单：" + program);
+        }
+    }
+
+    private String fileName(String program) {
+        String normalized = program.replace('\\', '/');
+        int slash = normalized.lastIndexOf('/');
+        return slash < 0 ? normalized : normalized.substring(slash + 1);
+    }
+
+    /** stdio 启动命令载体 */
+    private record StdioCommand(String program, List<String> args) {
+        List<String> asCommandLine() {
+            List<String> command = new ArrayList<>();
+            command.add(program);
+            command.addAll(args);
+            return command;
+        }
     }
 
     /**
@@ -753,7 +1112,7 @@ public class McpGatewayService {
         if ("mTLS".equals(auth)) {
             throw new BizException(501, "mTLS 需在网关层配置客户端证书，当前演示环境未启用");
         }
-        String secret = secretResolver.resolve(service.getSecretRef());
+        String secret = secretProviderRouter.resolve(service.getSecretRef());
         if (secret.isBlank()) {
             throw new BizException(500, "缺少凭证：请为 secretRef 配置环境变量或 Vault 路径后重试");
         }
@@ -1050,13 +1409,13 @@ public class McpGatewayService {
         }
     }
 
-    /** 按鉴权方式附加请求头；凭证由密钥中心解析，未配置时不附加 */
+    /** 按鉴权方式附加请求头；凭证统一走密钥托管路由（Vault 优先，失败回落本地） */
     private void applyAuthHeader(HttpRequest.Builder builder, McpServiceEntity service) {
         String auth = service.getAuth() == null ? "API Key" : service.getAuth();
         if ("mTLS".equals(auth)) {
             return;
         }
-        String secret = secretResolver.resolve(service.getSecretRef());
+        String secret = secretProviderRouter.resolve(service.getSecretRef());
         if (secret.isBlank()) {
             return;
         }

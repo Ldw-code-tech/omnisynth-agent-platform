@@ -70,6 +70,9 @@ public class SecurityConfig {
                             "/api/v1/auth/login",
                             "/api/v1/auth/register",
                             "/api/v1/auth/health",
+                            // 统一身份入口必须在认证前可达：登录页要先取配置才知道走哪个协议（T-M16-01）
+                            "/api/v1/auth/sso/config",
+                            "/api/v1/auth/sso/callback",
                             // 渠道嵌入匿名接口（T-M11-02 / T-M11-03）：由 AppKey 与域名白名单兜底
                             "/api/v1/public/**",
                             // 嵌入外壳页与 SDK 脚本由浏览器跨站加载，不能要求平台登录态
