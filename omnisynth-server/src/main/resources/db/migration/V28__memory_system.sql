@@ -39,6 +39,10 @@ CREATE TABLE IF NOT EXISTS os_memory_item (
     category VARCHAR(20) NOT NULL DEFAULT 'preference',
     -- 记忆正文（注入时就使用这段文本）
     content VARCHAR(1000) NOT NULL,
+    -- 正文去重键：content 的 SHA-256 十六进制摘要。
+    -- 为什么需要它：MySQL utf8mb4 下单列索引最长 3072 字节，content(1000) 已达 4000 字节，
+    -- 直接对 content 建唯一索引会报 1071；改用定长摘要既能去重又不触限，且 H2 同样支持。
+    content_hash VARCHAR(64) NOT NULL DEFAULT '',
     -- 归一化后的检索键：小写去标点，用于相关度打分时的词命中匹配
     keywords VARCHAR(500),
     -- 来源：auto 自动抽取 / manual 手动新增
@@ -63,4 +67,4 @@ CREATE TABLE IF NOT EXISTS os_memory_item (
 );
 CREATE INDEX idx_memory_item_version ON os_memory_item (version_id, status);
 CREATE INDEX idx_memory_item_user ON os_memory_item (user_id, tenant_id);
-CREATE UNIQUE INDEX uk_memory_item_content ON os_memory_item (version_id, content);
+CREATE UNIQUE INDEX uk_memory_item_content ON os_memory_item (version_id, content_hash);

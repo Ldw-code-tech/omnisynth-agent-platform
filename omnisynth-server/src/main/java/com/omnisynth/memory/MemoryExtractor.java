@@ -174,7 +174,8 @@ public class MemoryExtractor {
         List<Map<String, Object>> items = new ArrayList<>();
         for (Candidate candidate : candidates) {
             String content = candidate.content();
-            if (itemRepository.findByVersionIdAndContent(versionId, content).isPresent()) {
+            String contentHash = MemoryService.hashOf(content);
+            if (itemRepository.findByVersionIdAndContentHash(versionId, contentHash).isPresent()) {
                 skipped++;
                 continue;
             }
@@ -190,6 +191,7 @@ public class MemoryExtractor {
             item.setTenantId(tenantId);
             item.setCategory(candidate.category());
             item.setContent(content);
+            item.setContentHash(contentHash);
             item.setKeywords(String.join(" ", ranker.tokenize(content)));
             item.setSource("auto");
             item.setSourceRef(sourceRef);

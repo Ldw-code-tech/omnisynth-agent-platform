@@ -139,7 +139,7 @@ class MemoryServiceTest {
     void createItemRejectsDuplicateContent() {
         when(versionRepository.findByIdAndTenantId("mv-1", "t-1"))
                 .thenReturn(Optional.of(version("mv-1", true, true)));
-        when(itemRepository.findByVersionIdAndContent("mv-1", "我偏好表格"))
+        when(itemRepository.findByVersionIdAndContentHash(anyString(), anyString()))
                 .thenReturn(Optional.of(item("mem-1", "我偏好表格", "active")));
 
         BizException e = assertThrows(BizException.class,
@@ -166,7 +166,7 @@ class MemoryServiceTest {
     void createItemClampsImportanceAndNormalizesCategory() {
         when(versionRepository.findByIdAndTenantId("mv-1", "t-1"))
                 .thenReturn(Optional.of(version("mv-1", true, true)));
-        when(itemRepository.findByVersionIdAndContent(anyString(), anyString())).thenReturn(Optional.empty());
+        when(itemRepository.findByVersionIdAndContentHash(anyString(), anyString())).thenReturn(Optional.empty());
         when(itemRepository.countByUserIdAndTenantId(anyString(), anyString())).thenReturn(0L);
 
         Map<String, Object> created = service.createItem("mv-1", "PREFERENCE", "我偏好表格展示", 5);
@@ -181,7 +181,7 @@ class MemoryServiceTest {
     void createItemRejectsWhenLimitReached() {
         when(versionRepository.findByIdAndTenantId("mv-1", "t-1"))
                 .thenReturn(Optional.of(version("mv-1", true, true)));
-        when(itemRepository.findByVersionIdAndContent(anyString(), anyString())).thenReturn(Optional.empty());
+        when(itemRepository.findByVersionIdAndContentHash(anyString(), anyString())).thenReturn(Optional.empty());
         when(itemRepository.countByUserIdAndTenantId(anyString(), anyString())).thenReturn(200L);
 
         BizException e = assertThrows(BizException.class,

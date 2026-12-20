@@ -21,5 +21,6 @@ public interface MemoryItemRepository extends JpaRepository<MemoryItemEntity, St
 
     long countByUserIdAndTenantId(String userId, String tenantId);
 
-    Optional<MemoryItemEntity> findByVersionIdAndContent(String versionId, String content);
+    /** 同版本内按正文摘要查重：content 过长无法直接建唯一索引，故用 content_hash */
+    Optional<MemoryItemEntity> findByVersionIdAndContentHash(String versionId, String contentHash);
 }

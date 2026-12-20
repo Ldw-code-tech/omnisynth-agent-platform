@@ -32,6 +32,10 @@ public class MemoryItemEntity {
     @Column(nullable = false, length = 1000)
     private String content;
 
+    /** 正文 SHA-256 摘要：与 version_id 组成唯一键做去重（content 本身过长，MySQL 无法直接建唯一索引） */
+    @Column(name = "content_hash", nullable = false, length = 64)
+    private String contentHash = "";
+
     /** 归一化检索键：小写去标点，用于相关度词命中 */
     @Column(length = 500)
     private String keywords;
@@ -115,6 +119,14 @@ public class MemoryItemEntity {
 
     public void setContent(String content) {
         this.content = content;
+    }
+
+    public String getContentHash() {
+        return contentHash;
+    }
+
+    public void setContentHash(String contentHash) {
+        this.contentHash = contentHash;
     }
 
     public String getKeywords() {

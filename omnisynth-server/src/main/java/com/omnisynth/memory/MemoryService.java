@@ -9,6 +9,9 @@ import com.omnisynth.audit.AuditService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -179,7 +182,7 @@ public class MemoryService {
         String resolvedVersionId = versionId == null || versionId.isBlank() ? activeVersionId() : versionId;
         MemoryVersionEntity version = requireVersion(resolvedVersionId);
         String text = normalizeContent(content);
-        if (itemRepository.findByVersionIdAndContent(version.getId(), text).isPresent()) {
+        if (itemRepository.findByVersionIdAndContentHash(version.getId(), hashOf(text)).isPresent()) {
             throw BizException.conflict("该记忆已存在");
         }
         if (itemRepository.countByUserIdAndTenantId(userId, tenantId) >= properties.getMemory().getMaxItemsPerUser()) {
@@ -193,6 +196,7 @@ public class MemoryService {
         item.setTenantId(tenantId);
         item.setCategory(normalizeCategory(category));
         item.setContent(text);
+        item.setContentHash(hashOf(text));
         item.setKeywords(String.join(" ", ranker.tokenize(text)));
         item.setSource("manual");
         item.setStatus("active");
@@ -212,6 +216,7 @@ public class MemoryService {
         if (content != null) {
             String text = normalizeContent(content);
             item.setContent(text);
+            item.setContentHash(hashOf(text));
             item.setKeywords(String.join(" ", ranker.tokenize(text)));
         }
         if (category != null && !category.isBlank()) {
@@ -242,6 +247,7 @@ public class MemoryService {
         if (content != null && !content.isBlank()) {
             String text = normalizeContent(content);
             item.setContent(text);
+            item.setContentHash(hashOf(text));
             item.setKeywords(String.join(" ", ranker.tokenize(text)));
         }
         item.setStatus("active");
@@ -459,8 +465,26 @@ public class MemoryService {
         return text;
     }
 
-    private String normalizeCategory(String category) {
-        if (category == null || category.isBlank()) {
+    /**
+     * 正文去重键：SHA-256 十六进制。
+     *
+     * <p>MySQL utf8mb4 单列索引上限 3072 字节，而 content 最长 1000 字（约 4000 字节），
+     * 无法直接对 content 建唯一索引；用定长摘要参与唯一键，既能跨库通用，也能保持去重语义。</p>
+     */
+    static String hashOf(String text) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                hex.append(String.format("%02x", b));
+            }
+            return hex.toString();
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 不可用", e);
+        }
+    }
+
+    private String normalizeCategory(String category) {        if (category == null || category.isBlank()) {
             return "preference";
         }
         String value = category.trim().toLowerCase();
