@@ -74,6 +74,16 @@
 | T-M1-14 | 禁用远程控制类软件与端口（黑名单） | P0 | `sandbox/SandboxNetworkPolicy` | T-M1-13 | 清单内程序/端口不可用 |
 | T-M1-15 | 知识库 ↔ 工作空间双向打通：文件一键入库、知识库文档复制到工作空间 | P1 | `workspace/WorkspaceService` | **M17 解析管线（W5 后）** | 入库复用 M17 管线，不另建解析器 |
 
+**落地记录（M1 全部 15 条完成）**
+
+| 归属 | 落地位置 | 说明 |
+|------|---------|------|
+| 后端沙箱 | `com.omnisynth.sandbox`（`SandboxService`、`SandboxController`、`SandboxReaper`、`SandboxNetworkPolicy`、`CommandGuard`） | K8s Job + gVisor 分配，无 K8s 时降级 Docker 并回传降级标记；CPU/内存/时长/磁盘按租户限额，超限强杀并写审计；状态机 排队中→连接中→运行中→已回收 经 SSE 推送；空闲超时 + 僵尸巡检 `@Scheduled` 回收，容器重建保留数据卷 |
+| 工作空间 | `com.omnisynth.workspace`（`WorkspaceService`、`WorkspaceController`、`FileRefParser`） | 每用户/项目一个目录，MinIO 持久化，未配置时降级本地文件系统；上传/下载/移动/重命名/删除/搜索全 CRUD 且跨租户拦截；任务产物 `archive()` 自动归档；`@文件` 多文件连续引用解析 |
+| 前端 | `views/workspace/FileCenterView.vue`、`views/workspace/SandboxView.vue` | 列表/网格双视图、面包屑、多文件上传进度、删除二次确认；图片 / PDF / 文本 / Markdown 内联预览 |
+| 双向打通（T-M1-15） | `KnowledgeService.uploadWorkspace()` + `KnowledgeService.exportToWorkspace()`；路由 `POST /api/v1/knowledge-bases/{id}/documents/workspace`（工作空间 → 知识库）、`POST /{id}/documents/export-workspace`（知识库 → 工作空间） | 入库经 `SourceRegistry.require("workspace")` 适配器取文件内容后交 `ingestParsed(...)`，**完全复用 M17 解析管线，未新建解析器、未新建表**；反向回写按 seq 拼接切片生成 `.txt`（文件头标注来源库与文档），支持指定空间/目录与 `overwrite`，逐条独立返回 `exported/skipped/failed`。前端入口：知识库侧 `KnowledgeDocDrawer.vue` 的「工作空间」入库页签 + 「回写工作空间」链接；工作空间侧 `FileCenterView.vue` 列表操作列与网格卡片新增「入库」，弹窗选择目标知识库后调 `uploadKnowledgeWorkspace(kbId, { path })` |
+| 验证 | `mvn -o test` 全量回归全绿；`npx vue-tsc --noEmit` 通过 | 前端本次为纯入口编排改动，解析/切分/向量化逻辑全部在后端且有既有单测覆盖 |
+
 ### 1.2 M14 安全围栏全生命周期强化（P0，贯穿）
 
 **后端落点**：`com.omnisynth.governance`（复用 `SensitiveWordEntity`/`RiskEventEntity`/`AuditEntity`）
@@ -419,7 +429,7 @@
 | O1 | 工作流 Cron 触发从「仅存储」升级为真实调度 | T-M7-04 | 待开发 |
 | O2 | 编排中心升级为「流程编排 + 自主规划」双模式入口 | T-M2-14 | 待开发 |
 | O3 | 审批中心审核对象扩展（技能/连接器/专家/场景包） | T-M3-11、T-M8-08、T-M6-07、T-M12-04 | 待开发 |
-| O4 | 知识库文档与工作空间文件双向打通 | T-M17-25 / T-M1-15 | 待开发 |
+| O4 | 知识库文档与工作空间文件双向打通 | T-M17-25 / T-M1-15 | 已完成 |
 | O5 | 模型配额告警接入站内通知并支持订阅 | T-M10-05 | 待开发 |
 | O6 | 组件中心升级为技能体系 | T-M3-01、T-M3-03 | 待开发 |
 | O7 | 文档中心补全二期 OpenAPI 与 JS SDK 接入文档 | T-M11-04 | 待开发 |
@@ -460,7 +470,7 @@
 
 | 模块 | 任务数 | P0 | P1 | P2 |
 |------|--------|----|----|----|
-| M1 沙箱与工作空间 | 15 | 14 | 1 | 0 |
+| M1 沙箱与工作空间 | 15 | 15 | 0 | 0 |
 | M14 安全围栏 | 6 | 6 | 0 | 0 |
 | M2 任务运行时 | 14 | 10 | 4 | 0 |
 | M5 多模态输入 | 5 | 5 | 0 | 0 |
@@ -478,7 +488,7 @@
 | M12 广场运营 | 8 | 0 | 7 | 1 |
 | M13 数据回流 | 5 | 0 | 0 | 5 |
 | 横切 | 14 | 11 | 3 | 0 |
-| **合计** | **179** | **111** | **53** | **15** |
+| **合计** | **179** | **112** | **52** | **15** |
 
 > 注：M15/M16 在 PRD 中属 P1 批次，其内部功能点原表标 P0，本清单按「批内 P0」标注，表示**在本批次内必须全部完成**，不影响整体 P1 排期定位。
 

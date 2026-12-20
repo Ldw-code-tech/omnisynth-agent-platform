@@ -94,6 +94,8 @@
                 <a-divider direction="vertical" />
                 <a-link @click="download(record)">下载</a-link>
                 <a-divider direction="vertical" />
+                <a-link @click="openIngest(record)">入库</a-link>
+                <a-divider direction="vertical" />
               </template>
               <a-link @click="openRename(record)">重命名</a-link>
               <a-divider direction="vertical" />
@@ -120,6 +122,7 @@
         <div class="card-meta small muted">{{ item.entryType === 'DIR' ? '目录' : formatSize(item.sizeBytes) }}</div>
         <div class="card-acts">
           <a-button size="mini" type="text" v-if="item.entryType === 'FILE'" @click="previewFile = item">预览</a-button>
+          <a-button size="mini" type="text" v-if="item.entryType === 'FILE'" @click="openIngest(item)">入库</a-button>
           <a-button size="mini" type="text" @click="confirmDelete(item)">删除</a-button>
         </div>
       </div>
@@ -150,6 +153,35 @@
           <a-input v-model="moveTargetPath" placeholder="/会议纪要/2026" allow-clear />
         </a-form-item>
         <div class="small muted">提示：不能移动到自身或其子目录中。</div>
+      </a-form>
+    </a-modal>
+
+    <!-- 入库到知识库（T-M1-15）：复用 M17 解析管线，不另建解析器 -->
+    <a-modal
+      v-model:visible="ingestVisible"
+      title="入库到知识库"
+      :width="460"
+      :ok-loading="ingesting"
+      ok-text="确认入库"
+      @before-ok="submitIngest"
+    >
+      <a-form :model="{ kb: ingestKbId }" layout="vertical">
+        <a-form-item label="文件">
+          <a-input :model-value="ingestTarget?.path" disabled />
+        </a-form-item>
+        <a-form-item label="目标知识库" required>
+          <a-select
+            v-model="ingestKbId"
+            placeholder="请选择知识库"
+            :loading="kbLoading"
+            allow-clear
+          >
+            <a-option v-for="kb in kbList" :key="kb.id" :value="kb.id">{{ kb.name }}</a-option>
+          </a-select>
+          <div class="small muted" v-if="!kbLoading && !kbList.length">
+            暂无知识库，请先在「知识库」页面创建。
+          </div>
+        </a-form-item>
       </a-form>
     </a-modal>
 
@@ -200,6 +232,8 @@ import {
   deleteFile, searchFiles, contentUrl,
   type WorkspaceView, type FileView, type DirectoryView
 } from '@/api/workspace'
+import { listKnowledgeBases, uploadKnowledgeWorkspace } from '@/api/runtime'
+import type { KnowledgeBase } from '@/types'
 
 /** 当前工作空间（默认空间，登录即有） */
 const space = ref<WorkspaceView | null>(null)
@@ -234,6 +268,13 @@ const moveTargetPath = ref('/')
 /** 预览状态 */
 const previewFile = ref<FileView | null>(null)
 const previewText = ref('')
+/** 入库到知识库状态（T-M1-15） */
+const ingestVisible = ref(false)
+const ingestTarget = ref<FileView | null>(null)
+const ingestKbId = ref<string | undefined>(undefined)
+const kbList = ref<KnowledgeBase[]>([])
+const kbLoading = ref(false)
+const ingesting = ref(false)
 /** 预览弹窗可见性：关闭时同步清空预览文件 */
 const previewVisible = computed({
   get: () => previewFile.value !== null,
@@ -379,6 +420,44 @@ async function submitMove() {
   } catch (err) {
     Message.error((err as Error).message)
     return false
+  }
+}
+
+/* ---------------- 入库到知识库（T-M1-15） ---------------- */
+
+/** 打开入库弹窗：懒加载知识库列表，避免每次进页面都请求 */
+async function openIngest(item: FileView) {
+  ingestTarget.value = item
+  ingestKbId.value = undefined
+  ingestVisible.value = true
+  if (kbList.value.length) return
+  kbLoading.value = true
+  try {
+    kbList.value = await listKnowledgeBases()
+  } catch (err) {
+    Message.error((err as Error).message)
+  } finally {
+    kbLoading.value = false
+  }
+}
+
+/** 提交入库：后端走工作空间来源适配器，复用 M17 解析管线 */
+async function submitIngest() {
+  if (!ingestTarget.value) return false
+  if (!ingestKbId.value) {
+    Message.warning('请选择目标知识库')
+    return false
+  }
+  ingesting.value = true
+  try {
+    await uploadKnowledgeWorkspace(ingestKbId.value, { path: ingestTarget.value.path })
+    Message.success('已提交入库，正在解析入库队列')
+    return true
+  } catch (err) {
+    Message.error((err as Error).message)
+    return false
+  } finally {
+    ingesting.value = false
   }
 }
 
