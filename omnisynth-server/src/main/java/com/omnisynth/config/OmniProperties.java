@@ -23,6 +23,7 @@ public class OmniProperties {
     private final Workspace workspace = new Workspace();
     private final Observe observe = new Observe();
     private final Channel channel = new Channel();
+    private final Tuning tuning = new Tuning();
 
     public Auth getAuth() {
         return auth;
@@ -74,6 +75,10 @@ public class OmniProperties {
 
     public Channel getChannel() {
         return channel;
+    }
+
+    public Tuning getTuning() {
+        return tuning;
     }
 
     /**
@@ -1197,6 +1202,66 @@ public class OmniProperties {
 
         public void setOtelEnabled(boolean otelEnabled) {
             this.otelEnabled = otelEnabled;
+        }
+    }
+
+    /**
+     * 模型调优配置（M13 / T-M13-04）。
+     *
+     * <p>训练平台不内置具体厂商 SDK：{@code provider} 为空即视为「未配置」，
+     * 微调任务会停在「已降级」并产出提示词优化建议，避免在没有训练资源时伪造训练结果。</p>
+     */
+    public static class Tuning {
+
+        /** 第三方训练平台标识，为空表示未配置 */
+        private String provider = "";
+        /** 训练平台接入地址 */
+        private String endpoint = "";
+        /** 训练平台访问令牌 */
+        private String apiKey = "";
+        /** 预置 SFT 基座模型：新建微调任务时的默认值 */
+        private String defaultBaseModel = "qwen2.5-7b-instruct";
+        /** 单次微调最少样本数，低于该值提示补充语料 */
+        private int minSamples = 20;
+
+        public String getProvider() {
+            return provider;
+        }
+
+        public void setProvider(String provider) {
+            this.provider = provider;
+        }
+
+        public String getEndpoint() {
+            return endpoint;
+        }
+
+        public void setEndpoint(String endpoint) {
+            this.endpoint = endpoint;
+        }
+
+        public String getApiKey() {
+            return apiKey;
+        }
+
+        public void setApiKey(String apiKey) {
+            this.apiKey = apiKey;
+        }
+
+        public String getDefaultBaseModel() {
+            return defaultBaseModel;
+        }
+
+        public void setDefaultBaseModel(String defaultBaseModel) {
+            this.defaultBaseModel = defaultBaseModel;
+        }
+
+        public int getMinSamples() {
+            return minSamples;
+        }
+
+        public void setMinSamples(int minSamples) {
+            this.minSamples = minSamples;
         }
     }
 }

@@ -57,7 +57,8 @@ export const MENUS: MenuItem[] = [
   {
     key: 'operate', title: '运营中心', path: '/operate', icon: 'icon-bar-chart', module: 'operate',
     children: [
-      { key: 'operate-trace', title: '全链路追踪', path: '/operate/trace', icon: 'icon-branch', module: 'operate' }
+      { key: 'operate-trace', title: '全链路追踪', path: '/operate/trace', icon: 'icon-branch', module: 'operate' },
+      { key: 'operate-tuning', title: '模型调优闭环', path: '/operate/tuning', icon: 'icon-experiment', module: 'operate' }
     ]
   },
   { key: 'docs', title: '文档中心', path: '/docs', icon: 'icon-book', module: 'docs' },
