@@ -232,7 +232,7 @@ import {
   deleteFile, searchFiles, contentUrl,
   type WorkspaceView, type FileView, type DirectoryView
 } from '@/api/workspace'
-import { listKnowledgeBases, uploadKnowledgeWorkspace } from '@/api/runtime'
+import { runtime } from '@/api/runtime'
 import type { KnowledgeBase } from '@/types'
 
 /** 当前工作空间（默认空间，登录即有） */
@@ -433,7 +433,7 @@ async function openIngest(item: FileView) {
   if (kbList.value.length) return
   kbLoading.value = true
   try {
-    kbList.value = await listKnowledgeBases()
+    kbList.value = await runtime.listKnowledgeBases()
   } catch (err) {
     Message.error((err as Error).message)
   } finally {
@@ -450,7 +450,7 @@ async function submitIngest() {
   }
   ingesting.value = true
   try {
-    await uploadKnowledgeWorkspace(ingestKbId.value, { path: ingestTarget.value.path })
+    await runtime.uploadKnowledgeWorkspace(ingestKbId.value, { path: ingestTarget.value.path })
     Message.success('已提交入库，正在解析入库队列')
     return true
   } catch (err) {

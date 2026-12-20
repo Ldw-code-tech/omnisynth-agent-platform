@@ -76,7 +76,7 @@
  * - 文档内容为平台一侧的静态口径，后续可替换为后端文档接口；
  * - 路由 /docs/:doc 控制当前文档，未知编号回退到第一篇。
  */
-import { computed, onMounted, ref, type Component } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import {
@@ -96,7 +96,7 @@ interface DocItem {
   category: string
   summary: string
   updated: string
-  icon: Component
+  icon: object
   sections: DocSection[]
 }
 
@@ -545,7 +545,7 @@ curl -X POST https://[平台域名]/api/v1/public/channel/[渠道ID]/ask \\
         ]
       }
     ]
-  }
+  },
   {
     id: 'openapi',
     title: 'OpenAPI 规范',
