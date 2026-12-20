@@ -65,6 +65,11 @@ public class ChatService {
     /** M4 记忆：注入时拼进系统提示词，对话结束后回写抽取结果 */
     private final com.omnisynth.memory.MemoryService memoryService;
     private final com.omnisynth.memory.MemoryExtractor memoryExtractor;
+    /** 提示词模板：智能体 prompt 里的 @模板名 引用（T-M6-03） */
+    private final com.omnisynth.prompt.PromptTemplateService promptTemplateService;
+    /** @专家 解析与人设注入（T-M6-06） */
+    private final com.omnisynth.prompt.ExpertMentionResolver expertMentionResolver;
+    private final com.omnisynth.prompt.ExpertService expertService;
 
     public ChatService(ChatSessionRepository sessionRepository, ChatMessageRepository messageRepository,
                        ModelRouterService modelRouterService, AgentRepository agentRepository,
@@ -79,7 +84,10 @@ public class ChatService {
                        AttachmentTextExtractor attachmentTextExtractor,
                        FileRefContextInjector fileRefContextInjector,
                        com.omnisynth.memory.MemoryService memoryService,
-                       com.omnisynth.memory.MemoryExtractor memoryExtractor) {
+                       com.omnisynth.memory.MemoryExtractor memoryExtractor,
+                       com.omnisynth.prompt.PromptTemplateService promptTemplateService,
+                       com.omnisynth.prompt.ExpertMentionResolver expertMentionResolver,
+                       com.omnisynth.prompt.ExpertService expertService) {
         this.sessionRepository = sessionRepository;
         this.messageRepository = messageRepository;
         this.modelRouterService = modelRouterService;
@@ -97,6 +105,9 @@ public class ChatService {
         this.fileRefContextInjector = fileRefContextInjector;
         this.memoryService = memoryService;
         this.memoryExtractor = memoryExtractor;
+        this.promptTemplateService = promptTemplateService;
+        this.expertMentionResolver = expertMentionResolver;
+        this.expertService = expertService;
     }
 
     /**
@@ -105,7 +116,7 @@ public class ChatService {
      * <p>任何异常都降级为「不注入」——记忆是增益能力，绝不能因为记忆读写异常导致对话不可用。</p>
      */
     private String promptWithMemory(ChatSessionEntity session, String question) {
-        String base = systemPromptOf(session);
+        String base = expertPrompt(question) + systemPromptOf(session);
         String memory;
         try {
             memory = memoryService.composeContext(question);
@@ -116,6 +127,26 @@ public class ChatService {
             return base;
         }
         return base + "\n\n" + memory;
+    }
+
+    /**
+     * 专家人设注入（T-M6-06）：用户输入里写了 {@code @专家别名} 时，把专家方法论与 SOP 拼在系统提示词最前面。
+     *
+     * <p>放在最前面是因为人设与方法论的约束优先级高于智能体自身的通用提示词；
+     * 解析异常一律降级为不注入，保证对话可用。</p>
+     */
+    private String expertPrompt(String question) {
+        try {
+            var resolved = expertMentionResolver.resolve(question);
+            if (!resolved.hit()) {
+                return "";
+            }
+            expertService.touch(resolved.expert().getId());
+            String prompt = expertService.systemPromptOf(resolved.expert());
+            return prompt == null || prompt.isBlank() ? "" : prompt + "\n\n";
+        } catch (RuntimeException ignored) {
+            return "";
+        }
     }
 
     /** 对话结束后抽取记忆（T-M4-03）：失败只记日志，不影响已经返回给用户的回答 */
@@ -634,12 +665,68 @@ public class ChatService {
                               List<String> knowledgeIds) {
     }
 
+    /**
+     * 解析智能体系统提示词（T-M6-03）。
+     *
+     * <p>智能体 prompt 支持「模板引用」：正文写成 {@code @模板名} 时，替换为已发布模板的正文，
+     * 其余内联文字原样保留。这样既有存量智能体（纯内联）完全不受影响，又能复用模板库。</p>
+     *
+     * <p>模板缺失 / 未发布时原样保留 {@code @模板名} 文字，不阻断对话——
+     * 提示词是增益能力，不能因为模板被下架就让智能体彻底不能说话。</p>
+     */
+    private String resolveAgentPrompt(AgentEntity agent) {
+        String prompt = agent == null ? null : agent.getPrompt();
+        if (prompt == null || prompt.isBlank()) {
+            return DEFAULT_SYSTEM_PROMPT;
+        }
+        if (!prompt.contains("@")) {
+            return prompt;
+        }
+        StringBuilder out = new StringBuilder();
+        int i = 0;
+        while (i < prompt.length()) {
+            char c = prompt.charAt(i);
+            if (c == '@' && i + 1 < prompt.length() && !Character.isWhitespace(prompt.charAt(i + 1))) {
+                int start = i + 1;
+                int end = start;
+                while (end < prompt.length() && !Character.isWhitespace(prompt.charAt(end))) {
+                    end++;
+                }
+                String token = prompt.substring(start, end).trim();
+                String rendered = renderTemplateRef(token);
+                if (rendered != null) {
+                    out.append(rendered);
+                    i = end;
+                    continue;
+                }
+            }
+            out.append(c);
+            i++;
+        }
+        String resolved = out.toString().trim();
+        return resolved.isEmpty() ? DEFAULT_SYSTEM_PROMPT : resolved;
+    }
+
+    /** 模板引用渲染：仅「已发布」模板生效，异常一律返回 null 表示按原文保留 */
+    private String renderTemplateRef(String token) {
+        try {
+            var template = promptTemplateService.resolveRef(token);
+            if (template == null || !"已发布".equals(template.getStatus())) {
+                return null;
+            }
+            // 智能体侧没有变量值，缺变量的占位符会原样保留，由 promptTemplateService 计数使用量
+            return promptTemplateService.render(template.getId(), Map.of(), true).text();
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
     private String systemPromptOf(ChatSessionEntity session) {
         if (session.getAgentId() == null || session.getAgentId().isBlank()) {
             return DEFAULT_SYSTEM_PROMPT;
         }
         return agentRepository.findById(session.getAgentId())
-                .map(AgentEntity::getPrompt)
+                .map(this::resolveAgentPrompt)
                 .filter(prompt -> prompt != null && !prompt.isBlank())
                 .orElse(DEFAULT_SYSTEM_PROMPT);
     }

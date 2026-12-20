@@ -41,7 +41,10 @@ export const MENUS: MenuItem[] = [
   {
     key: 'create', title: '创建中心', path: '/create', icon: 'icon-tool', module: 'create',
     children: [
-      { key: 'create-workflows', title: '编排中心', path: '/create/workflows', icon: 'icon-branch', module: 'create' }
+      { key: 'create-workflows', title: '编排中心', path: '/create/workflows', icon: 'icon-branch', module: 'create' },
+      // M6 提示词模板：与创建中心同组，因为模板是智能体与专家的配置原料
+      { key: 'prompt-library', title: '提示词模板', path: '/prompts', icon: 'icon-file', module: 'create' },
+      { key: 'expert-square', title: '专家广场', path: '/experts', icon: 'icon-user-group', module: 'create' }
     ]
   },
   {

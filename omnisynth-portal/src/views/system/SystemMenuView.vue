@@ -113,7 +113,7 @@ import {
   IconApps, IconBarChart, IconBook, IconBranch, IconCloud, IconCode, IconCommand,
   IconDelete, IconDown, IconEdit, IconEye, IconEyeInvisible, IconFile, IconHome,
   IconInfoCircle, IconLink, IconMenu, IconPlus, IconRefresh, IconRobot, IconSafe,
-  IconSettings, IconTool, IconUp
+  IconSettings, IconTool, IconUp, IconBookmark, IconUserGroup
 } from '@arco-design/web-vue/es/icon'
 import { api } from '@/api'
 import { MENUS, applyMenuConfig, type MenuItem } from '@/router/menus'
@@ -123,7 +123,8 @@ const ICON_OPTIONS: Record<string, unknown> = {
   'icon-home': IconHome, 'icon-apps': IconApps, 'icon-file': IconFile, 'icon-tool': IconTool,
   'icon-branch': IconBranch, 'icon-book': IconBook, 'icon-command': IconCommand, 'icon-link': IconLink,
   'icon-cloud': IconCloud, 'icon-safe': IconSafe, 'icon-bar-chart': IconBarChart, 'icon-code': IconCode,
-  'icon-robot': IconRobot, 'icon-menu': IconMenu, 'icon-settings': IconSettings
+  'icon-robot': IconRobot, 'icon-menu': IconMenu, 'icon-settings': IconSettings,
+  'icon-bookmark': IconBookmark, 'icon-user-group': IconUserGroup
 }
 function iconOf(name: string) {
   return (ICON_OPTIONS[name] || IconApps) as never
@@ -141,6 +142,8 @@ const pagePool: { key: string; title: string; path: string; icon: string; module
   { key: 'tasks', title: '单智能体执行', path: '/tasks', icon: 'icon-command', module: 'dispatch' },
   { key: 'create-agents', title: '创建中心', path: '/create', icon: 'icon-robot', module: 'create' },
   { key: 'create-workflows', title: '工作流编排', path: '/create/workflows', icon: 'icon-branch', module: 'create' },
+  { key: 'prompt-library', title: '提示词模板', path: '/prompts', icon: 'icon-file', module: 'create' },
+  { key: 'expert-square', title: '专家广场', path: '/experts', icon: 'icon-user-group', module: 'create' },
   { key: 'developer-components', title: '组件管理', path: '/developer/components', icon: 'icon-apps', module: 'developer' },
   { key: 'developer-mcp', title: 'MCP 服务', path: '/developer/mcp', icon: 'icon-link', module: 'developer' },
   { key: 'developer-mcp-import', title: '工具导入', path: '/developer/mcp-import', icon: 'icon-import', module: 'developer' },

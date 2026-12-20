@@ -10,6 +10,8 @@ import com.omnisynth.common.BizException;
 import com.omnisynth.common.Ids;
 import com.omnisynth.catalog.ComponentRepository;
 import com.omnisynth.notification.NotificationService;
+import com.omnisynth.prompt.ExpertRepository;
+import com.omnisynth.prompt.PromptTemplateRepository;
 import com.omnisynth.workflow.WorkflowEntity;
 import com.omnisynth.workflow.WorkflowRepository;
 import org.springframework.stereotype.Service;
@@ -37,6 +39,10 @@ public class ApprovalService {
     private final AgentRepository agentRepository;
     private final WorkflowRepository workflowRepository;
     private final ComponentRepository componentRepository;
+    /** 提示词模板上架审批（M6） */
+    private final PromptTemplateRepository promptTemplateRepository;
+    /** 专家上架审批（M6） */
+    private final ExpertRepository expertRepository;
     private final UserRepository userRepository;
     private final AuditService auditService;
     private final NotificationService notificationService;
@@ -47,6 +53,8 @@ public class ApprovalService {
                            AgentRepository agentRepository,
                            WorkflowRepository workflowRepository,
                            ComponentRepository componentRepository,
+                           PromptTemplateRepository promptTemplateRepository,
+                           ExpertRepository expertRepository,
                            UserRepository userRepository,
                            AuditService auditService,
                            NotificationService notificationService,
@@ -55,6 +63,8 @@ public class ApprovalService {
         this.agentRepository = agentRepository;
         this.workflowRepository = workflowRepository;
         this.componentRepository = componentRepository;
+        this.promptTemplateRepository = promptTemplateRepository;
+        this.expertRepository = expertRepository;
         this.userRepository = userRepository;
         this.auditService = auditService;
         this.notificationService = notificationService;
@@ -263,6 +273,25 @@ public class ApprovalService {
                 component.setStatus(targetStatus);
                 component.setUpdatedAt(now);
                 componentRepository.save(component);
+            });
+            return;
+        }
+        // 提示词模板与专家上架（T-M6-07）：没有灰度语义，通过即「已发布」，其余（驳回/撤回）回「草稿」
+        if ("PROMPT".equals(approval.getTargetType())) {
+            String targetStatus = "灰度中".equals(status) ? "已发布" : "草稿";
+            promptTemplateRepository.findById(approval.getTargetId()).ifPresent(template -> {
+                template.setStatus(targetStatus);
+                template.setUpdatedAt(now);
+                promptTemplateRepository.save(template);
+            });
+            return;
+        }
+        if ("EXPERT".equals(approval.getTargetType())) {
+            String targetStatus = "灰度中".equals(status) ? "已发布" : "草稿";
+            expertRepository.findById(approval.getTargetId()).ifPresent(expert -> {
+                expert.setStatus(targetStatus);
+                expert.setUpdatedAt(now);
+                expertRepository.save(expert);
             });
             return;
         }

@@ -262,6 +262,17 @@
 | T-M6-06 | 专家广场：浏览、添加、`@专家` 指定（复用广场页面） | P1 | `views/square/` + `prompt` | T-M6-05 | 与 @技能同一解析器 |
 | T-M6-07 | 专家创建表单 + 上架审核（`objectType=expert`） | P1 | `views/create/prompt/` + `approval` | T-M6-05 | 审批 + 审计留痕 |
 
+**落地记录（v2.14.0 已完成）**
+
+- T-M6-01 → `V29__prompt_template_and_expert.sql` 建 `os_prompt_template` / `os_prompt_template_version` / `os_expert` 三表，`V30__prompt_debug_run.sql` 建 `os_prompt_debug_run`。模板正文与专家方法论用 TEXT 而非 JSON 列，对比结果同样以纯文本快照落库，保证 H2 与 MySQL 双库通用；每表挂 `tenant_id` 并有独立索引（`idx_prompt_template_tenant`/`idx_prompt_template_owner`/`idx_prompt_template_version_tpl`/`idx_expert_tenant`/`idx_expert_alias`/`idx_prompt_debug_run_tenant`）。
+- T-M6-02 → `prompt/PromptTemplateService` + `PromptController`：CRUD、分类、版本历史与回滚、提交/下架。插值由纯函数 `PromptInterpolator` 承担，`render()` 返回 `used/missing/undeclared/unused` 四类结构化信息，缺值保留原占位符并计入 missing，供前端直接提示。版本规则：只有正文或变量声明变化才升版本（`nextVersion` 支持 v1.9 → v2.0 进位），已发布模板一旦改动退回草稿重走审批；已发布不可删除。
+- T-M6-03 → 未改智能体表结构，改为在 `ChatService.resolveAgentPrompt()` 里解析提示词中的 `@模板名`：命中已发布模板即用模板渲染结果替换该 token，未命中或非已发布则原样保留，因此存量智能体内联 prompt 完全不受影响。模板解析异常一律降级为使用原文。
+- T-M6-04 → `prompt/PromptDebugService.compare()` 以「模板 × 模型」笛卡尔积生成单元格，上限 9 格；单格内模板不存在、缺变量、模型调用失败都只写回该格的 `ok=false` 与原因，不牵连其他格。`save()/listRuns()/deleteRun()` 落 `os_prompt_debug_run`，保存的是当时输出快照。前端模板库「对比调试」「历史对比」两个页签承载。
+- T-M6-05 → `prompt/ExpertService` 承载方法论 + SOP + 技能/工具组合；`exportPackage()` 输出 `omnisynth-expert-v1` 格式（含所引用的已发布模板），`importPackage()` 反向导入并落草稿，未知模板引用只丢弃不报错。
+- T-M6-06 → `prompt/ExpertMentionResolver` 逐字符扫 `@`：命中只移除 `@别名` 本身、保留其后的标点与正文（避免吃掉用户问题），别名末尾标点按白名单截断；解析到已下架/待审批专家视为未命中并给出告警。`ChatService.expertPrompt()` 把人设拼在系统提示词最前面，优先级高于智能体通用提示，并累加 `usageCount`。前端 `views/expert/ExpertSquareView.vue` 提供详情内的「复制 @别名」。
+- T-M6-07 → `ExpertService.submit()` 要求方法论非空后走 `ApprovalService.createRequest("EXPERT", ...)`；`ApprovalService.updateTargetStatus` 新增 `PROMPT` / `EXPERT` 两个分支（通过 → 已发布，驳回/撤回 → 草稿），原先不支持的类型会直接抛「不支持的审批对象类型」。专家创建表单见 `ExpertSquareView.vue` 弹窗，`promptTemplateId` 下拉只列已发布模板。
+- 单测：`PromptInterpolatorTest`(10)、`PromptTemplateServiceTest`(20)、`ExpertServiceTest`(18)、`ExpertMentionResolverTest`(11)、`PromptDebugServiceTest`(11)，后端全量 636 例全绿；`vue-tsc --noEmit` 通过。
+
 ### 4.4 M15 发布与灰度治理补齐（P1，补一期 G2）
 
 **后端落点**：`com.omnisynth.agent`/`workflow`/`developer`（状态机加放量策略字段）+ `governance` 观测
@@ -457,7 +468,7 @@
 | M3 技能体系 | 16 | 11 | 4 | 1 |
 | M7 定时调度 | 11 | 0 | 10 | 1 |
 | M4 记忆 | 6 | 0 | 5 | 1 |
-| M6 模板与专家 | 7 | 0 | 7 | 0 |
+| M6 模板与专家 | 7 | 7 | 0 | 0 |
 | M15 灰度治理 | 7 | 7（批内） | 0 | 0 |
 | M16 生产化加固 | 14 | 14（批内） | 0 | 0 |
 | M8 连接器 | 8 | 0 | 8 | 0 |
@@ -467,7 +478,7 @@
 | M12 广场运营 | 8 | 0 | 7 | 1 |
 | M13 数据回流 | 5 | 0 | 0 | 5 |
 | 横切 | 14 | 11 | 3 | 0 |
-| **合计** | **179** | **104** | **60** | **15** |
+| **合计** | **179** | **111** | **53** | **15** |
 
 > 注：M15/M16 在 PRD 中属 P1 批次，其内部功能点原表标 P0，本清单按「批内 P0」标注，表示**在本批次内必须全部完成**，不影响整体 P1 排期定位。
 

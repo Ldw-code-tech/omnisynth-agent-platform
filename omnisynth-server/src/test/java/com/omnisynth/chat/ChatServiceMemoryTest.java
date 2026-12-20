@@ -69,6 +69,12 @@ class ChatServiceMemoryTest {
     private MemoryService memoryService;
     @Mock
     private MemoryExtractor memoryExtractor;
+    @Mock
+    private com.omnisynth.prompt.PromptTemplateService promptTemplateService;
+    @Mock
+    private com.omnisynth.prompt.ExpertMentionResolver expertMentionResolver;
+    @Mock
+    private com.omnisynth.prompt.ExpertService expertService;
 
     private ChatService chatService;
     private ChatSessionEntity session;
@@ -79,7 +85,8 @@ class ChatServiceMemoryTest {
         chatService = new ChatService(sessionRepository, messageRepository, modelRouterService, agentRepository,
                 auditService, new com.fasterxml.jackson.databind.ObjectMapper(), chatExecutor, tenantScope,
                 governanceService, sensitiveWordFilter, promptInjectionDetector, composer, attachmentService,
-                attachmentTextExtractor, fileRefContextInjector, memoryService, memoryExtractor);
+                attachmentTextExtractor, fileRefContextInjector, memoryService, memoryExtractor,
+                promptTemplateService, expertMentionResolver, expertService);
         session = new ChatSessionEntity();
         session.setId("s-1");
         session.setModelId("gpt-4o");

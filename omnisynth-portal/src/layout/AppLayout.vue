@@ -277,7 +277,7 @@ import {
   IconApps, IconBarChart, IconBook, IconBookmark, IconBranch, IconCloud, IconCode, IconCommand,
   IconDown, IconExport, IconFile, IconFullscreen, IconFullscreenExit, IconHome, IconImport,
   IconLink, IconMenu, IconMenuFold, IconMenuUnfold, IconMoon, IconNotification, IconRefresh,
-  IconRobot, IconSafe, IconSearch, IconSettings, IconSun, IconTool
+  IconRobot, IconSafe, IconSearch, IconSettings, IconSun, IconTool, IconUserGroup
 } from '@arco-design/web-vue/es/icon'
 import { MENUS, filterMenus, applyMenuConfig, type MenuItem } from '@/router/menus'
 import { useUserStore } from '@/stores/user'
@@ -543,7 +543,8 @@ const ICON_MAP: Record<string, unknown> = {
   'icon-robot': IconRobot,
   'icon-menu': IconMenu,
   'icon-settings': IconSettings,
-  'icon-bookmark': IconBookmark
+  'icon-bookmark': IconBookmark,
+  'icon-user-group': IconUserGroup
 }
 /** 按菜单配置的图标名取组件，未知图标回退到应用图标，避免渲染空白 */
 function iconOf(name: string) {

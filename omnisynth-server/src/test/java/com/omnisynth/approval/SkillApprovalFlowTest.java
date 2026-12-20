@@ -52,6 +52,10 @@ class SkillApprovalFlowTest {
     @Mock
     private ComponentRepository componentRepository;
     @Mock
+    private com.omnisynth.prompt.PromptTemplateRepository promptTemplateRepository;
+    @Mock
+    private com.omnisynth.prompt.ExpertRepository expertRepository;
+    @Mock
     private UserRepository userRepository;
     @Mock
     private AuditService auditService;
@@ -66,7 +70,8 @@ class SkillApprovalFlowTest {
     @BeforeEach
     void setUp() {
         approvalService = new ApprovalService(approvalRepository, agentRepository, workflowRepository,
-                componentRepository, userRepository, auditService, notificationService, grayReleaseService);
+                componentRepository, promptTemplateRepository, expertRepository, userRepository,
+                auditService, notificationService, grayReleaseService);
         skill = new ComponentEntity();
         skill.setId("comp-1");
         skill.setName("图表生成");

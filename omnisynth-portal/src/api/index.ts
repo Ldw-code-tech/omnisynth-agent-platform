@@ -1153,6 +1153,142 @@ export interface MemoryCandidate {
   reason: string
 }
 
+/* ============ M6 提示词模板与专家体系 ============ */
+
+/** 提示词模板：variables 为已声明的变量名，usedVariables 为正文实际用到的 */
+export interface PromptTemplate {
+  id: string
+  name: string
+  category: string
+  description: string
+  content: string
+  variables: string[]
+  defaultValues: string
+  systemHint: string
+  version: string
+  status: string
+  owner: string
+  public: boolean
+  usageCount: number
+  usedVariables: string[]
+  updatedAt: string
+  createdAt: string
+}
+
+/** 模板写入载荷（新建与编辑共用，note 仅在编辑时用于版本说明） */
+export interface PromptTemplatePayload {
+  name?: string
+  category?: string
+  description?: string
+  content?: string
+  /** 变量声明：逗号分隔的字符串，服务端按逗号切分 */
+  variables?: string
+  defaultValues?: string
+  systemHint?: string
+  public?: boolean
+  note?: string
+}
+
+/** 模板历史版本 */
+export interface PromptTemplateVersion {
+  id: string
+  templateId: string
+  version: string
+  content: string
+  variables: string[]
+  note: string
+  editor: string
+  createdAt: string
+}
+
+/** 插值预览结果：missing 为缺失变量，undeclared 为未声明的变量 */
+export interface PromptRenderResult {
+  text: string
+  used: string[]
+  missing: string[]
+  undeclared: string[]
+  unused: string[]
+}
+
+/** 对比单元格：单格失败只影响自身 */
+export interface PromptDebugCell {
+  templateId: string
+  templateName: string
+  templateVersion?: string
+  modelName: string
+  modelRef?: string
+  output: string
+  ok: boolean
+  costMs: number
+  prompt?: string
+  missing?: string[]
+}
+
+export interface PromptDebugCompareResult {
+  input: string
+  cells: PromptDebugCell[]
+}
+
+/** 保存的对比记录 */
+export interface PromptDebugRun {
+  id: string
+  title: string
+  input: string
+  variables: string
+  results: string
+  templateIds: string
+  modelRefs: string
+  owner: string
+  createdAt: string
+}
+
+/** 专家：methodology 与 sop 决定人设，promptTemplateId 关联模板库 */
+export interface Expert {
+  id: string
+  name: string
+  alias: string
+  avatar: string
+  category: string
+  description: string
+  methodology: string
+  sop: string
+  tools: string[]
+  skills: string[]
+  promptTemplateId: string
+  greeting: string
+  status: string
+  owner: string
+  builtin: boolean
+  usageCount: number
+  rating: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ExpertPayload {
+  name?: string
+  alias?: string
+  avatar?: string
+  category?: string
+  description?: string
+  methodology?: string
+  sop?: string
+  /** 工具与技能为逗号分隔字符串 */
+  tools?: string
+  skills?: string
+  promptTemplateId?: string
+  greeting?: string
+}
+
+/** @专家 解析结果，用于输入框预览 */
+export interface ExpertResolveResult {
+  hit: boolean
+  alias: string
+  cleaned: string
+  warnings: string[]
+  expert: Expert | null
+}
+
 export const api = {
   /* ============ 认证与用户 ============ */
   /** 读取当前登录人的最新资料：用于旧本地缓存补全新增字段（如手机号） */
@@ -1822,6 +1958,137 @@ export const api = {
   /** 清理已标记的记忆 */
   async purgeMemoryStale(): Promise<{ removed: number }> {
     return request<{ removed: number }>('/v1/memory/forget/purge', { method: 'POST' })
+  },
+
+  /* ============ M6 提示词模板 ============ */
+  async promptCategories(): Promise<string[]> {
+    return request<string[]>('/v1/prompts/categories')
+  },
+
+  async listPrompts(query: { keyword?: string; status?: string } = {}): Promise<PromptTemplate[]> {
+    const search = new URLSearchParams()
+    if (query.keyword) search.set('keyword', query.keyword)
+    if (query.status) search.set('status', query.status)
+    const suffix = search.toString() ? `?${search.toString()}` : ''
+    return request<PromptTemplate[]>(`/v1/prompts${suffix}`)
+  },
+
+  async promptDetail(id: string): Promise<PromptTemplate> {
+    return request<PromptTemplate>(`/v1/prompts/${encodeURIComponent(id)}`)
+  },
+
+  async createPrompt(payload: PromptTemplatePayload): Promise<PromptTemplate> {
+    return request<PromptTemplate>('/v1/prompts', { method: 'POST', body: payload })
+  },
+
+  async updatePrompt(id: string, payload: PromptTemplatePayload): Promise<PromptTemplate> {
+    return request<PromptTemplate>(`/v1/prompts/${encodeURIComponent(id)}`, { method: 'PUT', body: payload })
+  },
+
+  async deletePrompt(id: string): Promise<void> {
+    await request(`/v1/prompts/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
+  async promptVersions(id: string): Promise<PromptTemplateVersion[]> {
+    return request<PromptTemplateVersion[]>(`/v1/prompts/${encodeURIComponent(id)}/versions`)
+  },
+
+  async rollbackPrompt(id: string, versionId: string): Promise<PromptTemplate> {
+    return request<PromptTemplate>(
+      `/v1/prompts/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/rollback`,
+      { method: 'POST' })
+  },
+
+  async submitPrompt(id: string): Promise<PromptTemplate> {
+    return request<PromptTemplate>(`/v1/prompts/${encodeURIComponent(id)}/submit`, { method: 'POST' })
+  },
+
+  async offlinePrompt(id: string): Promise<PromptTemplate> {
+    return request<PromptTemplate>(`/v1/prompts/${encodeURIComponent(id)}/offline`, { method: 'POST' })
+  },
+
+  /** 插值预览：不调用模型，只回显渲染结果与缺失变量 */
+  async renderPrompt(id: string, variables: Record<string, string>): Promise<PromptRenderResult> {
+    return request<PromptRenderResult>(`/v1/prompts/${encodeURIComponent(id)}/render`,
+      { method: 'POST', body: { variables } })
+  },
+
+  async comparePrompts(payload: {
+    templateIds: string[]
+    modelRefs: string[]
+    input: string
+    variables: Record<string, string>
+  }): Promise<PromptDebugCompareResult> {
+    return request<PromptDebugCompareResult>('/v1/prompts/debug/compare', { method: 'POST', body: payload })
+  },
+
+  async savePromptRun(payload: {
+    title: string
+    input: string
+    variables: string
+    results: string
+    templateIds: string[]
+    modelRefs: string[]
+  }): Promise<PromptDebugRun> {
+    return request<PromptDebugRun>('/v1/prompts/debug/runs', { method: 'POST', body: payload })
+  },
+
+  async listPromptRuns(): Promise<PromptDebugRun[]> {
+    return request<PromptDebugRun[]>('/v1/prompts/debug/runs')
+  },
+
+  async deletePromptRun(id: string): Promise<void> {
+    await request(`/v1/prompts/debug/runs/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
+  /* ============ M6 专家体系 ============ */
+  async expertCategories(): Promise<string[]> {
+    return request<string[]>('/v1/experts/categories')
+  },
+
+  async listExperts(query: { scope?: string; keyword?: string; category?: string } = {}): Promise<Expert[]> {
+    const search = new URLSearchParams()
+    if (query.scope) search.set('scope', query.scope)
+    if (query.keyword) search.set('keyword', query.keyword)
+    if (query.category) search.set('category', query.category)
+    const suffix = search.toString() ? `?${search.toString()}` : ''
+    return request<Expert[]>(`/v1/experts${suffix}`)
+  },
+
+  async expertDetail(id: string): Promise<Expert> {
+    return request<Expert>(`/v1/experts/${encodeURIComponent(id)}`)
+  },
+
+  async createExpert(payload: ExpertPayload): Promise<Expert> {
+    return request<Expert>('/v1/experts', { method: 'POST', body: payload })
+  },
+
+  async updateExpert(id: string, payload: ExpertPayload): Promise<Expert> {
+    return request<Expert>(`/v1/experts/${encodeURIComponent(id)}`, { method: 'PUT', body: payload })
+  },
+
+  async deleteExpert(id: string): Promise<void> {
+    await request(`/v1/experts/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
+  async submitExpert(id: string): Promise<Expert> {
+    return request<Expert>(`/v1/experts/${encodeURIComponent(id)}/submit`, { method: 'POST' })
+  },
+
+  async offlineExpert(id: string): Promise<Expert> {
+    return request<Expert>(`/v1/experts/${encodeURIComponent(id)}/offline`, { method: 'POST' })
+  },
+
+  async exportExpert(id: string): Promise<Record<string, unknown>> {
+    return request<Record<string, unknown>>(`/v1/experts/${encodeURIComponent(id)}/export`)
+  },
+
+  async importExpert(payload: Record<string, unknown>): Promise<Expert> {
+    return request<Expert>('/v1/experts/import', { method: 'POST', body: payload })
+  },
+
+  async resolveExpert(text: string): Promise<ExpertResolveResult> {
+    return request<ExpertResolveResult>('/v1/experts/resolve', { method: 'POST', body: { text } })
   },
 
   async listModels(): Promise<ModelItem[]> {

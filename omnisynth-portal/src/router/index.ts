@@ -65,6 +65,9 @@ const routes: RouteRecordRaw[] = [
       { path: 'create/workbench/:id', name: 'workbench', component: () => import('@/views/create/WorkbenchView.vue'), meta: { title: '智能体工作台', module: 'create' } },
       { path: 'create/workflows', name: 'workflows', component: () => import('@/views/create/WorkflowListView.vue'), meta: { title: '工作流编排', module: 'create' } },
       { path: 'create/workflows/:id', name: 'workflow-editor', component: () => import('@/views/create/WorkflowEditorView.vue'), meta: { title: '流程编辑器', module: 'create' } },
+      // 提示词模板与专家体系（M6）：模板库含变量插值预览与对比调试，专家广场含 @别名 与专家包导入导出
+      { path: 'prompts', name: 'prompt-library', component: () => import('@/views/prompt/PromptLibraryView.vue'), meta: { title: '提示词模板', module: 'create' } },
+      { path: 'experts', name: 'expert-square', component: () => import('@/views/expert/ExpertSquareView.vue'), meta: { title: '专家广场', module: 'create' } },
       // 知识库管理已提为一级菜单，旧路径重定向兼容历史书签与外部链接
       { path: 'knowledge', name: 'knowledge', component: () => import('@/views/create/KnowledgeView.vue'), meta: { title: '知识库管理', module: 'knowledge' } },
       { path: 'create/knowledge', redirect: '/knowledge' },
