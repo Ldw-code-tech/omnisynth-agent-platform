@@ -15,10 +15,10 @@ echo
 echo "=== 登录 ==="
 tok=$(curl -s -X POST http://127.0.0.1:8081/api/v1/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"username":"liudong","password":"Omni@2026"}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+  -d '{"account":"liudong","password":"Omni@2026"}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
 if [ -z "$tok" ]; then
   echo "登录失败"
-  curl -s -X POST http://127.0.0.1:8081/api/v1/auth/login -H 'Content-Type: application/json' -d '{"username":"liudong","password":"Omni@2026"}' | head -c 300
+  curl -s -X POST http://127.0.0.1:8081/api/v1/auth/login -H 'Content-Type: application/json' -d '{"account":"liudong","password":"Omni@2026"}' | head -c 300
   exit 1
 fi
 echo "token ok (${#tok} chars)"

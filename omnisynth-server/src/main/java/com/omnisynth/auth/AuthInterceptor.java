@@ -62,6 +62,12 @@ public class AuthInterceptor implements HandlerInterceptor {
             return true;
         }
 
+        // 平台自维护的 OpenAPI 规范公开可下载（T-M11-04）：第三方接入前即需读取，
+        // 只描述对外接口，不含内部管理路径，与 SecurityConfig 的放行口径保持一致
+        if ("GET".equalsIgnoreCase(request.getMethod()) && "/api/v1/openapi/spec".equals(uri)) {
+            return true;
+        }
+
         if (!properties.getAuth().isEnabled()) {
             // 开发态：优先使用有效 JWT 解析出的操作人（JwtAuthenticationFilter 已写入），
             // 保证租户隔离与配额计量在联调时按真实身份生效
