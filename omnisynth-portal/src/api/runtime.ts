@@ -239,9 +239,13 @@ export const runtime = {
     })
   },
 
+  /** 删除智能体：仅创建人本人，且仅草稿/已下线状态（后端二次校验） */
+  deleteAgent(id: string) {
+    return request<void>(`/v1/agents/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
+
   /** 查询试用额度 */
-  trialQuota(subjectType: SquareSubjectType, subjectId: string, appId?: string) {
-    const query = appId ? `?appId=${encodeURIComponent(appId)}` : ''
+  trialQuota(subjectType: SquareSubjectType, subjectId: string, appId?: string) {    const query = appId ? `?appId=${encodeURIComponent(appId)}` : ''
     return request<TrialQuota>(`/v1/square/trials/${subjectType}/${encodeURIComponent(subjectId)}${query}`)
   },
 

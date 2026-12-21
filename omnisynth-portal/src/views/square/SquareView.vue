@@ -185,6 +185,13 @@
               </span>
               <span v-else>满意度 <b class="mono">{{ a.satisfaction }}%</b></span>
               <a-link @click.stop="cloneAgent(a.id)">复制</a-link>
+              <a-popconfirm
+                v-if="canDelete(a)"
+                content="确认删除该智能体？删除后不可恢复"
+                @ok="removeAgent(a)"
+              >
+                <a-link status="danger" @click.stop>删除</a-link>
+              </a-popconfirm>
               <a-link>详情 →</a-link>
             </div>
           </div>
@@ -556,6 +563,25 @@ async function cloneAgent(id: string) {
     router.push(`/create/workbench/${result.id}`)
   } catch (error) {
     Message.error((error as Error).message || '复制失败')
+  }
+}
+
+/**
+ * 广场卡片的删除入口：仅创建人本人 + 草稿/已下线可见。
+ * 「复制自草稿」把责任人置为复制者，因此责任人即创建人，与后端校验口径一致。
+ */
+function canDelete(a: Agent) {
+  return !!user.name && a.owner === user.name && ['草稿', '已下线'].includes(a.status)
+}
+
+/** 删除智能体：成功后仅移除当前卡片，避免整页重载丢失筛选条件 */
+async function removeAgent(a: Agent) {
+  try {
+    await runtime.deleteAgent(a.id)
+    agents.value = agents.value.filter(x => x.id !== a.id)
+    Message.success(`已删除「${a.name}」`)
+  } catch (error) {
+    Message.error((error as Error).message || '删除失败')
   }
 }
 

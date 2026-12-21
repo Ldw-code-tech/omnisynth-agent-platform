@@ -19,6 +19,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -161,6 +162,11 @@ public class AgentService {
     @Transactional
     public void delete(String id) {
         AgentEntity entity = require(id);
+        // 只有创建人本人可删：复制出的草稿责任人就是复制者，他人草稿不应被误删
+        String actor = ActorContext.get();
+        if (!Objects.equals(entity.getOwner(), actor)) {
+            throw BizException.conflict("仅创建人可删除该智能体（责任人：" + entity.getOwner() + "）");
+        }
         // 只有未上架的对象允许删除，保留审批与线上运行记录
         if (!Set.of("草稿", "已下线").contains(entity.getStatus())) {
             throw BizException.conflict("仅草稿或已下线智能体可删除，请先下线");

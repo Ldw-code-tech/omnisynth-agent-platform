@@ -184,6 +184,16 @@ function fmtDur(ms: number): string {
   return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`
 }
 
+/** 附件原文展开态（按消息 id 记录，默认收起） */
+const attachOpenKeys = ref<Record<string, boolean>>({})
+function attachOpen(m: ChatMessage): boolean {
+  return !!m.id && !!attachOpenKeys.value[m.id]
+}
+function toggleAttachFold(m: ChatMessage) {
+  if (!m.id) return
+  attachOpenKeys.value = { ...attachOpenKeys.value, [m.id]: !attachOpenKeys.value[m.id] }
+}
+
 function scrollToBottom() {
   nextTick(() => {
     const el = scrollRef.value
@@ -489,6 +499,35 @@ function removePending(index: number) {
   pendingFiles.value.splice(index, 1)
 }
 
+/**
+ * 附件正文消息识别。
+ *
+ * <p>文档附件走「抽取全文并入本轮提问」的通道，落库正文形如：</p>
+ * <pre>
+ * 用户问题
+ *
+ * 【附件原文】
+ * 文件：xxx.docx
+ * …正文…
+ * </pre>
+ * <p>另有单附件上传接口落库的历史消息，形如 {@code 【附件】文件名\n正文}。
+ * 两种情况都把正文拆出来交给折叠区，气泡正文只显示用户自己输入的那句话。</p>
+ */
+const ATTACH_MARK = '\n\n【附件原文】\n'
+const ATTACH_HEAD = /^【附件】([^\n]*)\n?/
+function attachmentOf(m: ChatMessage): { ask: string, body: string } | null {
+  if (m.role !== 'user' || !m.content) return null
+  const cut = m.content.indexOf(ATTACH_MARK)
+  if (cut >= 0) {
+    return { ask: m.content.slice(0, cut), body: m.content.slice(cut + ATTACH_MARK.length) }
+  }
+  const hit = ATTACH_HEAD.exec(m.content)
+  if (hit) {
+    return { ask: `已上传附件「${hit[1].trim()}」`, body: m.content.slice(hit[0].length) }
+  }
+  return null
+}
+
 /** 附件体积展示：卡片上只给量级，避免长串数字挤压文件名 */
 function formatSize(bytes: number): string {
   if (!bytes || bytes < 0) return ''
@@ -725,12 +764,18 @@ async function sendToSession(question: string, rawText: string, files: File[]) {
   // 文本类与 pdf/docx/xlsx/pptx 走「抽取全文作为独立消息」的通道（便于模型引用原文）；
   // 图片与语音走多模态 parts 通道
   const parts: ChatContentPart[] = []
+  // 附件抽取通道落库的消息正文：后端流式链路只把「本轮 question」送进模型，
+  // 附件若不是本轮提问的一部分，模型就看不到原文（历史表现：答「我目前没有收到内容」）
+  const attachBodies: string[] = []
   for (const file of files) {
     const part = fileToPart(file)
     if (part.type === 'file' && isExtractableDoc(file)) {
       try {
         const entity = await api.uploadChatAttachment(sid, file)
         messages.value.push(entity)
+        if (entity.content && entity.content.trim()) {
+          attachBodies.push({ name: file.name, text: entity.content.trim() })
+        }
       } catch (e) {
         antMessage.error(`附件「${file.name}」上传失败：${errorText(e)}`)
       }
@@ -750,9 +795,14 @@ async function sendToSession(question: string, rawText: string, files: File[]) {
       parts.push(part)
     }
   }
+  // 附件正文并入本轮提问：模型按「用户问题 + 附件原文」作答，
+  // 气泡里仍只显示用户自己输入的那句话
+  const ask = attachBodies.length
+    ? `${question}\n\n【附件原文】\n${attachBodies.map(a => `文件：${a.name}\n${a.text}`).join('\n\n')}`
+    : question
   messages.value.push({
     role: 'user',
-    content: question,
+    content: ask,
     time: new Date().toISOString(),
     parts: parts.length ? parts : undefined
   } as ChatMessage)
@@ -799,7 +849,8 @@ async function sendToSession(question: string, rawText: string, files: File[]) {
       agentName: agentName.value,
       // 用户在输入框选定的模型优先，未选则跟随智能体默认配置
       modelId: selectedModel.value || current?.modelId,
-      content: question,
+      // 本轮提问：纯文字时就是输入内容；带文档附件时已并入附件原文
+      content: ask,
       // 多模态片段：仅携带可序列化字段（本地预览 URL 不带出去）
       parts: parts.map(p => ({
         type: p.type,
@@ -1226,14 +1277,29 @@ export default { name: 'AgentChatPanel' }
                 </Think>
 
                 <!-- 正文：Markdown 渲染
-                     逐字节奏由渲染器内部按「已到达文本」自行推进，
-                     因此首个 delta 到达后才挂载即可，无需提前占位 -->
-                <span v-if="!m.content && m.streaming" class="typing-dots"><i /><i /><i /></span>
+                     文档附件走「抽取全文并入本轮提问」的通道（后端需要原文参与推理），
+                     气泡里只展示用户自己输入的那句话，附件原文默认折叠，避免整篇铺屏 -->
+                <MarkdownRenderer
+                  v-if="m.role === 'user' && attachmentOf(m)"
+                  :content="attachmentOf(m)!.ask"
+                />
                 <MarkdownRenderer
                   v-else-if="m.content || m.streaming"
                   :content="m.content"
                   :streaming="!!m.streaming"
                 />
+                <div v-else-if="m.streaming" class="typing-dots"><i /><i /><i /></div>
+
+                <!-- 附件正文折叠：默认收起，需要核对原文时可展开 -->
+                <div
+                  v-if="m.role === 'user' && attachmentOf(m)?.body"
+                  class="msg-attach-fold"
+                >
+                  <button class="attach-fold-btn" @click="toggleAttachFold(m)">
+                    {{ attachOpen(m) ? '收起附件原文' : '查看附件原文' }}
+                  </button>
+                  <pre v-if="attachOpen(m)" class="attach-fold-body">{{ attachmentOf(m)!.body }}</pre>
+                </div>
 
                 <!-- 引用来源 -->
                 <Sources
@@ -1294,7 +1360,7 @@ export default { name: 'AgentChatPanel' }
             :auto-size="{ minRows: 2, maxRows: 8 }"
             submit-type="enter"
             :class="{ 'sender-plain': true }"
-            :actions="undefined"
+            :actions="[]"
             @submit="onSubmit"
             @cancel="stopGenerating"
             @paste-file="(files: FileList) => { Array.from(files).forEach(f => beforeUpload(f)) }"
@@ -1760,6 +1826,39 @@ export default { name: 'AgentChatPanel' }
   flex: 0 0 auto;
   color: var(--ink-3);
   font-size: 11.5px;
+}
+
+/* 附件原文折叠：默认只留一行开关，展开后限高滚动，避免长文档把对话顶飞 */
+.msg-attach-fold {
+  margin-top: 8px;
+}
+
+.attach-fold-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--brand);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.attach-fold-btn:hover {
+  text-decoration: underline;
+}
+
+.attach-fold-body {
+  max-height: 320px;
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  overflow: auto;
+  background: var(--fill-1);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 /* ---------------- 输入区 ---------------- */

@@ -94,6 +94,13 @@
           <span>更新 {{ a.updatedAt }}</span>
           <a-link @click="openWorkbench(a.id)">打开工作台</a-link>
           <a-link @click="viewDetail(a.id)">查看详情</a-link>
+          <a-popconfirm
+            v-if="canDelete(a)"
+            content="确认删除该智能体？删除后不可恢复"
+            @ok="removeAgent(a)"
+          >
+            <a-link status="danger">删除</a-link>
+          </a-popconfirm>
         </div>
       </div>
     </div>
@@ -141,10 +148,17 @@
           <a-table-column title="更新时间" :width="110">
             <template #cell="{ record }"><span class="small muted">{{ record.updatedAt }}</span></template>
           </a-table-column>
-          <a-table-column title="操作" :width="170" fixed="right">
+          <a-table-column title="操作" :width="220" fixed="right">
             <template #cell="{ record }">
               <a-link @click="openWorkbench(record.id)">打开工作台</a-link>
               <a-link style="margin-left: 10px" @click="viewDetail(record.id)">查看详情</a-link>
+              <a-popconfirm
+                v-if="canDelete(record)"
+                content="确认删除该智能体？删除后不可恢复"
+                @ok="removeAgent(record)"
+              >
+                <a-link status="danger" style="margin-left: 10px">删除</a-link>
+              </a-popconfirm>
             </template>
           </a-table-column>
         </template>
@@ -291,6 +305,7 @@ import {
 } from '@arco-design/web-vue/es/icon'
 import type { Agent, AgentForm, AgentType, ChatMessage, LifecycleStatus, ModelItem, Priority } from '@/types'
 import { api, type AgentDialogueDraft } from '@/api'
+import { runtime } from '@/api/runtime'
 import { openStream } from '@/api/http'
 import AgentChatPanel, { type ChatStreamEvent } from '@/components/ai-chat/AgentChatPanel.vue'
 import { useUserStore } from '@/stores/user'
@@ -555,6 +570,26 @@ function viewDetail(id: string) {
 /** 状态到 Arco 标签配色的映射：上线成功、灰度告警、待审核主色，其余保持中性 */
 function statusClass(s: LifecycleStatus) {
   return s === '已上线' ? 'success' : s === '灰度中' ? 'warning' : s === '待审核' ? 'primary' : ''
+}
+
+/**
+ * 删除入口可见性：复用「复制自草稿」产生的责任人语义 —— 复制品的责任人即复制者，
+ * 因此责任人就是创建人。仅创建人本人、且状态为草稿/已下线时展示删除，
+ * 与后端 AgentService#delete 的两条校验口径一致，避免点了才报 409。
+ */
+function canDelete(a: Agent) {
+  return !!user.name && a.owner === user.name && ['草稿', '已下线'].includes(a.status)
+}
+
+/** 删除智能体：后端二次校验责任人与状态；成功后直接移出本地列表，不重载整页 */
+async function removeAgent(a: Agent) {
+  try {
+    await runtime.deleteAgent(a.id)
+    agents.value = agents.value.filter(x => x.id !== a.id)
+    Message.success(`已删除「${a.name}」`)
+  } catch (error) {
+    Message.error((error as Error).message || '删除失败')
+  }
 }
 
 // 首屏加载列表：进入页面即拉取全部智能体，筛选与分页均在前端完成（一期数据量较小）
