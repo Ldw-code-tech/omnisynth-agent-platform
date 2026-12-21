@@ -68,6 +68,7 @@ public class DispatchAgentRuntime {
     private final DispatchPermissionService permission;
     private final DispatchRunRepository runRepository;
     private final DispatchDelegationRepository delegationRepository;
+    private final DispatchTaskEventRepository eventRepository;
     private final DispatchProjectAgentRepository projectAgentRepository;
     private final AgentRepository agentRepository;
     private final ChatService chatService;
@@ -82,6 +83,7 @@ public class DispatchAgentRuntime {
                                 DispatchPermissionService permission,
                                 DispatchRunRepository runRepository,
                                 DispatchDelegationRepository delegationRepository,
+                                DispatchTaskEventRepository eventRepository,
                                 DispatchProjectAgentRepository projectAgentRepository,
                                 AgentRepository agentRepository,
                                 ChatService chatService,
@@ -92,6 +94,7 @@ public class DispatchAgentRuntime {
         this.permission = permission;
         this.runRepository = runRepository;
         this.delegationRepository = delegationRepository;
+        this.eventRepository = eventRepository;
         this.projectAgentRepository = projectAgentRepository;
         this.agentRepository = agentRepository;
         this.chatService = chatService;
@@ -403,7 +406,7 @@ public class DispatchAgentRuntime {
             });
         }
         String finalText = accumulated.toString().trim();
-        checkStall(runId, finalText);
+        checkStall(runId);
         return finalText;
     }
 
@@ -479,9 +482,9 @@ public class DispatchAgentRuntime {
      * 停滞检测：把所有可见消息拼成摘要，连续 STALL_LIMIT 轮不变即判定卡死。
      * 变化时清零，避免偶发重复回答被误判。
      */
-    private void checkStall(String runId, String latestText) {
+    private void checkStall(String runId) {
         DispatchRunEntity run = requireRun(runId);
-        String digest = digestOf(runId, latestText);
+        String digest = digestOf(runId);
         if (digest.equals(run.getDigest())) {
             int count = (run.getStallCount() == null ? 0 : run.getStallCount()) + 1;
             run.setStallCount(count);
@@ -502,12 +505,22 @@ public class DispatchAgentRuntime {
         runRepository.save(run);
     }
 
-    private String digestOf(String runId, String latestText) {
-        DispatchTaskEntity task = dispatchService.requireTask(
-                requireRun(runId).getTaskId());
-        StringBuilder builder = new StringBuilder(latestText == null ? "" : latestText);
+    private String digestOf(String runId) {
+        DispatchRunEntity run = requireRun(runId);
+        StringBuilder builder = new StringBuilder();
+        // 摘要口径：全部智能体可见发言 + 委派台账结果长度，任一进展都会改变摘要
+        for (DispatchTaskEventEntity event : eventRepository
+                .findByTaskIdAndTenantIdOrderByCreatedAtAsc(run.getTaskId(), run.getTenantId())) {
+            if (!"AGENT".equals(event.getActorType()) && !"DELEGATE".equals(event.getType())
+                    && !"DELEGATE_DONE".equals(event.getType())) {
+                continue;
+            }
+            String content = event.getContent() == null ? "" : event.getContent();
+            builder.append(event.getType()).append('|').append(event.getActorId()).append('|')
+                    .append(content.length()).append('\n');
+        }
         for (DispatchDelegationEntity delegation : delegationRepository
-                .findByRunIdAndTenantIdOrderByBatchNoAscCreatedAtAsc(runId, task.getTenantId())) {
+                .findByRunIdAndTenantIdOrderByBatchNoAscCreatedAtAsc(runId, run.getTenantId())) {
             builder.append('|').append(delegation.getToAgentId()).append(':')
                     .append(delegation.getResultText() == null ? "" : delegation.getResultText().length());
         }

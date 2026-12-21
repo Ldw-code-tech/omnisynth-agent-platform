@@ -50,6 +50,8 @@ class DispatchAgentRuntimeTest {
     @Mock
     private DispatchDelegationRepository delegationRepository;
     @Mock
+    private DispatchTaskEventRepository eventRepository;
+    @Mock
     private DispatchProjectAgentRepository projectAgentRepository;
     @Mock
     private AgentRepository agentRepository;
@@ -65,8 +67,8 @@ class DispatchAgentRuntimeTest {
     @BeforeEach
     void setUp() {
         runtime = new DispatchAgentRuntime(dispatchService, permission, runRepository, delegationRepository,
-                projectAgentRepository, agentRepository, chatService, modelRouterService, taskExecutor,
-                new ObjectMapper());
+                eventRepository, projectAgentRepository, agentRepository, chatService, modelRouterService,
+                taskExecutor, new ObjectMapper());
         lenient().when(permission.currentTenantId()).thenReturn("t1");
         lenient().when(runRepository.save(any(DispatchRunEntity.class))).thenAnswer(inv -> inv.getArgument(0));
         lenient().when(projectAgentRepository.findByProjectIdAndAgentIdAndTenantId(anyString(), anyString(), anyString()))
