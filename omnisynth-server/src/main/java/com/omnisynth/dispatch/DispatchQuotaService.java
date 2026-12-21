@@ -49,6 +49,7 @@ public class DispatchQuotaService {
     /** 任务级在途租约：taskId → 持有者与到期时间（T-M7-06 故障转移依据） */
     private final Map<String, Lease> leases = new ConcurrentHashMap<>();
 
+    @org.springframework.beans.factory.annotation.Autowired
     public DispatchQuotaService(
             @Value("${omnisynth.schedule.max-concurrent-per-tenant:2}") int maxConcurrentPerTenant,
             @Value("${omnisynth.schedule.max-retry:3}") int maxRetry,
