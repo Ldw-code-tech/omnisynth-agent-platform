@@ -228,7 +228,8 @@ omnisynth:
     default-model: ${OMNI_LLM_DEFAULT_MODEL:m-3}
     # 推理模型思考链较长（输出预算放大到 32K 时单次调用可能超过 1 分钟），超时默认放宽到 5 分钟
     timeout-ms: ${OMNI_LLM_TIMEOUT:300000}
-    max-tokens: ${OMNI_LLM_MAX_TOKENS:1024}
+    # 默认输出预算需覆盖推理模型的思考链（思考内容也计入 max_tokens），过小会导致只吐思考、正文为空
+    max-tokens: ${OMNI_LLM_MAX_TOKENS:8192}
     temperature: ${OMNI_LLM_TEMPERATURE:0.3}
     mock-latency-ms: ${OMNI_LLM_MOCK_LATENCY:180}
     fallback-enabled: ${OMNI_LLM_FALLBACK:true}

@@ -40,6 +40,11 @@ public class LiteLlmClient {
 
     private static final Logger log = LoggerFactory.getLogger(LiteLlmClient.class);
 
+    /** 自动放大输出预算的触发阈值：小于该预算的调用若正文为空，会自动放大预算重试一次 */
+    private static final int AUTO_RETRY_THRESHOLD = 8000;
+    /** 自动放大输出预算的上限（与任务模型步骤的最大档位保持一致） */
+    private static final int MAX_OUTPUT_TOKENS = 32768;
+
     private final OmniProperties properties;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
@@ -123,6 +128,41 @@ public class LiteLlmClient {
         if (!hasCustomEndpoint(model) && isMock()) {
             return mockStream(model, messages, handler);
         }
+        int budget = maxTokens == null ? properties.getLlm().getMaxTokens() : maxTokens;
+        LlmCompletion first = streamOnce(model, messages, temperature, budget, handler);
+        if (!first.content().isBlank() || budget >= AUTO_RETRY_THRESHOLD) {
+            return first;
+        }
+        // 推理模型的思考链同样计入 max_tokens：预算过小时思考会把额度吃光（finish_reason=length），
+        // 表现为前端只看到思考过程、没有任何回复正文。此时放大输出预算重试一次；
+        // 思考过程首轮已推送给前端，重试期间静默思考增量，避免折叠区出现重复内容。
+        int retryBudget = amplifiedBudget(budget);
+        if (retryBudget <= budget) {
+            return first;
+        }
+        log.info("流式回复正文为空（思考链可能耗尽输出预算 {}），放大预算到 {} 重试：model={}",
+                budget, retryBudget, model.getName());
+        LlmCompletion retry = streamOnce(model, messages, temperature, retryBudget, new StreamHandler() {
+            @Override
+            public void onThinking(String piece) {
+                // 首轮已推送过思考过程，重试期间不再重复推送
+            }
+
+            @Override
+            public void onContent(String piece) {
+                handler.onContent(piece);
+            }
+        });
+        return new LlmCompletion(retry.content(),
+                retry.thinking().isBlank() ? first.thinking() : retry.thinking(),
+                first.promptTokens() + retry.promptTokens(),
+                first.completionTokens() + retry.completionTokens(),
+                first.latencyMs() + retry.latencyMs());
+    }
+
+    /** 单轮流式调用：真正发起 HTTP 请求并解析 SSE 分片 */
+    private LlmCompletion streamOnce(LlmModelEntity model, List<ModelDtos.ChatMessage> messages,
+                                     Double temperature, int maxTokens, StreamHandler handler) {
         boolean custom = hasCustomEndpoint(model);
         String key = custom
                 ? apiKeyCipher.decrypt(model.getApiKeyCipher())
@@ -143,7 +183,7 @@ public class LiteLlmClient {
             body.put("model", modelRef(model));
             body.put("messages", toWireMessages(messages));
             body.put("temperature", temperature == null ? properties.getLlm().getTemperature() : temperature);
-            body.put("max_tokens", maxTokens == null ? properties.getLlm().getMaxTokens() : maxTokens);
+            body.put("max_tokens", maxTokens);
             body.put("stream", true);
             // 部分网关默认不在流式末尾返回 usage，显式声明以拿到精确用量
             body.put("stream_options", Map.of("include_usage", true));
@@ -374,6 +414,34 @@ public class LiteLlmClient {
 
     private LlmCompletion liveCompletion(LlmModelEntity model, List<ModelDtos.ChatMessage> messages,
                                          Double temperature, Integer maxTokens) {
+        int budget = maxTokens == null ? properties.getLlm().getMaxTokens() : maxTokens;
+        LlmCompletion first = liveCompletionOnce(model, messages, temperature, budget);
+        if (!first.content().isBlank() || budget >= AUTO_RETRY_THRESHOLD) {
+            return first;
+        }
+        // 与流式同口径：推理模型思考链耗尽小预算时正文为空，放大预算重试一次
+        int retryBudget = amplifiedBudget(budget);
+        if (retryBudget <= budget) {
+            return first;
+        }
+        log.info("模型回复正文为空（思考链可能耗尽输出预算 {}），放大预算到 {} 重试：model={}",
+                budget, retryBudget, model.getName());
+        LlmCompletion retry = liveCompletionOnce(model, messages, temperature, retryBudget);
+        return new LlmCompletion(retry.content(),
+                retry.thinking().isBlank() ? first.thinking() : retry.thinking(),
+                first.promptTokens() + retry.promptTokens(),
+                first.completionTokens() + retry.completionTokens(),
+                first.latencyMs() + retry.latencyMs());
+    }
+
+    /** 放大输出预算：至少 8192，按 4 倍放大，不超过上限 */
+    private int amplifiedBudget(int budget) {
+        return Math.min(Math.max(budget * 4, 8192), MAX_OUTPUT_TOKENS);
+    }
+
+    /** 单轮非流式调用：真正发起 HTTP 请求并解析整包响应 */
+    private LlmCompletion liveCompletionOnce(LlmModelEntity model, List<ModelDtos.ChatMessage> messages,
+                                             Double temperature, int maxTokens) {
         boolean custom = hasCustomEndpoint(model);
         String key = custom
                 ? apiKeyCipher.decrypt(model.getApiKeyCipher())
@@ -390,7 +458,7 @@ public class LiteLlmClient {
             body.put("model", modelRef(model));
             body.put("messages", toWireMessages(messages));
             body.put("temperature", temperature == null ? properties.getLlm().getTemperature() : temperature);
-            body.put("max_tokens", maxTokens == null ? properties.getLlm().getMaxTokens() : maxTokens);
+            body.put("max_tokens", maxTokens);
             body.put("stream", false);
 
             long start = System.currentTimeMillis();
