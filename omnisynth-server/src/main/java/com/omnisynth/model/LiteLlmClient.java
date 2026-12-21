@@ -130,7 +130,10 @@ public class LiteLlmClient {
         }
         int budget = maxTokens == null ? properties.getLlm().getMaxTokens() : maxTokens;
         LlmCompletion first = streamOnce(model, messages, temperature, budget, handler);
-        if (!first.content().isBlank() || budget >= AUTO_RETRY_THRESHOLD) {
+        // 默认预算调用（maxTokens 为空）或小预算调用才自动放大；调用方显式给了大预算（如任务模型步骤
+        // 的 8000/16000/32000 分档重试）时由其自行控制重试，避免重复调用
+        boolean autoRetry = maxTokens == null || budget < AUTO_RETRY_THRESHOLD;
+        if (!first.content().isBlank() || !autoRetry || budget >= MAX_OUTPUT_TOKENS) {
             return first;
         }
         // 推理模型的思考链同样计入 max_tokens：预算过小时思考会把额度吃光（finish_reason=length），
@@ -416,7 +419,8 @@ public class LiteLlmClient {
                                          Double temperature, Integer maxTokens) {
         int budget = maxTokens == null ? properties.getLlm().getMaxTokens() : maxTokens;
         LlmCompletion first = liveCompletionOnce(model, messages, temperature, budget);
-        if (!first.content().isBlank() || budget >= AUTO_RETRY_THRESHOLD) {
+        boolean autoRetry = maxTokens == null || budget < AUTO_RETRY_THRESHOLD;
+        if (!first.content().isBlank() || !autoRetry || budget >= MAX_OUTPUT_TOKENS) {
             return first;
         }
         // 与流式同口径：推理模型思考链耗尽小预算时正文为空，放大预算重试一次
