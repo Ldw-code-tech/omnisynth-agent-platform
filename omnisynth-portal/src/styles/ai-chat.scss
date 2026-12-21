@@ -37,8 +37,17 @@
     margin-top: 4px !important;
   }
 
-  /* 用户气泡：品牌色实底，与助手的白底形成明确区分 */
+  /* 用户气泡：品牌色实底，与助手的白底形成明确区分；宽度随内容自适应，
+   * 单行短句收紧到文字宽度，多行/长文本达到容器上限后再自动换行 */
+  .ant-bubble-end .ant-bubble-content-wrapper {
+    align-items: flex-end;
+  }
+
   .ant-bubble-end .ant-bubble-content {
+    width: fit-content;
+    max-width: 100%;
+    margin-left: auto;
+    overflow-wrap: anywhere;
     background: var(--brand);
     color: #fff;
     box-shadow: 0 2px 8px rgba(22, 93, 255, 0.22);
