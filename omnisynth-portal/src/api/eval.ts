@@ -181,6 +181,11 @@ export const evalApi = {
     return request<EvalCase>('/v1/eval/cases', { method: 'POST', body })
   },
 
+  /** 单条用例详情 */
+  caseDetail(id: string) {
+    return request<EvalCase>(`/v1/eval/cases/${encodeURIComponent(id)}`)
+  },
+
   updateCase(id: string, body: EvalCasePayload) {
     return request<EvalCase>(`/v1/eval/cases/${encodeURIComponent(id)}`, { method: 'PUT', body })
   },
@@ -228,5 +233,10 @@ export const evalApi = {
 
   ab(body: { agentId: string; leftVersion: string; rightVersion: string; caseIds?: string[] }) {
     return request<EvalAb>('/v1/eval/ab', { method: 'POST', body })
+  },
+
+  /** 两次历史运行的 A/B 对比（按 runId 直接取数，不再重跑） */
+  abRuns(params: { leftRunId: string; rightRunId: string; leftVersion?: string; rightVersion?: string }) {
+    return request<EvalAb>(`/v1/eval/ab/runs${query(params)}`)
   }
 }

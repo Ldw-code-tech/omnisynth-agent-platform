@@ -82,6 +82,7 @@ import { Message } from '@arco-design/web-vue'
 import {
   IconBook, IconCode, IconCommand, IconDownload, IconFile, IconLink, IconSafe
 } from '@arco-design/web-vue/es/icon'
+import { apiUrl, authHeaders } from '@/api/http'
 
 interface DocSection {
   h: string
@@ -700,7 +701,9 @@ const specLoading = ref(false)
 
 onMounted(async () => {
   try {
-    const res = await fetch('/api/v1/openapi/spec', { headers: { Accept: 'application/json' } })
+    const res = await fetch(apiUrl('/v1/openapi/spec'), {
+      headers: authHeaders({ Accept: 'application/json' })
+    })
     specAvailable.value = res.ok
   } catch {
     specAvailable.value = false
@@ -711,7 +714,9 @@ onMounted(async () => {
 async function downloadSpec() {
   specLoading.value = true
   try {
-    const res = await fetch('/api/v1/openapi/spec', { headers: { Accept: 'application/json' } })
+    const res = await fetch(apiUrl('/v1/openapi/spec'), {
+      headers: authHeaders({ Accept: 'application/json' })
+    })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     const body = await res.json()
     const spec = body?.data ?? body

@@ -7,7 +7,7 @@
  *    重命名、移动、删除、搜索；
  * 3. 文件内容：预览 / 下载地址（带 Token 查询参数，兼容鉴权拦截器）。
  */
-import { request, getToken } from './http'
+import { apiUrl, request, getToken, signedUrl } from './http'
 
 /* ================================================================
  * 后端 DTO 类型（与 WorkspaceDtos 一一对应）
@@ -81,21 +81,6 @@ export function getDefaultWorkspace(): Promise<WorkspaceView> {
   return request('/v1/workspaces/default')
 }
 
-/** 当前用户全部工作空间 */
-export function listWorkspaces(): Promise<WorkspaceView[]> {
-  return request('/v1/workspaces')
-}
-
-/** 创建项目 / 任务空间 */
-export function createWorkspace(name: string, scope: string, ownerId?: string): Promise<WorkspaceView> {
-  return request('/v1/workspaces', { method: 'POST', body: { name, scope, ownerId } })
-}
-
-/** 删除空间（软删除） */
-export function deleteWorkspace(id: string): Promise<void> {
-  return request(`/v1/workspaces/${id}`, { method: 'DELETE' })
-}
-
 /* ================================================================
  * 目录与文件
  * ================================================================ */
@@ -121,8 +106,9 @@ export function uploadFiles(
     const form = new FormData()
     files.forEach(f => form.append('files', f))
     const xhr = new XMLHttpRequest()
-    xhr.open('POST', `/api/v1/workspaces/${workspaceId}/upload?path=${encodeURIComponent(path || '/')}`)
-    xhr.setRequestHeader('Authorization', `Bearer ${getToken()}`)
+    xhr.open('POST', apiUrl(`/v1/workspaces/${workspaceId}/upload?path=${encodeURIComponent(path || '/')}`))
+    const token = getToken()
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
     xhr.responseType = 'json'
     // 上传进度：xhr.upload 的 progress 事件按批次整体触发，按文件数均摊展示
     xhr.upload.onprogress = e => {
@@ -198,8 +184,6 @@ export function searchFiles(
  * 鉴权开启时通过 token 查询参数通过拦截器（与 SSE 同口径）。
  */
 export function contentUrl(workspaceId: string, path: string, download = false): string {
-  const token = getToken()
   const params = new URLSearchParams({ path, download: String(download) })
-  if (token) params.set('token', token)
-  return `/api/v1/workspaces/${workspaceId}/content?${params.toString()}`
+  return signedUrl(`/v1/workspaces/${encodeURIComponent(workspaceId)}/content?${params.toString()}`)
 }

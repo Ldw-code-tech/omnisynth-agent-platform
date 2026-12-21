@@ -113,7 +113,7 @@ import {
   IconApps, IconBarChart, IconBook, IconBranch, IconCloud, IconCode, IconCommand,
   IconDelete, IconDown, IconEdit, IconEye, IconEyeInvisible, IconFile, IconHome,
   IconInfoCircle, IconLink, IconMenu, IconPlus, IconRefresh, IconRobot, IconSafe,
-  IconSettings, IconTool, IconUp, IconBookmark, IconUserGroup
+  IconSettings, IconTool, IconUp, IconBookmark, IconUserGroup, IconDesktop
 } from '@arco-design/web-vue/es/icon'
 import { api } from '@/api'
 import { MENUS, applyMenuConfig, type MenuItem } from '@/router/menus'
@@ -124,7 +124,7 @@ const ICON_OPTIONS: Record<string, unknown> = {
   'icon-branch': IconBranch, 'icon-book': IconBook, 'icon-command': IconCommand, 'icon-link': IconLink,
   'icon-cloud': IconCloud, 'icon-safe': IconSafe, 'icon-bar-chart': IconBarChart, 'icon-code': IconCode,
   'icon-robot': IconRobot, 'icon-menu': IconMenu, 'icon-settings': IconSettings,
-  'icon-bookmark': IconBookmark, 'icon-user-group': IconUserGroup
+  'icon-bookmark': IconBookmark, 'icon-user-group': IconUserGroup, 'icon-desktop': IconDesktop
 }
 function iconOf(name: string) {
   return (ICON_OPTIONS[name] || IconApps) as never

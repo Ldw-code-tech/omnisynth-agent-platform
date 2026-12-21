@@ -48,42 +48,71 @@ export function apiUrl(path: string): string {
   return `${API_BASE}${path}`
 }
 
+/** 组装鉴权请求头（Token + X-Actor），供原生 fetch/XHR 场景复用 */
+export function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const headers: Record<string, string> = { ...extra }
+  const token = getToken()
+  if (token) headers.Authorization = `Bearer ${token}`
+  const actor = actorHeader()
+  if (actor) headers['X-Actor'] = encodeURIComponent(actor)
+  return headers
+}
+
+/**
+ * 带 Token 的直链地址。
+ *
+ * <p>用于 EventSource、window.open、a 标签下载等无法自定义请求头的场景：
+ * 后端 JwtAuthenticationFilter 支持从查询参数 token 解析身份。</p>
+ */
+export function signedUrl(path: string): string {
+  const token = getToken()
+  if (!token) return apiUrl(path)
+  return `${apiUrl(path)}${path.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
+}
+
 /** SSE 地址：EventSource 不能自定义请求头，Token 通过查询参数传递 */
 export function sseUrl(path: string): string {
-  const token = getToken()
-  return `${apiUrl(path)}${path.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
+  return signedUrl(path)
 }
 
 /**
  * 通用请求方法。
  *
  * @param path      以 /v1 开头的接口路径
- * @param init      fetch 配置，body 传对象时自动 JSON 序列化
+ * @param init      fetch 配置，body 传对象时自动 JSON 序列化；skipAuth=true 时不带登录态
  * @param timeoutMs 超时时间，默认 20 秒；健康探测使用更短超时
  */
-export async function request<T>(path: string, init: Omit<RequestInit, 'body'> & { body?: unknown } = {}, timeoutMs = 20000): Promise<T> {
+export async function request<T>(
+  path: string,
+  init: Omit<RequestInit, 'body'> & { body?: unknown; skipAuth?: boolean } = {},
+  timeoutMs = 20000
+): Promise<T> {
+  const { skipAuth = false, ...rest } = init
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   const headers: Record<string, string> = {
     Accept: 'application/json',
-    ...(init.headers as Record<string, string> | undefined)
+    ...(rest.headers as Record<string, string> | undefined)
   }
-  const token = getToken()
-  if (token) headers.Authorization = `Bearer ${token}`
-  const actor = actorHeader()
-  // HTTP 头仅允许 ISO-8859-1，中文操作人需先做 URL 编码，后端再解码还原
-  if (actor) headers['X-Actor'] = encodeURIComponent(actor)
+  // 公开接口（如渠道嵌入）不携带平台登录态，避免内部身份泄漏给外部站点
+  if (!skipAuth) {
+    const token = getToken()
+    if (token) headers.Authorization = `Bearer ${token}`
+    const actor = actorHeader()
+    // HTTP 头仅允许 ISO-8859-1，中文操作人需先做 URL 编码，后端再解码还原
+    if (actor) headers['X-Actor'] = encodeURIComponent(actor)
+  }
 
-  let body = init.body as BodyInit | undefined
+  let body = rest.body as BodyInit | undefined
   // FormData / Blob 由浏览器自动生成带 boundary 的 Content-Type，不能手动指定
-  const binaryBody = typeof FormData !== 'undefined' && init.body instanceof FormData
-  if (init.body !== undefined && typeof init.body !== 'string' && !binaryBody) {
+  const binaryBody = typeof FormData !== 'undefined' && rest.body instanceof FormData
+  if (rest.body !== undefined && typeof rest.body !== 'string' && !binaryBody) {
     headers['Content-Type'] = 'application/json'
-    body = JSON.stringify(init.body)
+    body = JSON.stringify(rest.body)
   }
 
   try {
-    const response = await fetch(apiUrl(path), { ...init, headers, body, signal: controller.signal })
+    const response = await fetch(apiUrl(path), { ...rest, headers, body, signal: controller.signal })
     const text = await response.text()
     const payload = text ? (JSON.parse(text) as ApiResult<T>) : ({ code: 0, message: '', data: undefined } as ApiResult<T>)
     if (!response.ok || payload.code !== 0) {

@@ -40,11 +40,6 @@ export async function runtimeAvailable(force = false): Promise<boolean> {
   return available
 }
 
-/** 登录（供后续切换真实账号体系使用） */
-export function runtimeLogin(account: string, password: string) {
-  return request<RuntimeLoginResult>('/v1/auth/login', { method: 'POST', body: { account, password } })
-}
-
 export const runtime = {
   /* ============ P2-A 运行引擎 ============ */
 
@@ -95,11 +90,6 @@ export const runtime = {
   /** 取消执行 */
   cancelExecution(id: string) {
     return request<ExecutionView>(`/v1/executions/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
-  },
-
-  /** 我的待确认列表 */
-  listPendingHitl() {
-    return request<HitlView[]>('/v1/hitl/tasks')
   },
 
   /** 处理待确认任务 */
@@ -205,28 +195,6 @@ export const runtime = {
     return request<ScenePackageView[]>(`/v1/square/scenes${query ? `?${query}` : ''}`)
   },
 
-  /** 新建场景包 */
-  createScene(body: ScenePackageRequest) {
-    return request<ScenePackageView>('/v1/square/scenes', { method: 'POST', body })
-  },
-
-  /** 更新场景包 */
-  updateScene(id: string, body: ScenePackageRequest) {
-    return request<ScenePackageView>(`/v1/square/scenes/${encodeURIComponent(id)}`, { method: 'PUT', body })
-  },
-
-  /** 场景包上架 / 下架 */
-  changeSceneStatus(id: string, status: string) {
-    return request<ScenePackageView>(`/v1/square/scenes/${encodeURIComponent(id)}/status`, {
-      method: 'POST', body: { status }
-    })
-  },
-
-  /** 删除场景包（需先下架） */
-  deleteScene(id: string) {
-    return request<void>(`/v1/square/scenes/${encodeURIComponent(id)}`, { method: 'DELETE' })
-  },
-
   /** 一键安装场景包 */
   installScene(id: string) {
     return request<SceneInstallResult>(`/v1/square/scenes/${encodeURIComponent(id)}/install`, { method: 'POST' })
@@ -247,15 +215,6 @@ export const runtime = {
   /** 查询试用额度 */
   trialQuota(subjectType: SquareSubjectType, subjectId: string, appId?: string) {    const query = appId ? `?appId=${encodeURIComponent(appId)}` : ''
     return request<TrialQuota>(`/v1/square/trials/${subjectType}/${encodeURIComponent(subjectId)}${query}`)
-  },
-
-  /** 消耗一次试用额度，超额时后端返回 409 */
-  consumeTrial(subjectType: SquareSubjectType, subjectId: string, tokens = 0, appId?: string) {
-    const search = new URLSearchParams({ tokens: String(tokens) })
-    if (appId) search.set('appId', appId)
-    return request<TrialQuota>(
-      `/v1/square/trials/${subjectType}/${encodeURIComponent(subjectId)}/consume?${search.toString()}`,
-      { method: 'POST' })
   },
 
   /** 我的草稿 */
@@ -294,14 +253,6 @@ export const runtime = {
   /** 文档列表 */
   listKnowledgeDocs(kbId: string) {
     return request<KnowledgeDocView[]>(`/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents`)
-  },
-
-  /** 上传文本文档：入库后由后端切分 */
-  uploadKnowledgeDocument(kbId: string, payload: { fileName: string; content: string; fileType?: string }) {
-    return request<KnowledgeDocView>(`/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents`, {
-      method: 'POST',
-      body: payload
-    })
   },
 
   /** 检索测试：返回带引用来源的命中片段 */
@@ -413,11 +364,6 @@ export const runtime = {
     )
   },
 
-  /** 解析任务列表：仅返回未完成文档，用于进度轮询 */
-  listKnowledgeParseJobs(kbId: string) {
-    return request<KnowledgeParseJob[]>(`/v1/knowledge-bases/${encodeURIComponent(kbId)}/parse-jobs`)
-  },
-
   /** 切分预览：上传前先看切片效果 */
   previewKnowledgeChunks(payload: {
     content: string
@@ -445,14 +391,6 @@ export const runtime = {
   /** 支持的文件类型 */
   listKnowledgeFileTypes() {
     return request<string[]>('/v1/knowledge-bases/file-types')
-  },
-
-  /** 重建索引：docId 为空表示整库 */
-  reindexKnowledge(kbId: string, payload?: { docId?: string; dryRun?: boolean }) {
-    return request<KnowledgeMigrateResult>(`/v1/knowledge-bases/${encodeURIComponent(kbId)}/reindex`, {
-      method: 'POST',
-      body: payload ?? {}
-    })
   },
 
   /** 存量向量迁移 */
@@ -634,11 +572,6 @@ export const runtime = {
   /** 接入测试：LiteLLM 连通性 */
   pingModels() {
     return request<ModelPingResult>('/v1/models/ping', { method: 'POST' })
-  },
-
-  /** 模型路由总览指标 */
-  modelStats() {
-    return request<ModelStats>('/v1/models/stats')
   }
 }
 

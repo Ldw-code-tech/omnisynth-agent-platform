@@ -440,6 +440,82 @@
           </a-form>
         </a-modal>
       </a-tab-pane>
+
+      <!-- ================= 安全围栏（M14） ================= -->
+      <a-tab-pane key="fence" title="安全围栏">
+        <div class="panel">
+          <div class="panel-h">
+            <div class="row gap8">
+              <b>五道闸状态</b>
+              <span v-if="fence" class="chip" :class="fenceOnCount === fence.fences.length ? 'success' : 'warning'">
+                {{ fenceOnCount }} / {{ fence.fences.length }} 已启用
+              </span>
+            </div>
+            <div class="row gap8">
+              <a-button :loading="fenceChecking" @click="runFenceCheck">在线自检</a-button>
+              <a-button :loading="fenceLoading" @click="loadFence">
+                <template #icon><icon-refresh /></template>刷新
+              </a-button>
+            </div>
+          </div>
+          <div v-if="fence" class="fence-grid">
+            <div v-for="item in fence.fences" :key="item.code" class="fence-card">
+              <div class="fence-h">
+                <b>{{ item.name }}</b>
+                <span class="chip" :class="item.enabled ? 'success' : 'warning'">
+                  <span class="dot"></span>{{ item.enabled ? '启用' : '停用' }}
+                </span>
+              </div>
+              <div class="small muted">{{ item.code }}</div>
+              <div v-if="item.detail" class="small">{{ item.detail }}</div>
+            </div>
+          </div>
+          <div v-else-if="!fenceLoading" class="empty-box">暂无围栏配置</div>
+
+          <div v-if="fence" class="panel-b fence-net">
+            <span class="small muted">
+              出网限制：{{ fence.blockPrivateNetwork ? '禁止访问内网地址' : '未限制内网地址' }}
+              · 禁用端口 {{ fence.blockedPorts?.length ? fence.blockedPorts.join(' / ') : '无' }}
+              · 白名单 {{ fence.allowedHosts || '未配置' }}
+            </span>
+          </div>
+        </div>
+
+        <div v-if="fenceReport" class="panel mt16">
+          <div class="panel-h">
+            <div class="row gap8">
+              <b>自检结果</b>
+              <span class="chip" :class="fenceReport.failed ? 'warning' : 'success'">
+                通过 {{ fenceReport.passed }} / {{ fenceReport.total }}
+              </span>
+              <span v-if="fenceReport.failed" class="chip danger">失败 {{ fenceReport.failed }}</span>
+            </div>
+            <span class="small muted">用内置用例逐条验证五道闸，结论写入审计</span>
+          </div>
+          <a-table :data="fenceReport.cases" :pagination="false" row-key="input" size="small">
+            <template #columns>
+              <a-table-column title="闸门" data-index="fence" :width="140" />
+              <a-table-column title="用例输入" :width="280">
+                <template #cell="{ record }"><span class="mono small">{{ record.input }}</span></template>
+              </a-table-column>
+              <a-table-column title="期望" :width="90">
+                <template #cell="{ record }">{{ record.expectedBlocked ? '拦截' : '放行' }}</template>
+              </a-table-column>
+              <a-table-column title="实际" :width="90">
+                <template #cell="{ record }">{{ record.actualBlocked ? '拦截' : '放行' }}</template>
+              </a-table-column>
+              <a-table-column title="结论" :width="90">
+                <template #cell="{ record }">
+                  <span class="chip" :class="record.pass ? 'success' : 'danger'">{{ record.pass ? '通过' : '异常' }}</span>
+                </template>
+              </a-table-column>
+              <a-table-column title="说明">
+                <template #cell="{ record }">{{ record.message || '-' }}</template>
+              </a-table-column>
+            </template>
+          </a-table>
+        </div>
+      </a-tab-pane>
     </a-tabs>
 
     <!-- 策略新增 / 编辑 -->
@@ -769,6 +845,7 @@ import {
 import {
   grayApi, type GrayLog, type GrayObservation, type GrayRelease, type GrayRouteDecision
 } from '@/api/gray'
+import { fenceApi, type FenceSelfCheck, type FenceStatus } from '@/api/fence'
 import type { AuditLog } from '@/types'
 import VirtualList from '@/components/VirtualList.vue'
 
@@ -854,6 +931,44 @@ async function loadAll() {
 }
 
 onMounted(loadAll)
+
+/* ================= 安全围栏（M14） ================= */
+const fence = ref<FenceStatus | null>(null)
+const fenceReport = ref<FenceSelfCheck | null>(null)
+const fenceLoading = ref(false)
+const fenceChecking = ref(false)
+
+const fenceOnCount = computed(() => fence.value?.fences.filter(f => f.enabled).length || 0)
+
+async function loadFence() {
+  fenceLoading.value = true
+  try {
+    fence.value = await fenceApi.status()
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '加载安全围栏状态失败')
+  } finally {
+    fenceLoading.value = false
+  }
+}
+
+/** 在线自检：后端用内置用例逐条验证五道闸，失败项直接列出 */
+async function runFenceCheck() {
+  fenceChecking.value = true
+  try {
+    fenceReport.value = await fenceApi.selfCheck()
+    if (fenceReport.value.failed) {
+      Message.warning(`自检未全通过：${fenceReport.value.failed} 条用例异常`)
+    } else {
+      Message.success(`自检通过：${fenceReport.value.passed} / ${fenceReport.value.total}`)
+    }
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '自检执行失败')
+  } finally {
+    fenceChecking.value = false
+  }
+}
+
+onMounted(loadFence)
 
 /* ================= 发布灰度（M15） ================= */
 const GRAY_RATIOS = [0, 5, 20, 50, 100]
@@ -1461,6 +1576,12 @@ function riskStatusClass(status: string) {
   background: var(--fill-1); border-radius: 8px; padding: 10px 12px;
 }
 .detail-grid .muted { font-size: 11.5px; }
+/* 安全围栏（M14）：五道闸卡片 */
+.fence-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; padding: 0 16px 16px; }
+.fence-card { background: var(--fill-1); border: 1px solid var(--line-2); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
+.fence-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fence-net { border-top: 1px dashed var(--line-2); }
+.chip.danger { color: var(--danger); border-color: currentColor; }
 @media (max-width: 1200px) {
   .stats.five { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

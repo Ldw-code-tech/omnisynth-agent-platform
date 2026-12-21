@@ -79,6 +79,7 @@ export const MENUS: MenuItem[] = [
       { key: 'system-menus', title: '菜单管理', path: '/system/menus', icon: 'icon-menu', module: 'system' },
       { key: 'system-dict', title: '字典管理', path: '/system/dict', icon: 'icon-book', module: 'system' },
       { key: 'system-models', title: '模型管理', path: '/system/models', icon: 'icon-cloud', module: 'system' },
+      { key: 'system-sandbox', title: '沙箱运行态', path: '/system/sandbox', icon: 'icon-desktop', module: 'system' },
       { key: 'system-settings', title: '系统设置', path: '/system/settings', icon: 'icon-command', module: 'system' }
     ]
   }

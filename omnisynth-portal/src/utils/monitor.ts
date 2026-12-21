@@ -3,7 +3,9 @@
  *
  * <p>使用 keepalive 保证页面卸载时仍能送达；上报失败静默丢弃，避免影响业务。</p>
  */
-const ENDPOINT = '/api/v1/system/monitor/events'
+import { apiUrl, authHeaders } from '@/api/http'
+
+const ENDPOINT = apiUrl('/v1/system/monitor/events')
 
 interface MonitorEvent {
   type: string
@@ -14,7 +16,6 @@ interface MonitorEvent {
 }
 
 function report(type: string, message: string, stack = '') {
-  const token = localStorage.getItem('omnisynth:token') || ''
   const payload: MonitorEvent = {
     type,
     message: message.slice(0, 500),
@@ -24,10 +25,7 @@ function report(type: string, message: string, stack = '') {
   }
   fetch(ENDPOINT, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {})
-    },
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
     keepalive: true
   }).catch(() => undefined)

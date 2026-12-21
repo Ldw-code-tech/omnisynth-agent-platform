@@ -86,11 +86,6 @@ export function getConnectorStats() {
   return request<ConnectorStats>('/v1/connectors/stats')
 }
 
-/** 连接器详情 */
-export function getConnector(id: string) {
-  return request<ConnectorView>(`/v1/connectors/${encodeURIComponent(id)}`)
-}
-
 /** API Key 授权：明文只上行一次，后端加密落库 */
 export function authorizeConnectorApiKey(
   id: string,

@@ -276,6 +276,7 @@ import { Message } from '@arco-design/web-vue'
 import {
   IconApps, IconBarChart, IconBook, IconBookmark, IconBranch, IconCloud, IconCode, IconCommand,
   IconDown, IconExport, IconFile, IconFullscreen, IconFullscreenExit, IconHome, IconImport,
+  IconDesktop,
   IconLink, IconMenu, IconMenuFold, IconMenuUnfold, IconMoon, IconNotification, IconRefresh,
   IconRobot, IconSafe, IconSearch, IconSettings, IconSun, IconTool, IconUserGroup
 } from '@arco-design/web-vue/es/icon'
@@ -544,7 +545,8 @@ const ICON_MAP: Record<string, unknown> = {
   'icon-menu': IconMenu,
   'icon-settings': IconSettings,
   'icon-bookmark': IconBookmark,
-  'icon-user-group': IconUserGroup
+  'icon-user-group': IconUserGroup,
+  'icon-desktop': IconDesktop
 }
 /** 按菜单配置的图标名取组件，未知图标回退到应用图标，避免渲染空白 */
 function iconOf(name: string) {

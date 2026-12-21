@@ -20,7 +20,7 @@ import type {
   DispatchSaveProjectRequest, DispatchAddAgentRequest, DispatchCreateTaskRequest, DispatchRunResult,
   DispatchParsePayloadRequest, DispatchPayloadParseResult, DispatchSchedulePreviewView
 } from '@/types'
-import { ApiError, request, setToken, sseUrl } from './http'
+import { ApiError, apiUrl, request, setToken, signedUrl, sseUrl } from './http'
 
 /* ================================================================
  * 后端响应结构（仅本文件使用）
@@ -1675,6 +1675,12 @@ export const api = {
     return toAgent(row)
   },
 
+  /** 保存为草稿：不触发审批流转，仅把当前配置固化回草稿态 */
+  async saveAgentDraft(id: string): Promise<Agent> {
+    const row = await request<BackendAgent>(`/v1/agents/${encodeURIComponent(id)}/draft`, { method: 'POST' })
+    return toAgent(row)
+  },
+
   async favorites(): Promise<string[]> {
     return request<string[]>('/v1/agents/favorites')
   },
@@ -1847,6 +1853,17 @@ export const api = {
     })
   },
 
+  /**
+   * 技能上架前安全扫描（T-M3-12）：高危项直接阻断上架，
+   * 报告随响应返回，用于上架前展示风险明细。
+   */
+  async scanSkill(id: string, content?: string): Promise<DevScanResult> {
+    return request<DevScanResult>(`/v1/skills/${encodeURIComponent(id)}/scan`, {
+      method: 'POST',
+      body: content ? { content } : {}
+    })
+  },
+
   async listAtoms(): Promise<AtomComponent[]> {
     const rows = await request<BackendAtom[]>('/v1/atoms')
     return rows.map(toAtomComponent)
@@ -1943,6 +1960,14 @@ export const api = {
   /** 待确认记忆批量采纳（accept=false 即忽略并删除） */
   async batchConfirmMemory(ids: string[], accept: boolean): Promise<{ changed: number }> {
     return request<{ changed: number }>('/v1/memory/pending/batch', { method: 'POST', body: { ids, accept } })
+  },
+
+  /** 单条待确认记忆采纳，可在采纳时顺带修订条目内容 */
+  async confirmMemoryItem(id: string, content?: string): Promise<Record<string, unknown>> {
+    return request<Record<string, unknown>>(`/v1/memory/items/${encodeURIComponent(id)}/confirm`, {
+      method: 'POST',
+      body: content ? { content } : {}
+    })
   },
 
   /** 从一段文本即时抽取候选（不落库），用于「从这句话记住」入口 */
@@ -2818,11 +2843,6 @@ export const dispatchApi = {
   getProject(id: string) {
     return request<DispatchProjectView>(`/v1/dispatch/projects/${encodeURIComponent(id)}`)
   },
-  updateProject(id: string, body: DispatchSaveProjectRequest) {
-    return request<DispatchProjectView>(`/v1/dispatch/projects/${encodeURIComponent(id)}`, {
-      method: 'PUT', body
-    })
-  },
 
   /** 项目组成员（后端以用户姓名作为 userId，整体替换） */
   listMembers(projectId: string) {
@@ -2917,10 +2937,6 @@ export const dispatchApi = {
 
   /* ---------------- T-M7-09 定时调度 ---------------- */
 
-  /** 定时任务列表：跨项目汇总当前租户已配置调度的任务 */
-  listSchedules() {
-    return request<DispatchTaskView[]>('/v1/dispatch/schedules')
-  },
   /** 执行时间预览：保存前先看后续 N 次触发时刻 */
   previewSchedule(body: {
     scheduleType: 'CRON' | 'INTERVAL' | 'ONCE'
@@ -3093,14 +3109,6 @@ export interface AgentRecommendView {
   reason?: string | null
 }
 
-/** 计划干预请求：UPDATE 改步骤 / REORDER 调顺序 / CONFIRM 确认 */
-export interface PlanEditRequest {
-  action: 'UPDATE' | 'REORDER' | 'CONFIRM'
-  steps?: TaskPlanStep[]
-  order?: string[]
-  comment?: string
-}
-
 export const taskApi = {
   /** 任务列表（mine 只看自己发起的） */
   list(mine = true, limit = 50) {
@@ -3110,6 +3118,23 @@ export const taskApi = {
   /** 任务详情：主记录 + 计划 + 步骤执行态 */
   detail(taskId: string) {
     return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}`)
+  },
+
+  /**
+   * 控制闸预算快照（T-M2-07）：步数与 Token 两个维度的已用 / 上限，
+   * 以及是否已触顶与触顶原因，用于执行中提前预警而非等任务失败。
+   */
+  budget(taskId: string) {
+    return request<{
+      maxSteps: number
+      usedSteps: number
+      tokenBudget: number
+      usedTokens: number
+      timeoutSeconds: number
+      elapsedSeconds: number
+      exhausted: boolean
+      exhaustedReason: string | null
+    }>(`/v1/tasks/${encodeURIComponent(taskId)}/budget`)
   },
 
   /** 新建任务：创建后立即自动规划，返回带计划的视图；规划要等模型完整输出 JSON，放宽到 5 分钟 */
@@ -3122,20 +3147,7 @@ export const taskApi = {
     return request<AgentRecommendView | null>(`/v1/tasks/recommend-agent?goal=${encodeURIComponent(goal)}`, {}, 60000)
   },
 
-  /** 重新生成计划（会让计划回到 DRAFT，必须重新确认）；与新建任务一样同步等模型规划 */
-  replan(taskId: string, modelRef?: string | null) {
-    return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}/plan`, {
-      method: 'POST',
-      body: { modelRef: modelRef || null }
-    }, 320000)
-  },
-
-  /** 计划干预：修改 / 重排 / 确认 */
-  editPlan(taskId: string, body: PlanEditRequest) {
-    return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}/plan/edit`, { method: 'POST', body })
-  },
-
-  /** 确认计划（快捷封装：等价于 editPlan 的 CONFIRM） */
+  /** 计划干预：确认当前计划（等价于 plan/edit 的 CONFIRM 动作） */
   confirmPlan(taskId: string, comment?: string) {
     return request<TaskView>(`/v1/tasks/${encodeURIComponent(taskId)}/plan/edit`, {
       method: 'POST',
@@ -3192,14 +3204,14 @@ export const taskApi = {
     return request<TaskArtifactView[]>(`/v1/tasks/${encodeURIComponent(taskId)}/artifacts`)
   },
 
-  /** 产物下载地址（T-M2-10）：浏览器直接下载，无需走 request 封装 */
+  /** 产物下载地址（T-M2-10）：浏览器直链下载，Token 走查询参数，避免 401 */
   artifactDownloadUrl(taskId: string, path: string) {
-    return `/api/v1/tasks/${encodeURIComponent(taskId)}/artifacts/download?path=${encodeURIComponent(path)}`
+    return signedUrl(`/v1/tasks/${encodeURIComponent(taskId)}/artifacts/download?path=${encodeURIComponent(path)}`)
   },
 
-  /** 产物预览地址（T-M2-10）：内联返回内容，用于 iframe / 图片预览 */
+  /** 产物预览地址（T-M2-10）：内联返回内容，用于 iframe / 新窗口预览 */
   artifactContentUrl(taskId: string, path: string) {
-    return `/api/v1/tasks/${encodeURIComponent(taskId)}/artifacts/content?path=${encodeURIComponent(path)}`
+    return signedUrl(`/v1/tasks/${encodeURIComponent(taskId)}/artifacts/content?path=${encodeURIComponent(path)}`)
   },
 
   /**
@@ -3235,5 +3247,48 @@ export const taskApi = {
   /** 分支血缘（T-M2-12）：本任务派生出的子任务列表 */
   branches(taskId: string) {
     return request<TaskBranchView[]>(`/v1/tasks/${encodeURIComponent(taskId)}/branches`)
+  }
+}
+
+/**
+ * 渠道嵌入公开接口（T-M11-02 / T-M11-03）。
+ *
+ * <p>供被嵌入的外部站点 / JS SDK 调用，**不带平台登录态**，
+ * 鉴权由渠道状态 + AppKey + 域名白名单负责。门户内仅用于生成示例代码与调试。</p>
+ */
+export const channelApi = {
+  /** 公开配置：SDK 初始化外观与智能体 */
+  publicConfig(channelId: string) {
+    return request<{
+      channelId: string
+      name: string
+      mode: string
+      agentId: string
+      themeColor: string
+      title: string
+      greeting: string
+      appKeyRequired: boolean
+      allowedDomains: string[]
+    }>(`/v1/public/channel/${encodeURIComponent(channelId)}/config`, { skipAuth: true })
+  },
+
+  /** 发起一次嵌入对话（示例调试用） */
+  publicAsk(channelId: string, body: { appKey: string; question?: string }) {
+    return request<{
+      channelId: string
+      agentId: string
+      answer: string
+      tokens: number
+      latencyMs: number
+    }>(`/v1/public/channel/${encodeURIComponent(channelId)}/ask`, {
+      method: 'POST',
+      body,
+      skipAuth: true
+    })
+  },
+
+  /** 拼接公开对话地址，用于生成 curl / SDK 示例 */
+  publicAskUrl(channelId: string) {
+    return apiUrl(`/v1/public/channel/${encodeURIComponent(channelId)}/ask`)
   }
 }

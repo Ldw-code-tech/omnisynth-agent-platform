@@ -224,7 +224,7 @@ import { computed, onMounted, ref } from 'vue'
 import { Message, Modal } from '@arco-design/web-vue'
 import { IconPlus, IconRefresh } from '@arco-design/web-vue/es/icon'
 import {
-  api, type DevAppView, type DevChannelPayload, type DevChannelView
+  api, channelApi, type DevAppView, type DevChannelPayload, type DevChannelView
 } from '@/api'
 import type { Agent } from '@/types'
 
@@ -389,7 +389,7 @@ function withKey(sdk: string): string {
 
 function askSample(channel: DevChannelView): string {
   const origin = channel.allowedDomains[0] || 'www.example.com'
-  return `curl -X POST ${location.origin}/api/v1/public/channel/${channel.id}/ask \\
+  return `curl -X POST ${location.origin}${channelApi.publicAskUrl(channel.id)} \\
   -H "Content-Type: application/json" \\
   -H "Origin: https://${origin}" \\
   -d '{"appKey":"<你的 AppKey>","question":"你好"}'`

@@ -38,6 +38,21 @@
       </div>
     </div>
 
+    <!-- 控制闸预算（T-M2-07）：执行中提前暴露步数 / Token / 超时三维占用，触顶前可介入 -->
+    <div v-if="budget" class="budget-bar" :class="{ danger: budget.exhausted }">
+      <span class="budget-label">执行预算</span>
+      <span class="budget-item">
+        步数 <b>{{ budget.usedSteps }} / {{ budget.maxSteps }}</b>
+      </span>
+      <span class="budget-item">
+        Token <b>{{ budget.tokenBudget ? `${budget.usedTokens} / ${budget.tokenBudget}` : '未限' }}</b>
+      </span>
+      <span class="budget-item">
+        耗时 <b>{{ budget.elapsedSeconds }}s / {{ budget.timeoutSeconds }}s</b>
+      </span>
+      <span v-if="budget.exhausted" class="budget-warn">已触顶：{{ budget.exhaustedReason || '超出执行预算' }}</span>
+    </div>
+
     <!-- 人工确认卡片（T-M2-08）：高风险 / 外部发送动作必须人工放行 -->
     <div v-if="canDecideHitl" class="hitl-card">
       <div class="hitl-head">
@@ -257,6 +272,18 @@ const task = ref<TaskView | null>(null)
 const loading = ref(false)
 const acting = ref(false)
 
+/** 执行预算快照（T-M2-07），null 表示后端未返回（老任务 / 加载失败） */
+const budget = ref<{
+  maxSteps: number
+  usedSteps: number
+  tokenBudget: number
+  usedTokens: number
+  timeoutSeconds: number
+  elapsedSeconds: number
+  exhausted: boolean
+  exhaustedReason: string | null
+} | null>(null)
+
 /** 跳转关联智能体详情（T-M3-01）：任务绑定了智能体时头部 chip 可点击 */
 function openAgent(agentId: string) {
   router.push({ name: 'agent-detail', params: { id: agentId } })
@@ -411,6 +438,16 @@ function openBranchTask(id: string) {
   router.push({ name: 'task-detail', params: { id } })
 }
 
+/** 拉取预算快照（T-M2-07）：失败静默，不阻断主详情渲染 */
+async function reloadBudget() {
+  if (!taskId.value) return
+  try {
+    budget.value = await taskApi.budget(taskId.value)
+  } catch {
+    budget.value = null
+  }
+}
+
 /** 拉取详情（SSE 之外的兜底路径，也是首屏数据来源） */
 async function reload(silent = false) {
   if (!taskId.value) return
@@ -425,6 +462,8 @@ async function reload(silent = false) {
   } finally {
     if (!silent) loading.value = false
   }
+  // 详情与预算并行刷新：预算随步进变化，需与状态保持同步
+  await reloadBudget()
 }
 
 /**
@@ -715,6 +754,17 @@ onBeforeUnmount(disconnect)
 .page-head h1 { margin: 4px 0; font-size: 20px; }
 .page-head .sub { margin: 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--ink-3); }
 .acts { display: flex; gap: 8px; }
+/* 执行预算条（T-M2-07） */
+.budget-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 16px;
+  padding: 8px 14px; margin-bottom: 16px; border-radius: 8px;
+  background: var(--fill-1, #f7f8fa); border: 1px solid var(--line-2, #e5e6eb);
+  font-size: 12.5px;
+}
+.budget-label { color: var(--ink-3, #86909c); }
+.budget-item b { font-variant-numeric: tabular-nums; }
+.budget-bar.danger { border-color: rgb(var(--red-3, 251 191 191)); background: rgb(var(--red-1, 255 236 232)); }
+.budget-warn { color: rgb(var(--red-6, 245 63 63)); }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
 /* 重跑 / 分支弹窗（T-M2-11 / T-M2-12） */

@@ -109,7 +109,9 @@ const routes: RouteRecordRaw[] = [
       // 模型管理已从创建中心迁入系统管理，旧路径重定向兼容历史书签与外部链接
       { path: 'system/models', name: 'system-models', component: () => import('@/views/create/ModelView.vue'), meta: { title: '模型管理', module: 'system' } },
       { path: 'create/models', redirect: '/system/models' },
-      { path: 'system/settings', name: 'system-settings', component: () => import('@/views/system/SystemSettingView.vue'), meta: { title: '系统设置', module: 'system' } }
+      { path: 'system/settings', name: 'system-settings', component: () => import('@/views/system/SystemSettingView.vue'), meta: { title: '系统设置', module: 'system' } },
+      // 沙箱运行态（M1）：隔离执行环境的状态、配额与回收运维入口
+      { path: 'system/sandbox', name: 'system-sandbox', component: () => import('@/views/system/SandboxView.vue'), meta: { title: '沙箱运行态', module: 'system' } }
     ]
   },
   { path: '/:pathMatch(.*)*', redirect: '/portal' }

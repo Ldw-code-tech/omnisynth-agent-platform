@@ -124,6 +124,7 @@
               <a-table-column title="操作" :width="150">
                 <template #cell="{ record }">
                   <a-space size="mini">
+                    <a-button type="text" size="mini" @click="openCaseDetail(record)">详情</a-button>
                     <a-button type="text" size="mini" @click="openCaseForm(record)">编辑</a-button>
                     <a-popconfirm content="删除后历史评测结果仍保留用于追溯，确定删除？" @ok="removeCase(record)">
                       <a-button type="text" size="mini" status="danger">删除</a-button>
@@ -306,6 +307,15 @@
             </a-space>
           </div>
 
+          <div class="panel run-panel">
+            <a-space wrap>
+              <a-input v-model="abRunIds.left" size="small" style="width: 200px" placeholder="左运行 Run ID" />
+              <a-input v-model="abRunIds.right" size="small" style="width: 200px" placeholder="右运行 Run ID" />
+              <a-button size="small" :loading="abRunsLoading" @click="compareRuns">按历史运行对比</a-button>
+              <span class="small muted">直接复用两次已完成的运行结果，不重跑、不消耗 Token</span>
+            </a-space>
+          </div>
+
           <div v-if="ab" class="panel ab-result">
             <a-space wrap>
               <a-tag color="arcoblue">左 {{ ab.leftVersion }}：{{ ab.leftPassRate }}%（{{ ab.leftTotal }}）</a-tag>
@@ -392,6 +402,24 @@
           </a-form-item>
         </div>
       </a-form>
+    </a-modal>
+
+    <!-- 用例详情：排查失败用例时查看完整题面与期望输出 -->
+    <a-modal v-model:visible="caseDetailVisible" title="用例详情" :footer="false" width="640px">
+      <a-descriptions v-if="caseDetail" :column="1" size="small" bordered>
+        <a-descriptions-item label="用例名称">{{ caseDetail.name }}</a-descriptions-item>
+        <a-descriptions-item label="绑定智能体">{{ caseDetail.agentName || caseDetail.agentId || '通用' }}</a-descriptions-item>
+        <a-descriptions-item label="分类">{{ caseDetail.category || '-' }}</a-descriptions-item>
+        <a-descriptions-item label="来源">{{ caseDetail.sourceType === 'mcp' ? 'MCP 评估集' : '手工' }}</a-descriptions-item>
+        <a-descriptions-item label="状态">{{ caseDetail.status }}</a-descriptions-item>
+        <a-descriptions-item label="评分方式">{{ caseDetail.scoring }} · 权重 {{ caseDetail.weight }}</a-descriptions-item>
+        <a-descriptions-item label="输入">
+          <pre class="detail-pre">{{ caseDetail.inputText || '-' }}</pre>
+        </a-descriptions-item>
+        <a-descriptions-item label="期望输出">
+          <pre class="detail-pre">{{ caseDetail.expectText || '（待补充）' }}</pre>
+        </a-descriptions-item>
+      </a-descriptions>
     </a-modal>
 
     <!-- MCP 评估集导入 -->
@@ -758,9 +786,48 @@ async function runAb() {
     abLoading.value = false
   }
 }
+
+/* ================= 历史运行对比 / 用例详情 ================= */
+const abRunIds = reactive({ left: '', right: '' })
+const abRunsLoading = ref(false)
+const caseDetail = ref<EvalCase | null>(null)
+const caseDetailVisible = ref(false)
+
+/** 直接复用两次历史运行的评分数据对比，不再重跑，避免重复消耗 Token */
+async function compareRuns() {
+  if (!abRunIds.left.trim() || !abRunIds.right.trim()) {
+    Message.warning('请填写两次运行的 Run ID')
+    return
+  }
+  abRunsLoading.value = true
+  try {
+    ab.value = await evalApi.abRuns({
+      leftRunId: abRunIds.left.trim(),
+      rightRunId: abRunIds.right.trim(),
+      leftVersion: abLeft.value.trim() || undefined,
+      rightVersion: abRight.value.trim() || undefined
+    })
+    Message.success('已按历史运行对比')
+  } catch (error) {
+    Message.error((error as Error).message)
+  } finally {
+    abRunsLoading.value = false
+  }
+}
+
+/** 用例详情：查看完整提示词与期望答案，排查失败用例时使用 */
+async function openCaseDetail(record: EvalCase) {
+  try {
+    caseDetail.value = await evalApi.caseDetail(record.id)
+    caseDetailVisible.value = true
+  } catch (error) {
+    Message.error((error as Error).message)
+  }
+}
 </script>
 
 <style scoped>
+.detail-pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--mono, monospace); font-size: 12.5px; max-height: 220px; overflow: auto; }
 .eval { padding: 4px 0 24px; }
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
 .page-head h1 { font-size: 20px; margin: 0 0 6px; }
