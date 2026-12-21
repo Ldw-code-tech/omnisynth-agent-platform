@@ -33,6 +33,26 @@ class TraceCollectorTest {
         return node;
     }
 
+    /**
+     * 回归：M10 之前执行的历史节点 tokens 列为 NULL。
+     * 实体字段必须是包装类型且允许为空，否则 Hibernate 用基本类型读 NULL 会抛异常，
+     * 导致任务列表接口整体 500（线上已发生过）。
+     */
+    @Test
+    void legacyNodeWithoutTokensIsReadable() {
+        ExecutionNodeEntity node = node();
+        node.setPromptTokens(null);
+        node.setCompletionTokens(null);
+
+        assertNull(node.getPromptTokens());
+        assertNull(node.getCompletionTokens());
+        // 展示侧按 0 降级，不抛 NPE
+        long prompt = node.getPromptTokens() != null ? node.getPromptTokens() : 0L;
+        long completion = node.getCompletionTokens() != null ? node.getCompletionTokens() : 0L;
+        assertEquals(0L, prompt);
+        assertEquals(0L, completion);
+    }
+
     @Test
     void modelCallWritesTokensAndAttribution() {
         ExecutionNodeEntity node = node();
@@ -43,8 +63,8 @@ class TraceCollectorTest {
 
         assertEquals(TraceCollector.TYPE_MODEL, node.getTraceType());
         assertEquals("gpt-4o-mini", node.getTraceTarget());
-        assertEquals(120, node.getPromptTokens());
-        assertEquals(45, node.getCompletionTokens());
+        assertEquals(120L, node.getPromptTokens());
+        assertEquals(45L, node.getCompletionTokens());
         assertEquals("t-1", node.getTraceTenantId());
         assertEquals("u-1", node.getTraceUserId());
         assertEquals("agent-1", node.getTraceAgentId());
@@ -64,7 +84,7 @@ class TraceCollectorTest {
         assertEquals(1530, meta.get("latencyMs").asLong());
         assertEquals("上游超时", meta.get("error").asText());
         assertEquals("trace-2", meta.get("traceId").asText());
-        assertEquals(0, node.getPromptTokens());
+        assertEquals(0L, node.getPromptTokens());
     }
 
     @Test

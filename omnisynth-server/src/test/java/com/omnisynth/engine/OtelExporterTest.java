@@ -56,8 +56,8 @@ class OtelExporterTest {
         node.setNodeId("s1");
         node.setTraceType(TraceCollector.TYPE_MODEL);
         node.setTraceTarget("gpt-4o-mini");
-        node.setPromptTokens(120);
-        node.setCompletionTokens(45);
+        node.setPromptTokens(120L);
+        node.setCompletionTokens(45L);
         node.setTraceTenantId("t-1");
         node.setTraceUserId("u-1");
         node.setStartedAt(LocalDateTime.now().minusSeconds(2));

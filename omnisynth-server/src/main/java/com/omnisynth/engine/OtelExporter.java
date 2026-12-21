@@ -129,8 +129,11 @@ public class OtelExporter {
                 TraceCollector.TYPE_TOOL.equals(node.getTraceType()) ? OP_EXECUTE_TOOL : OP_CHAT);
         if (TraceCollector.TYPE_MODEL.equals(node.getTraceType())) {
             attrs.put("gen_ai.request.model", node.getTraceTarget());
-            attrs.put("gen_ai.usage.input_tokens", node.getPromptTokens());
-            attrs.put("gen_ai.usage.output_tokens", node.getCompletionTokens());
+            // 存量节点 tokens 列为 NULL（M10 之前执行的行），按 0 导出
+            attrs.put("gen_ai.usage.input_tokens",
+                    node.getPromptTokens() != null ? node.getPromptTokens() : 0L);
+            attrs.put("gen_ai.usage.output_tokens",
+                    node.getCompletionTokens() != null ? node.getCompletionTokens() : 0L);
         }
         if (TraceCollector.TYPE_TOOL.equals(node.getTraceType())) {
             attrs.put("gen_ai.tool.name", node.getTraceTarget());

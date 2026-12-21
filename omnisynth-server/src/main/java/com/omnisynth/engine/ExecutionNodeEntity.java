@@ -106,11 +106,14 @@ public class ExecutionNodeEntity {
     @Column(length = 120)
     private String traceTarget;
 
-    /** 输入 tokens（模型调用），非模型调用为 0 */
-    private long promptTokens;
+    /**
+     * 输入 tokens（模型调用），非模型调用为 0。
+     * 使用包装类型 Long：存量节点该列为 NULL，基本类型会在读取时抛异常。
+     */
+    private Long promptTokens;
 
-    /** 输出 tokens（模型调用），非模型调用为 0 */
-    private long completionTokens;
+    /** 输出 tokens（模型调用），非模型调用为 0。同上，兼容存量 NULL 值 */
+    private Long completionTokens;
 
     /** 成本归因维度：租户 */
     @Column(length = 40)

@@ -116,8 +116,9 @@ public class ObserveService {
                     row.getErrorMessage() != null ? row.getErrorMessage() : textOf(meta, "error"),
                     textOf(meta, "traceId"),
                     row.getDurationMs(),
-                    row.getPromptTokens(),
-                    row.getCompletionTokens(),
+                    // 存量节点 tokens 列为 NULL（M10 之前执行的行），按 0 降级展示
+                    row.getPromptTokens() != null ? row.getPromptTokens() : 0L,
+                    row.getCompletionTokens() != null ? row.getCompletionTokens() : 0L,
                     row.getStartedAt() == null ? null : row.getStartedAt().format(TIME_FMT)));
         }
         return steps;
