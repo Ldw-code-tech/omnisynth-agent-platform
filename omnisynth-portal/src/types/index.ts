@@ -508,6 +508,40 @@ export interface DispatchRunResult {
   message: string | null
 }
 
+/* ---------------- 多智能体自主委派（T-M14） ---------------- */
+
+/** 委派台账单条：批次内的一次 agent → agent 派活 */
+export interface DispatchDelegationView {
+  id: string
+  batchNo: number
+  depth: number
+  fromAgentId: string
+  fromAgentName: string
+  toAgentId: string
+  toAgentName: string
+  status: 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED' | string
+  resultText: string | null
+  tokens: number
+  errorMessage: string | null
+}
+
+/** 多智能体运行视图 */
+export interface DispatchRunView {
+  id: string
+  taskId: string
+  projectId: string
+  mode: 'GROUP' | 'SUPERVISOR' | string
+  rootAgentId: string | null
+  rootAgentName: string
+  status: 'RUNNING' | 'SETTLING' | 'DONE' | 'STALLED' | 'CANCELLED' | string
+  batchSeq: number
+  stallCount: number
+  maxDepth: number
+  maxAgents: number
+  summary: string | null
+  delegations: DispatchDelegationView[]
+}
+
 /** 任务载荷 AI 解析请求：自然语言描述 + 可选标题与模型 */
 export interface DispatchParsePayloadRequest {
   text: string

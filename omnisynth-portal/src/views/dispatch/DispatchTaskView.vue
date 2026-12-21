@@ -15,7 +15,7 @@ import { ensureAutoBindings } from '@/utils/dispatchAutoBind'
 import AgentAvatar from '@/components/avatar/AgentAvatar.vue'
 import type {
   DispatchEventView, DispatchMemberView, DispatchProjectAgentView,
-  DispatchSchedulePreviewView, DispatchTaskView
+  DispatchRunView, DispatchSchedulePreviewView, DispatchTaskView
 } from '@/types'
 
 const route = useRoute()
@@ -81,9 +81,30 @@ function eventAgent(actorId: string) {
 }
 function eventLabel(type: string): string {
   const map: Record<string, string> = {
-    COMMENT: '沟通', DELEGATE: '委派', STATE: '流转', ACCEPT: '验收', RUN: '执行', CREATE: '创建'
+    COMMENT: '沟通', DELEGATE: '委派', STATE: '流转', ACCEPT: '验收', RUN: '执行', CREATE: '创建',
+    DELEGATE_DONE: '委派完成', EXECUTION: '运行', STALL: '停滞', BLOCK: '阻塞', SETTLE: '汇总'
   }
   return map[type] || type
+}
+
+const runStatusLabels: Record<string, string> = {
+  RUNNING: '运行中', SETTLING: '等待汇总', DONE: '已完成', STALLED: '已停滞', CANCELLED: '已取消'
+}
+function runStatusLabel(status: string): string {
+  return runStatusLabels[status] || status
+}
+function runStatusColor(status: string): string {
+  if (status === 'RUNNING') return 'arcoblue'
+  if (status === 'SETTLING') return 'orange'
+  if (status === 'DONE') return 'green'
+  if (status === 'STALLED') return 'gold'
+  return 'gray'
+}
+function delegationColor(status: string): string {
+  if (status === 'DONE') return 'green'
+  if (status === 'RUNNING') return 'arcoblue'
+  if (status === 'FAILED') return 'red'
+  return 'gray'
 }
 function statusColor(status: string): string {
   if (status === 'done') return 'green'
@@ -256,6 +277,103 @@ function openBinding() {
   })
 }
 
+/* ---------------- T-M14 多智能体自主委派 ---------------- */
+
+const run = ref<DispatchRunView | null>(null)
+const runBusy = ref(false)
+const runForm = reactive({ mode: 'GROUP' as 'GROUP' | 'SUPERVISOR' })
+let runTimer: ReturnType<typeof setInterval> | null = null
+
+/** 运行未终态时 3 秒轮询一次，终态自动停表，避免空转 */
+function syncRunPolling(status?: string) {
+  const alive = Boolean(status) && ['RUNNING', 'SETTLING'].includes(status as string)
+  if (alive && !runTimer) {
+    runTimer = setInterval(() => { void refreshRun() }, 3000)
+  } else if (!alive && runTimer) {
+    clearInterval(runTimer)
+    runTimer = null
+  }
+}
+
+async function refreshRun() {
+  const id = run.value?.id
+  if (!id) return
+  try {
+    run.value = await dispatchApi.getRun(id)
+    syncRunPolling(run.value?.status)
+  } catch {
+    // 短暂失败时保持上次快照，下一轮继续尝试
+  }
+}
+
+/**
+ * 页面进入时定位最近一次运行：从任务事件里找 runId（启动 / 委派 / 停滞事件都带），
+ * 找到后拉详情并恢复轮询；没有运行记录时保持「未运行」，不额外增加后端查询接口。
+ */
+async function discoverRun() {
+  if (run.value) return
+  const latest = findRunIdInEvents()
+  if (latest) await loadRunById(latest)
+}
+
+function findRunIdInEvents(): string | null {
+  for (let i = events.value.length - 1; i >= 0; i--) {
+    const evidence = events.value[i]?.evidenceJson
+    const matched = evidence ? /"runId"\s*:\s*"([^"]+)"/.exec(evidence) : null
+    if (matched?.[1]) return matched[1]
+  }
+  return null
+}
+
+async function loadRunById(id: string) {
+  try {
+    run.value = await dispatchApi.getRun(id)
+    syncRunPolling(run.value?.status)
+  } catch {
+    // 运行已过期或被清理时按未运行处理
+  }
+}
+
+async function startRun() {
+  runBusy.value = true
+  try {
+    run.value = await dispatchApi.runGroup(taskId.value, { mode: runForm.mode })
+    syncRunPolling(run.value?.status)
+    Message.success(`多智能体运行已启动：${runStatusLabel(run.value.status)}`)
+    await refreshTask()
+  } catch (error) {
+    Message.error(`启动失败：${errorText(error)}`)
+  } finally { runBusy.value = false }
+}
+
+async function cancelRun() {
+  if (!run.value) return
+  runBusy.value = true
+  try {
+    run.value = await dispatchApi.cancelRun(run.value.id)
+    syncRunPolling(run.value.status)
+    Message.info('运行已取消')
+  } catch (error) {
+    Message.error(`取消失败：${errorText(error)}`)
+  } finally { runBusy.value = false }
+}
+
+async function resumeRun() {
+  if (!run.value) return
+  runBusy.value = true
+  try {
+    run.value = await dispatchApi.resumeRun(run.value.id)
+    syncRunPolling(run.value.status)
+    Message.success('运行已恢复')
+  } catch (error) {
+    Message.error(`恢复失败：${errorText(error)}`)
+  } finally { runBusy.value = false }
+}
+
+onBeforeUnmount(() => {
+  if (runTimer) { clearInterval(runTimer); runTimer = null }
+})
+
 /* ---------------- T-M7-09 定时调度 ---------------- */
 
 /** 调度配置表单：默认每天 9 点，切到间隔/一次性时按需隐藏无关字段 */
@@ -361,7 +479,11 @@ function openExecution() {
   router.push({ name: 'task-detail', params: { id: executionId } })
 }
 
-onMounted(loadAll)
+onMounted(() => {
+  void loadAll()
+  // 进入页面即尝试恢复最近一次多智能体运行的展示，没有运行时静默保持「未运行」
+  void discoverRun()
+})
 onBeforeUnmount(disconnectStream)
 </script>
 
@@ -494,6 +616,48 @@ onBeforeUnmount(disconnectStream)
           </section>
 
           <section class="panel">
+            <div class="section-h">
+              <b>多智能体运行</b>
+              <span class="small">
+                <a-tag v-if="run" size="small" :color="runStatusColor(run.status)">{{ runStatusLabel(run.status) }}</a-tag>
+                <span v-else class="muted">未运行</span>
+              </span>
+            </div>
+            <div class="run-bar">
+              <a-radio-group v-model="runForm.mode" size="small" :disabled="runBusy">
+                <a-radio value="GROUP">群内分工</a-radio>
+                <a-radio value="SUPERVISOR">主控派活</a-radio>
+              </a-radio-group>
+              <a-button type="primary" size="small" :loading="runBusy" ghost @click="startRun">启动协作</a-button>
+              <a-button v-if="run && ['RUNNING','SETTLING'].includes(run.status)" size="small" status="danger" @click="cancelRun">取消</a-button>
+              <a-button v-if="run && run.status === 'STALLED'" size="small" status="success" @click="resumeRun">恢复</a-button>
+            </div>
+            <template v-if="run">
+              <div class="meta-grid run-meta">
+                <div><span class="muted small">根智能体</span><b>{{ run.rootAgentName }}</b></div>
+                <div><span class="muted small">批次 / 上限</span><b>{{ run.batchSeq }} · 深度 {{ run.maxDepth }} · 人数 {{ run.maxAgents }}</b></div>
+                <div><span class="muted small">连续停滞</span><b>{{ run.stallCount }} 轮</b></div>
+              </div>
+              <p v-if="run.summary" class="muted small run-summary">{{ run.summary }}</p>
+              <div v-if="run.delegations.length" class="delegation-list">
+                <div v-for="d in run.delegations" :key="d.id" class="delegation-item">
+                  <div class="dl-head">
+                    <a-tag size="small" color="arcoblue">批次 {{ d.batchNo }}</a-tag>
+                    <b>{{ d.fromAgentName }}</b>
+                    <span class="muted">→</span>
+                    <b>{{ d.toAgentName }}</b>
+                    <a-tag size="small" :color="delegationColor(d.status)">{{ d.status }}</a-tag>
+                    <span class="muted small">深度 {{ d.depth }} · {{ d.tokens }} tokens</span>
+                  </div>
+                  <p v-if="d.resultText" class="dl-result">{{ d.resultText }}</p>
+                  <p v-else-if="d.errorMessage" class="dl-error">{{ d.errorMessage }}</p>
+                </div>
+              </div>
+              <p v-else class="muted small">本次运行还没有委派记录</p>
+            </template>
+          </section>
+
+          <section class="panel">
             <div class="section-h"><b>沟通评论</b><span class="muted small">@ 仅作展示，不触发真实委派</span></div>
             <a-textarea v-model="commentForm.content" placeholder="写下沟通内容，支持 @同事姓名" :auto-size="{ minRows: 3, maxRows: 6 }" />
             <div class="comment-bar">
@@ -565,6 +729,14 @@ onBeforeUnmount(disconnectStream)
 .schedule-form { margin-top: 14px; }
 .schedule-bar { display: flex; gap: 8px; flex-wrap: wrap; }
 .preview-block { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+.run-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.run-meta { margin-top: 12px; }
+.run-summary { margin: 10px 0 0; line-height: 1.6; }
+.delegation-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.delegation-item { padding: 10px; border: 1px solid #eef1f6; border-radius: 10px; background: #fbfcfe; }
+.dl-head { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.dl-result { margin: 6px 0 0; font-size: 12px; color: #4a5568; white-space: pre-wrap; max-height: 120px; overflow: auto; }
+.dl-error { margin: 6px 0 0; font-size: 12px; color: #c0392b; }
 .timeline-panel { position: sticky; top: 12px; max-height: calc(100vh - 40px); overflow: auto; }
 .timeline { display: flex; flex-direction: column; }
 .timeline-item { display: flex; gap: 10px; padding: 10px 0; border-bottom: 1px dashed #eef1f6; }

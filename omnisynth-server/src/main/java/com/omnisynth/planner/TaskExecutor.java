@@ -893,6 +893,10 @@ public class TaskExecutor {
         if (toolName == null || toolName.isBlank()) {
             throw ToolException.fatal("工具步骤缺少 toolName");
         }
+        // 委派工具只在多智能体运行上下文里可用：工作流侧没有 runId，直接确定性失败并给出清晰原因
+        if ("delegate_work".equals(toolName)) {
+            throw ToolException.fatal("委派工具仅在多智能体运行中可用，工作流步骤不支持委派");
+        }
         // MCP 工具（T-M3-01）：工具名形如「服务码.工具名」且不在内置注册表内时，走 MCP 网关调用
         if (toolName.indexOf('.') > 0 && toolRegistry.get(toolName).isEmpty()) {
             return invokeMcp(ctx, step, outputs);

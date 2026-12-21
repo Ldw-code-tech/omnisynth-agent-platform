@@ -18,7 +18,8 @@ import type {
   DispatchAgentOption, DispatchProjectView, DispatchMemberView, DispatchProjectAgentView,
   DispatchTaskView, DispatchEventView, DispatchNodeBindingView, DispatchNodeBindingItem,
   DispatchSaveProjectRequest, DispatchAddAgentRequest, DispatchCreateTaskRequest, DispatchRunResult,
-  DispatchParsePayloadRequest, DispatchPayloadParseResult, DispatchSchedulePreviewView
+  DispatchParsePayloadRequest, DispatchPayloadParseResult, DispatchSchedulePreviewView,
+  DispatchRunView, DispatchDelegationView
 } from '@/types'
 import { ApiError, apiUrl, request, setToken, signedUrl, sseUrl } from './http'
 
@@ -2919,6 +2920,27 @@ export const dispatchApi = {
   },
   runTask(taskId: string) {
     return request<DispatchRunResult>(`/v1/dispatch/tasks/${encodeURIComponent(taskId)}/run`, { method: 'POST' })
+  },
+
+  /* ---------------- T-M14 多智能体自主委派 ---------------- */
+
+  /** 启动多智能体运行：群内自由分工或主控派活 */
+  runGroup(taskId: string, body: { mode?: 'GROUP' | 'SUPERVISOR'; rootAgentId?: string } = {}) {
+    return request<DispatchRunView>(`/v1/dispatch/tasks/${encodeURIComponent(taskId)}/run-group`, {
+      method: 'POST', body
+    })
+  },
+  getRun(runId: string) {
+    return request<DispatchRunView>(`/v1/dispatch/runs/${encodeURIComponent(runId)}`)
+  },
+  listDelegations(runId: string) {
+    return request<DispatchDelegationView[]>(`/v1/dispatch/runs/${encodeURIComponent(runId)}/delegations`)
+  },
+  cancelRun(runId: string) {
+    return request<DispatchRunView>(`/v1/dispatch/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' })
+  },
+  resumeRun(runId: string) {
+    return request<DispatchRunView>(`/v1/dispatch/runs/${encodeURIComponent(runId)}/resume`, { method: 'POST' })
   },
 
   /** DAG 节点级智能体绑定 */

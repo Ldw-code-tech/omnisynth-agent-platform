@@ -28,13 +28,16 @@ public class DispatchController {
     private final DispatchService dispatchService;
     private final DispatchExecutionService executionService;
     private final DispatchEventPublisher eventPublisher;
+    private final DispatchAgentRuntime runtime;
 
     public DispatchController(DispatchService dispatchService,
                               DispatchExecutionService executionService,
-                              DispatchEventPublisher eventPublisher) {
+                              DispatchEventPublisher eventPublisher,
+                              DispatchAgentRuntime runtime) {
         this.dispatchService = dispatchService;
         this.executionService = executionService;
         this.eventPublisher = eventPublisher;
+        this.runtime = runtime;
     }
 
     /** 广场可调度智能体：仅已上线 */
@@ -195,6 +198,38 @@ public class DispatchController {
     @PostMapping("/tasks/{taskId}/run")
     public ApiResult<DispatchDtos.RunResult> run(@PathVariable String taskId) {
         return ApiResult.ok(executionService.run(taskId));
+    }
+
+    /* ---------------- T-M14：多智能体自主委派 ---------------- */
+
+    /** 启动多智能体运行：群内自由分工或主控派活 */
+    @PostMapping("/tasks/{taskId}/run-group")
+    public ApiResult<DispatchDtos.RunView> runGroup(
+            @PathVariable String taskId,
+            @RequestBody(required = false) DispatchDtos.StartRunRequest request) {
+        String mode = request == null ? null : request.mode();
+        String rootAgentId = request == null ? null : request.rootAgentId();
+        DispatchRunEntity run = runtime.start(taskId, mode, rootAgentId);
+        return ApiResult.ok(runtime.run(run.getId()));
+    }
+
+    @GetMapping("/runs/{runId}")
+    public ApiResult<DispatchDtos.RunView> runDetail(@PathVariable String runId) {
+        return ApiResult.ok(runtime.run(runId));
+    }
+    @GetMapping("/runs/{runId}/delegations")
+    public ApiResult<List<DispatchDtos.DelegationView>> delegations(@PathVariable String runId) {
+        return ApiResult.ok(runtime.delegations(runId));
+    }
+
+    @PostMapping("/runs/{runId}/cancel")
+    public ApiResult<DispatchDtos.RunView> cancelRun(@PathVariable String runId) {
+        return ApiResult.ok(runtime.cancel(runId));
+    }
+
+    @PostMapping("/runs/{runId}/resume")
+    public ApiResult<DispatchDtos.RunView> resumeRun(@PathVariable String runId) {
+        return ApiResult.ok(runtime.resume(runId));
     }
 
     /* ---------------- T-M7：定时调度中心 ---------------- */

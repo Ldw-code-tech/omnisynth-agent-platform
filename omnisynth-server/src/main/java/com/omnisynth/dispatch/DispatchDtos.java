@@ -180,4 +180,24 @@ public final class DispatchDtos {
     /** 运行任务返回结果 */
     public record RunResult(String executionId, String status, String message) {
     }
+
+    /* ---------------- 多智能体自主委派（T-M14） ---------------- */
+
+    /** 启动多智能体运行：mode 取 GROUP / SUPERVISOR，rootAgentId 缺省用任务负责人 */
+    public record StartRunRequest(String mode, String rootAgentId) {
+    }
+
+    /** 委派台账单条视图 */
+    public record DelegationView(String id, Integer batchNo, Integer depth,
+                                 String fromAgentId, String fromAgentName,
+                                 String toAgentId, String toAgentName, String status,
+                                 String resultText, Integer tokens, String errorMessage) {
+    }
+
+    /** 多智能体运行视图 */
+    public record RunView(String id, String taskId, String projectId, String mode,
+                          String rootAgentId, String rootAgentName, String status,
+                          Integer batchSeq, Integer stallCount, Integer maxDepth, Integer maxAgents,
+                          String summary, List<DelegationView> delegations) {
+    }
 }
