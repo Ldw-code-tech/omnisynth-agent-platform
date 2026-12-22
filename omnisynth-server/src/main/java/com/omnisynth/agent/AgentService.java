@@ -591,11 +591,6 @@ public class AgentService {
                 entity.getApiKeyRef() != null && !entity.getApiKeyRef().isBlank());
     }
 
-    /** 空值兜底：null 或空白一律取默认值 */
-    private static String defaultIfBlank(String value, String fallback) {
-        return value == null || value.isBlank() ? fallback : value;
-    }
-
     private Set<String> favoriteIds(String owner) {
         Set<String> ids = new HashSet<>();
         favoriteRepository.findByOwner(owner).forEach(f -> ids.add(f.getAgentId()));
