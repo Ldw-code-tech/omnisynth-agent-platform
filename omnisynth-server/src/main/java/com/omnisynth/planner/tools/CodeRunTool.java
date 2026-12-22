@@ -288,7 +288,7 @@ public class CodeRunTool implements BuiltinTool {
 
     private RawResponse httpPostRaw(String url, String body, long timeoutMs) throws ToolException {
         if (url.startsWith("unix://")) {
-            return dockerSendUnix(url, "POST", body.getBytes(StandardCharsets.UTF_8), timeoutMs);
+            return new RawResponse(dockerSendUnix(url, "POST", body.getBytes(StandardCharsets.UTF_8), timeoutMs), false);
         }
         if (url.isBlank() || !url.startsWith("http")) {
             throw ToolException.fatal("Docker 端点不可用，请配置 omnisynth.sandbox.docker-host=tcp://host:2375");
