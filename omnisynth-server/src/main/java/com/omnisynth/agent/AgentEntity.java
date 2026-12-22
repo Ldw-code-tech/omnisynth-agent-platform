@@ -123,6 +123,34 @@ public class AgentEntity {
     @Column(columnDefinition = "TEXT")
     private String versionsSnapshotJson;
 
+    /** 接入方式：NATIVE 平台创建 / LINK 链接接入 / API API 接入 */
+    @Column(length = 16)
+    private String accessMode = "NATIVE";
+
+    /** 链接接入：落地页地址 */
+    @Column(length = 500)
+    private String externalUrl;
+
+    /** API 接入：对端接口地址（OPENAI 协议填 base url，CUSTOM 填完整 URL） */
+    @Column(length = 500)
+    private String apiBaseUrl;
+
+    /** API 协议：OPENAI 走标准 /chat/completions，CUSTOM 走自定义 URL + Header */
+    @Column(length = 16)
+    private String apiProtocol;
+
+    /** API 接入：对端模型名 */
+    @Column(length = 120)
+    private String apiModel;
+
+    /** API 接入：自定义请求头 JSON（不含密钥） */
+    @Column(columnDefinition = "TEXT")
+    private String apiHeadersJson;
+
+    /** API 接入：密钥密文引用（aes: 前缀），绝不落明文 */
+    @Column(length = 1000)
+    private String apiKeyRef;
+
     @Column(length = 40)
     private String tenantId = "t-1";
 

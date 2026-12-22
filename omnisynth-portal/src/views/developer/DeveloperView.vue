@@ -409,9 +409,52 @@
     <!-- 接入智能体 -->
     <a-modal v-model:visible="agentVisible" title="接入智能体" :width="600" :on-before-ok="submitAgent" ok-text="创建草稿" cancel-text="取消">
       <a-form :model="agentForm" layout="vertical">
+        <a-form-item label="接入方式" required>
+          <a-radio-group v-model="agentForm.accessMode" type="button" @change="onAccessModeChange">
+            <a-radio value="NATIVE">平台创建</a-radio>
+            <a-radio value="LINK">链接接入</a-radio>
+            <a-radio value="API">API 接入</a-radio>
+          </a-radio-group>
+          <div class="small muted">{{ ACCESS_MODE_TIP[agentForm.accessMode] }}</div>
+        </a-form-item>
         <a-form-item label="智能体名称" required>
           <a-input v-model="agentForm.name" placeholder="例如：合同条款审查助手" allow-clear />
         </a-form-item>
+        <!-- 链接接入：只需要落地页地址与展示信息 -->
+        <template v-if="agentForm.accessMode === 'LINK'">
+          <a-form-item label="接入链接" required>
+            <a-input v-model="agentForm.externalUrl" placeholder="https://partner.example.com/agent/contract-review" allow-clear />
+            <div class="small muted">用户点击后跳转到该地址使用第三方智能体，平台仅做统一入口与权限管控</div>
+          </a-form-item>
+        </template>
+        <!-- API 接入：配置对端接口契约与密钥 -->
+        <template v-else-if="agentForm.accessMode === 'API'">
+          <a-form-item label="API 协议" required>
+            <a-select v-model="agentForm.apiProtocol" @change="onApiProtocolChange">
+              <a-option value="OPENAI">OpenAI 兼容（/chat/completions）</a-option>
+              <a-option value="CUSTOM">自定义 HTTP 接口</a-option>
+            </a-select>
+            <div class="small muted">{{ agentForm.apiProtocol === 'CUSTOM'
+              ? '填写完整请求地址，可自定义请求头与鉴权方式'
+              : '填写服务根地址（如 https://api.openai.com/v1），平台按标准协议调用' }}</div>
+          </a-form-item>
+          <a-form-item :label="agentForm.apiProtocol === 'CUSTOM' ? '请求地址' : '服务地址（Base URL）'" required>
+            <a-input v-model="agentForm.apiBaseUrl"
+              :placeholder="agentForm.apiProtocol === 'CUSTOM' ? 'https://api.partner.com/v1/agent/invoke' : 'https://api.openai.com/v1'"
+              allow-clear />
+          </a-form-item>
+          <a-form-item label="模型名称">
+            <a-input v-model="agentForm.apiModel" placeholder="例如：gpt-4o-mini（自定义协议可留空）" allow-clear />
+          </a-form-item>
+          <a-form-item label="API 密钥">
+            <a-input-password v-model="agentForm.apiKey" :placeholder="agentKeyPlaceholder" allow-clear />
+            <div class="small muted">密钥加密后存储，保存后不再回显；留空表示不修改，已配置时清空输入框即清除</div>
+          </a-form-item>
+          <a-form-item label="自定义请求头">
+            <a-textarea v-model="agentForm.apiHeaders" :auto-size="{ minRows: 2, maxRows: 4 }"
+              placeholder='{"X-Org-Id": "omnisynth"}（JSON，不含密钥）' />
+          </a-form-item>
+        </template>
         <a-form-item label="业务分类" required>
           <a-select v-model="agentForm.agentType">
             <a-option value="通用智能体">通用智能体（职能类 / 日常辅助）</a-option>
@@ -477,6 +520,38 @@
           <div><span class="muted">模型</span><b class="mono">{{ agentDetail.modelId || '默认路由' }}</b></div>
           <div><span class="muted">工作流</span><b class="mono">{{ agentDetail.workflowId || '未绑定' }}</b></div>
           <div><span class="muted">人工确认</span><b>{{ agentDetail.hitl ? '强制' : '按策略' }}</b></div>
+        </div>
+        <div v-if="agentDetail.accessMode && agentDetail.accessMode !== 'NATIVE'" class="panel mt16">
+          <div class="panel-h">
+            <b>接入方式</b>
+            <span class="chip">{{ agentDetail.accessMode === 'LINK' ? '链接接入' : 'API 接入' }}</span>
+          </div>
+          <div class="panel-b">
+            <div v-if="agentDetail.accessMode === 'LINK'" class="input-row">
+              <span class="muted">接入链接</span>
+              <a :href="agentDetail.externalUrl" target="_blank" rel="noopener" class="mono">{{ agentDetail.externalUrl }}</a>
+            </div>
+            <template v-else>
+              <div class="input-row">
+                <span class="muted">API 协议</span>
+                <b>{{ agentDetail.apiProtocol === 'CUSTOM' ? '自定义 HTTP' : 'OpenAI 兼容' }}</b>
+              </div>
+              <div class="input-row">
+                <span class="muted">接口地址</span>
+                <b class="mono">{{ agentDetail.apiBaseUrl }}</b>
+              </div>
+              <div v-if="agentDetail.apiModel" class="input-row">
+                <span class="muted">模型</span>
+                <b class="mono">{{ agentDetail.apiModel }}</b>
+              </div>
+              <div class="input-row">
+                <span class="muted">密钥</span>
+                <span class="chip" :class="agentDetail.apiKeyConfigured ? 'success' : ''">
+                  {{ agentDetail.apiKeyConfigured ? '已配置（加密存储）' : '未配置' }}
+                </span>
+              </div>
+            </template>
+          </div>
         </div>
         <div class="panel mt16">
           <div class="panel-h"><b>能力清单</b><span class="chip">{{ agentDetail.capabilities.length }} 项</span></div>
@@ -1200,14 +1275,53 @@ const agentForm = ref({
   name: '', domain: '会议全流程智能保障', group: '会议管理', form: '内容生成型' as AgentForm,
   agentType: '通用智能体' as Agent['agentType'],
   owner: user.name || '', priority: 'P1' as Priority, modelId: '', workflowId: '',
-  description: '', hitl: false
+  description: '', hitl: false,
+  // 第三方接入：默认平台创建，切换后按方式校验对应字段
+  accessMode: 'NATIVE' as NonNullable<Agent['accessMode']>,
+  externalUrl: '', apiProtocol: 'OPENAI', apiBaseUrl: '', apiModel: '', apiHeaders: '', apiKey: ''
 })
+
+/** 接入方式说明：让接入人在弹窗里直接看懂三种方式的差别 */
+const ACCESS_MODE_TIP: Record<string, string> = {
+  NATIVE: '在平台内编排提示词、模型与知识库，由平台直接运行',
+  LINK: '仅登记第三方智能体的访问链接，用户点击后跳转使用',
+  API: '通过 HTTP 调用第三方智能体服务，由平台统一鉴权与转发'
+}
+
+/** 已配置密钥时提示「留空不修改」，避免误以为密钥丢失 */
+const agentKeyPlaceholder = '留空表示不修改已配置的密钥'
+
+/** 切换接入方式时清空另一方式的输入，防止提交时携带无关字段 */
+function onAccessModeChange() {
+  const f = agentForm.value
+  if (f.accessMode === 'NATIVE') {
+    f.externalUrl = ''
+    f.apiBaseUrl = ''
+    f.apiModel = ''
+    f.apiHeaders = ''
+    f.apiKey = ''
+  } else if (f.accessMode === 'LINK') {
+    f.apiBaseUrl = ''
+    f.apiModel = ''
+    f.apiHeaders = ''
+    f.apiKey = ''
+  }
+}
+
+/** API 协议切换：自定义协议不强制模型名，OpenAI 协议清空无意义的请求头 */
+function onApiProtocolChange() {
+  if (agentForm.value.apiProtocol === 'OPENAI') {
+    agentForm.value.apiHeaders = ''
+  }
+}
 
 function openAgentCreate() {
   Object.assign(agentForm.value, {
     name: '', domain: '会议全流程智能保障', group: '会议管理', form: '内容生成型',
     agentType: '通用智能体',
-    owner: user.name || '', priority: 'P1', modelId: '', workflowId: '', description: '', hitl: false
+    owner: user.name || '', priority: 'P1', modelId: '', workflowId: '', description: '', hitl: false,
+    accessMode: 'NATIVE', externalUrl: '', apiProtocol: 'OPENAI',
+    apiBaseUrl: '', apiModel: '', apiHeaders: '', apiKey: ''
   })
   agentVisible.value = true
 }
@@ -1216,6 +1330,19 @@ async function submitAgent(): Promise<boolean> {
   const name = agentForm.value.name.trim()
   if (!name) {
     Message.warning('请填写智能体名称')
+    return false
+  }
+  const mode = agentForm.value.accessMode
+  if (mode === 'LINK' && !agentForm.value.externalUrl.trim()) {
+    Message.warning('链接接入需要填写接入链接')
+    return false
+  }
+  if (mode === 'API' && !agentForm.value.apiBaseUrl.trim()) {
+    Message.warning('API 接入需要填写接口地址')
+    return false
+  }
+  if (mode === 'API' && agentForm.value.apiProtocol === 'CUSTOM' && !/^https?:\/\//i.test(agentForm.value.apiBaseUrl.trim())) {
+    Message.warning('自定义协议需填写完整的 http(s) 请求地址')
     return false
   }
   try {
@@ -1230,7 +1357,14 @@ async function submitAgent(): Promise<boolean> {
       description: agentForm.value.description.trim() || '第三方接入智能体',
       hitl: agentForm.value.hitl,
       modelId: agentForm.value.modelId || undefined,
-      workflowId: agentForm.value.workflowId || undefined
+      workflowId: agentForm.value.workflowId || undefined,
+      accessMode: mode,
+      externalUrl: mode === 'LINK' ? agentForm.value.externalUrl.trim() : undefined,
+      apiBaseUrl: mode === 'API' ? agentForm.value.apiBaseUrl.trim() : undefined,
+      apiProtocol: mode === 'API' ? agentForm.value.apiProtocol : undefined,
+      apiModel: mode === 'API' ? (agentForm.value.apiModel.trim() || undefined) : undefined,
+      apiHeaders: mode === 'API' ? (agentForm.value.apiHeaders.trim() || undefined) : undefined,
+      apiKey: mode === 'API' ? (agentForm.value.apiKey || undefined) : undefined
     })
     agentVisible.value = false
     Message.success('智能体已创建为草稿，请提交审核')

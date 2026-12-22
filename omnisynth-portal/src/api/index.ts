@@ -67,6 +67,15 @@ interface BackendAgent {
   knowledgeIds?: string[]
   avatar?: string
   favorite?: boolean
+  /** 接入方式：NATIVE 平台创建 / LINK 链接接入 / API API 接入 */
+  accessMode?: string
+  externalUrl?: string
+  apiBaseUrl?: string
+  apiProtocol?: string
+  apiModel?: string
+  apiHeaders?: string
+  /** 是否已配置密钥；明文永不下发 */
+  apiKeyConfigured?: boolean
 }
 
 interface BackendRole {
@@ -720,7 +729,15 @@ function toAgent(row: BackendAgent): Agent {
     // 智能体头像（系统设置中配置，空时按形态渲染默认图标）
     avatar: row.avatar,
     // 收藏标记透传（后端 AgentView 已返回）
-    favorite: row.favorite
+    favorite: row.favorite,
+    // 第三方接入：接入方式与外部端点配置（密钥只回传是否已配置）
+    accessMode: (row.accessMode as Agent['accessMode']) || 'NATIVE',
+    externalUrl: row.externalUrl,
+    apiBaseUrl: row.apiBaseUrl,
+    apiProtocol: row.apiProtocol,
+    apiModel: row.apiModel,
+    apiHeaders: row.apiHeaders,
+    apiKeyConfigured: row.apiKeyConfigured
   }
 }
 
@@ -730,6 +747,8 @@ function toAgentRequest(payload: Partial<Agent> & {
   modelId?: string
   tools?: string[]
   knowledgeIds?: string[]
+  /** 外部接入密钥明文：不传表示不修改，传空串表示清除 */
+  apiKey?: string
 }) {
   return {
     name: payload.name,
@@ -751,7 +770,15 @@ function toAgentRequest(payload: Partial<Agent> & {
     modelId: payload.modelId,
     tools: payload.tools,
     knowledgeIds: payload.knowledgeIds,
-    avatar: payload.avatar
+    avatar: payload.avatar,
+    // 第三方接入字段：NATIVE 时后端会忽略其余项
+    accessMode: payload.accessMode,
+    externalUrl: payload.externalUrl,
+    apiBaseUrl: payload.apiBaseUrl,
+    apiProtocol: payload.apiProtocol,
+    apiModel: payload.apiModel,
+    apiHeaders: payload.apiHeaders,
+    apiKey: payload.apiKey
   }
 }
 
@@ -1647,7 +1674,7 @@ export const api = {
   },
 
   async createAgent(payload: Partial<Agent> & {
-    prompt?: string; modelId?: string; tools?: string[]; knowledgeIds?: string[]
+    prompt?: string; modelId?: string; tools?: string[]; knowledgeIds?: string[]; apiKey?: string
   }): Promise<Agent> {
     const row = await request<BackendAgent>('/v1/agents', { method: 'POST', body: toAgentRequest(payload) })
     return toAgent(row)

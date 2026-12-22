@@ -45,7 +45,21 @@ public final class AgentDtos {
             List<String> knowledgeIds,
             /** 智能体头像 data URI，空时前端按形态渲染默认图标 */
             String avatar,
-            boolean favorite
+            boolean favorite,
+            /** 接入方式：NATIVE 平台创建 / LINK 链接接入 / API API 接入 */
+            String accessMode,
+            /** 链接接入落地页地址 */
+            String externalUrl,
+            /** API 接入地址 */
+            String apiBaseUrl,
+            /** API 协议：OPENAI / CUSTOM */
+            String apiProtocol,
+            /** API 接入对端模型名 */
+            String apiModel,
+            /** 自定义请求头 JSON（不含密钥） */
+            String apiHeaders,
+            /** 是否已配置 API 密钥；密钥本身永不下发 */
+            boolean apiKeyConfigured
     ) {
     }
 
@@ -72,7 +86,21 @@ public final class AgentDtos {
             List<String> tools,
             List<String> knowledgeIds,
             /** 智能体头像 data URI；null 表示不修改，空串表示清除 */
-            @Size(max = 300000) String avatar
+            @Size(max = 300000) String avatar,
+            /** 接入方式：NATIVE（默认）/ LINK / API */
+            @Size(max = 16) String accessMode,
+            /** 链接接入：落地页地址 */
+            @Size(max = 500) String externalUrl,
+            /** API 接入：接口地址 */
+            @Size(max = 500) String apiBaseUrl,
+            /** API 协议：OPENAI / CUSTOM */
+            @Size(max = 16) String apiProtocol,
+            /** API 接入：对端模型名 */
+            @Size(max = 120) String apiModel,
+            /** API 接入：自定义请求头 JSON（不含密钥） */
+            String apiHeaders,
+            /** API 接入：密钥明文；null 表示不修改，空串表示清除 */
+            @Size(max = 500) String apiKey
     ) {
     }
 

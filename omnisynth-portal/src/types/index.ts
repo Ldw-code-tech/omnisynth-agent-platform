@@ -59,6 +59,20 @@ export interface Agent {
   avatar?: string
   /** 是否已收藏/订阅（后端 AgentView 已返回，回显时需透传） */
   favorite?: boolean
+  /** 接入方式：NATIVE 平台创建 / LINK 链接接入 / API 外部 API 接入 */
+  accessMode?: 'NATIVE' | 'LINK' | 'API'
+  /** 链接接入：落地页地址 */
+  externalUrl?: string
+  /** API 接入：接口地址 */
+  apiBaseUrl?: string
+  /** API 协议：OPENAI 兼容 / CUSTOM 自定义 */
+  apiProtocol?: string
+  /** API 接入：对端模型名 */
+  apiModel?: string
+  /** API 接入：自定义请求头 JSON（不含密钥） */
+  apiHeaders?: string
+  /** API 接入：是否已配置密钥（明文永不下发） */
+  apiKeyConfigured?: boolean
 }
 
 /** 工作流节点类别（PRD 4.2.3.1 七类节点 + 二期知识检索节点） */

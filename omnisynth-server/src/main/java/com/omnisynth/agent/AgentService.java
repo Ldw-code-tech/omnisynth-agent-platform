@@ -42,13 +42,16 @@ public class AgentService {
     private final com.omnisynth.common.TenantScope tenantScope;
     private final com.omnisynth.square.SubscriptionService subscriptionService;
     private final com.omnisynth.eval.RegressionGate regressionGate;
+    /** 外部接入密钥加解密：只落 aes: 密文引用，接口下发时脱敏 */
+    private final com.omnisynth.secret.LocalSecretProvider secretProvider;
 
     public AgentService(AgentRepository agentRepository, AgentFavoriteRepository favoriteRepository,
                         AuditService auditService, ObjectMapper objectMapper,
                         ApprovalService approvalService,
                         com.omnisynth.common.TenantScope tenantScope,
                         com.omnisynth.square.SubscriptionService subscriptionService,
-                        com.omnisynth.eval.RegressionGate regressionGate) {
+                        com.omnisynth.eval.RegressionGate regressionGate,
+                        com.omnisynth.secret.LocalSecretProvider secretProvider) {
         this.agentRepository = agentRepository;
         this.favoriteRepository = favoriteRepository;
         this.auditService = auditService;
@@ -57,6 +60,7 @@ public class AgentService {
         this.tenantScope = tenantScope;
         this.subscriptionService = subscriptionService;
         this.regressionGate = regressionGate;
+        this.secretProvider = secretProvider;
     }
 
     /* ============================================================
@@ -498,7 +502,53 @@ public class AgentService {
         if (request.avatar() != null) {
             entity.setAvatar(request.avatar().isBlank() ? null : request.avatar());
         }
+        applyAccess(entity, request);
         entity.setUpdatedAt(LocalDateTime.now());
+    }
+
+    /**
+     * 接入方式落库：NATIVE 平台创建 / LINK 链接接入 / API API 接入。
+     *
+     * <p>切换接入方式时清空另一种方式的配置，避免残留互相矛盾的字段；
+     * 密钥只存 {@code aes:} 密文引用，{@code null} 表示本次不修改，空串表示清除。</p>
+     */
+    private void applyAccess(AgentEntity entity, AgentDtos.AgentRequest request) {
+        String mode = request.accessMode() == null || request.accessMode().isBlank()
+                ? defaultIfBlank(entity.getAccessMode(), "NATIVE")
+                : request.accessMode().trim().toUpperCase(Locale.ROOT);
+        if (!Set.of("NATIVE", "LINK", "API").contains(mode)) {
+            mode = "NATIVE";
+        }
+        entity.setAccessMode(mode);
+
+        if ("LINK".equals(mode)) {
+            entity.setExternalUrl(request.externalUrl());
+            // 链接接入不使用 API 契约，清空避免脏数据
+            entity.setApiBaseUrl(null);
+            entity.setApiProtocol(null);
+            entity.setApiModel(null);
+            entity.setApiHeadersJson(null);
+            entity.setApiKeyRef(null);
+            return;
+        }
+        if ("API".equals(mode)) {
+            entity.setApiBaseUrl(request.apiBaseUrl());
+            entity.setApiProtocol(defaultIfBlank(request.apiProtocol(), "OPENAI"));
+            entity.setApiModel(request.apiModel());
+            entity.setApiHeadersJson(request.apiHeaders());
+            if (request.apiKey() != null) {
+                String plain = request.apiKey().trim();
+                entity.setApiKeyRef(plain.isEmpty() ? null : secretProvider.encryptRef(plain));
+            }
+            return;
+        }
+        // NATIVE：平台内创建，外部接入字段全部置空
+        entity.setExternalUrl(null);
+        entity.setApiBaseUrl(null);
+        entity.setApiProtocol(null);
+        entity.setApiModel(null);
+        entity.setApiHeadersJson(null);
+        entity.setApiKeyRef(null);
     }
 
     private AgentDtos.AgentView toView(AgentEntity entity, boolean favorite) {
@@ -530,7 +580,20 @@ public class AgentService {
                 readStringList(entity.getToolsJson()),
                 readStringList(entity.getKnowledgeIdsJson()),
                 entity.getAvatar(),
-                favorite);
+                favorite,
+                defaultIfBlank(entity.getAccessMode(), "NATIVE"),
+                entity.getExternalUrl(),
+                entity.getApiBaseUrl(),
+                entity.getApiProtocol(),
+                entity.getApiModel(),
+                entity.getApiHeadersJson(),
+                // 密钥只回传「是否已配置」，明文永不离开后端
+                entity.getApiKeyRef() != null && !entity.getApiKeyRef().isBlank());
+    }
+
+    /** 空值兜底：null 或空白一律取默认值 */
+    private static String defaultIfBlank(String value, String fallback) {
+        return value == null || value.isBlank() ? fallback : value;
     }
 
     private Set<String> favoriteIds(String owner) {
