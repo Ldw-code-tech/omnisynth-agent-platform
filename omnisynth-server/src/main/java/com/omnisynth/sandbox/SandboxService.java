@@ -128,15 +128,17 @@ public class SandboxService {
         // T-M1-02：真实创建运行载体（K8s Job / Docker 容器 / 本地受限目录）
         transition(entity, "CONNECTING", runtime.degraded()
                 ? "沙箱降级为 " + runtime.name() + "：" + runtime.reason()
-                : "正在创建 " + runtime.name() + " 沙箱载体");
-        String launchError = launchRuntime(entity);
+                : "正在创建 " + runtime.name() + " 沙箱载体");        String launchError = launchRuntime(entity);
 
         if (launchError == null) {
             // 载体创建成功：直接进入运行中，前端可立即投递脚本
             transition(entity, "RUNNING", "沙箱载体已就绪：" + entity.getRuntimeEndpoint());
+            // 真实载体已建成就绪，Docker 形态不再视为降级：降级只用于"未拿到真实隔离载体"
+            entity.setDegraded(false);
+            repository.save(entity);
             auditService.success("分配执行沙箱", entity.getId(), "沙箱",
                     "runtime=" + runtime.name() + " · handle=" + entity.getRuntimeHandle());
-            return SandboxDtos.SandboxView.of(entity, entity.isDegraded(), entity.getStatusMessage());
+            return SandboxDtos.SandboxView.of(entity, false, entity.getStatusMessage());
         }
 
         // 载体创建失败：按 PRD 附录 E 降级，绝不静默成功
@@ -474,7 +476,7 @@ public class SandboxService {
         return switch (name) {
             case "K8S" -> "K8s 运行时生效，使用 gVisor("
                     + properties.getSandbox().getRuntimeClass() + ") 隔离";
-            case "DOCKER" -> "Docker 容器沙箱生效（非 K8s 形态，属降级运行）";
+            case "DOCKER" -> "Docker 容器沙箱生效（容器级隔离，非 K8s 集群形态）";
             default -> "K8s 与 Docker 均不可用，降级为本地受限沙箱（仅文件与受限命令）";
         };
     }
