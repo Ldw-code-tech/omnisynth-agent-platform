@@ -11,26 +11,6 @@
       </div>
     </div>
 
-    <!-- 指标卡：MCP 网关与智能体接入规模，全部来自后端 -->
-    <div class="stats">
-      <div class="stat-card">
-        <div class="k">MCP 服务<div class="stat-icon"><icon-apps /></div></div>
-        <div class="v">{{ mcpStats.onlineServices }}<small>/ {{ mcpStats.totalServices }}</small></div>
-      </div>
-      <div class="stat-card">
-        <div class="k">可用工具<div class="stat-icon"><icon-tool /></div></div>
-        <div class="v">{{ mcpStats.totalTools }}<small>个</small></div>
-      </div>
-      <div class="stat-card">
-        <div class="k">智能体<div class="stat-icon"><icon-user-group /></div></div>
-        <div class="v">{{ onlineAgents }}<small>/ {{ agents.length }}</small></div>
-      </div>
-      <div class="stat-card">
-        <div class="k">网关调用<div class="stat-icon"><icon-thunderbolt /></div></div>
-        <div class="v">{{ mcpStats.totalCalls.toLocaleString() }}<small>次</small></div>
-      </div>
-    </div>
-
     <a-tabs v-model:active-key="activeTab" type="rounded" class="dev-tabs">
       <!-- ================= MCP 工具接入 ================= -->
       <a-tab-pane key="mcp" title="MCP 工具接入">
@@ -716,7 +696,6 @@ const agents = ref<Agent[]>([])
 const models = ref<ModelItem[]>([])
 const workflows = ref<Workflow[]>([])
 
-const onlineAgents = computed(() => agents.value.filter(a => a.status === '已上线').length)
 const pendingAgents = computed(() => agents.value.filter(a => a.status === '待审核').length)
 
 const SYSTEMS = ['企业微信', '会议系统', 'OA', '文档系统', 'CRM', '合同系统', '其他']
@@ -1428,13 +1407,6 @@ function prettyJson(value: unknown): string {
 
 <style scoped>
 .developer { max-width: 1440px; }
-.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
-.stat-card { background: var(--panel-bg); border: 1px solid var(--line-2); border-radius: 12px; padding: 16px; }
-.stat-card .k { display: flex; align-items: center; justify-content: space-between; color: var(--ink-3); font-size: 12.5px; }
-.stat-card .v { font-size: 26px; font-weight: 700; margin: 6px 0 4px; }
-.stat-card .v small { font-size: 13px; color: var(--ink-3); margin-left: 2px; }
-.stat-card .d { font-size: 11.5px; color: var(--ink-3); }
-.stat-icon { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; background: var(--brand-bg); color: var(--brand); }
 .panel { background: var(--panel-bg); border: 1px solid var(--line-2); border-radius: 12px; overflow: hidden; }
 .panel-h { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--line-2); }
 .panel-h b { font-size: 14px; }
@@ -1497,7 +1469,6 @@ function prettyJson(value: unknown): string {
 .input-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; flex-wrap: wrap; }
 .agent-card { margin: 0; padding: 12px; background: var(--fill-1); border-radius: 8px; font-size: 11.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; }
 @media (max-width: 1100px) {
-  .stats { grid-template-columns: repeat(2, 1fr); }
   .guide-grid { grid-template-columns: 1fr; }
   .form-grid { grid-template-columns: 1fr; }
 }

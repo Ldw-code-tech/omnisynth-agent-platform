@@ -33,26 +33,6 @@
       </div>
     </div>
 
-    <!-- 核心指标卡：智能体/工作流/MCP 上线进度与高风险人工确认率 -->
-    <div class="stats">
-      <div class="stat-card">
-        <div class="k">已上线智能体<div class="stat-icon"><icon-robot /></div></div>
-        <div class="v">{{ metrics.agentsOnline }}<small>/ {{ metrics.agentsTotal }}</small></div>
-      </div>
-      <div class="stat-card">
-        <div class="k">已发布工作流<div class="stat-icon"><icon-branch /></div></div>
-        <div class="v">{{ metrics.workflowsOnline }}<small>/ {{ metrics.workflowsTotal }}</small></div>
-      </div>
-      <div class="stat-card">
-        <div class="k">MCP 服务<div class="stat-icon"><icon-link /></div></div>
-        <div class="v">{{ metrics.mcpOnline }}<small>/ {{ metrics.mcpTotal }}</small></div>
-      </div>
-      <div class="stat-card">
-        <div class="k">待我确认<div class="stat-icon"><icon-safe /></div></div>
-        <div class="v">{{ metrics.pendingHitl }}<small>项</small></div>
-      </div>
-    </div>
-
     <div class="home-grid">
       <!-- 待办聚合：HITL 取前 3 条、审批取前 2 条，统一跳转我的工作 -->
       <div class="panel">
@@ -173,13 +153,6 @@ const metrics = ref<PlatformMetrics>({
   avgDurationMs: 0,
   p95DurationMs: 0,
   activeUsers: 0,
-  agentsOnline: 0,
-  agentsTotal: 0,
-  workflowsOnline: 0,
-  workflowsTotal: 0,
-  mcpOnline: 0,
-  mcpTotal: 0,
-  pendingHitl: 0,
   openRisks: 0
 })
 

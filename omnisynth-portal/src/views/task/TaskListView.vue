@@ -15,26 +15,6 @@
       </div>
     </div>
 
-    <!-- 概览指标：全部由任务列表实时计算，避免手写常量 -->
-    <div class="stats">
-      <div class="stat-card">
-        <div class="k">任务总数<div class="stat-icon"><icon-command /></div></div>
-        <div class="v">{{ tasks.length }}<small>个</small></div>
-      </div>
-      <div class="stat-card">
-        <div class="k">执行中<div class="stat-icon"><icon-thunderbolt /></div></div>
-        <div class="v">{{ runningCount }}<small>个</small></div>
-      </div>
-      <div class="stat-card">
-        <div class="k">待确认<div class="stat-icon"><icon-clock-circle /></div></div>
-        <div class="v">{{ waitingCount }}<small>个</small></div>
-      </div>
-      <div class="stat-card">
-        <div class="k">已完成<div class="stat-icon"><icon-check-circle /></div></div>
-        <div class="v">{{ successCount }}<small>个</small></div>
-      </div>
-    </div>
-
     <div class="panel">
       <div class="panel-head">
         <b>任务列表</b>
@@ -212,7 +192,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Message, Modal } from '@arco-design/web-vue'
-import { IconRefresh, IconPlus, IconCommand, IconThunderbolt, IconClockCircle, IconCheckCircle } from '@arco-design/web-vue/es/icon'
+import { IconRefresh, IconPlus } from '@arco-design/web-vue/es/icon'
 import { api, taskApi } from '@/api'
 import type { TaskView } from '@/api'
 import type { Agent } from '@/types'
@@ -314,11 +294,6 @@ const outputFormatOptions = [
   { value: 'json', label: 'JSON（.json）' },
   { value: 'html', label: 'HTML（.html）' }
 ]
-
-const runningCount = computed(() => tasks.value.filter(t => t.status === 'RUNNING').length)
-const waitingCount = computed(() =>
-  tasks.value.filter(t => t.status === 'WAITING_HITL' || t.planStatus === 'DRAFT').length)
-const successCount = computed(() => tasks.value.filter(t => t.status === 'SUCCESS').length)
 
 /** 同一任务目标的一次执行记录 */
 interface TaskRun extends TaskView {
