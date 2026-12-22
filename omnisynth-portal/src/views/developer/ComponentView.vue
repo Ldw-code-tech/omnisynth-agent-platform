@@ -87,29 +87,16 @@
       </div>
       <div v-else class="comp-grid">
         <div v-for="s in skillCards" :key="s.componentId" class="panel comp-card">
-          <div class="row between">
-            <div class="row gap6 wrap">
-              <span class="chip" :class="categoryClass(s.category)">{{ s.category }}</span>
-              <span class="chip cyan kind-chip">{{ runtimeText(s.runtime) }}</span>
-            </div>
-            <span class="chip" :class="statusClass(s.status)"><span class="dot"></span>{{ s.status }}</span>
-          </div>
-          <div class="comp-name">
-            {{ s.name }}
+          <div class="comp-title">
+            <b class="comp-name">{{ s.name }}</b>
             <span class="mono small muted">{{ s.version }}</span>
             <span class="chip primary skill-chip">@{{ s.alias }}</span>
+            <span class="chip" :class="statusClass(s.status)"><span class="dot"></span>{{ s.status }}</span>
           </div>
           <p class="comp-desc">{{ s.description }}</p>
           <div v-if="s.triggers.length" class="skill-triggers">
             <span class="small muted">触发</span>
             <span v-for="t in s.triggers.slice(0, 3)" :key="t" class="chip">{{ t }}</span>
-          </div>
-          <div class="dep-row">
-            <span class="small muted">契约</span>
-            <span class="small">入参 {{ s.inputCount }} · 出参 {{ s.outputCount }}</span>
-            <span v-if="s.skillDependencies.length" class="small muted" style="margin-left: auto">
-              依赖 {{ s.skillDependencies.join('、') }}
-            </span>
           </div>
           <div class="comp-foot">
             <span>调用 <b class="mono">{{ s.calls.toLocaleString() }}</b></span>
