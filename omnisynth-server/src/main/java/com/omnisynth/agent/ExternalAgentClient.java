@@ -151,7 +151,12 @@ public class ExternalAgentClient {
                 if (history != null) {
                     messages.addAll(history);
                 }
-                messages.add(Map.of("role", "user", "content", question));
+                // 调用方传入的历史已包含本轮提问（用户消息先落库再转发），避免重复追加
+                boolean hasCurrent = !messages.isEmpty()
+                        && messages.get(messages.size() - 1).get("content").equals(question);
+                if (!hasCurrent) {
+                    messages.add(Map.of("role", "user", "content", question));
+                }
                 payload.put("messages", messages);
                 if (agent.getApiModel() != null && !agent.getApiModel().isBlank()) {
                     payload.put("model", agent.getApiModel().trim());

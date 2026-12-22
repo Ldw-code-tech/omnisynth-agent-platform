@@ -466,15 +466,17 @@ public class ChatService {
             // 外部智能体：转发第三方后按片段推送，前端交互与本地模型保持一致
             AgentEntity external = externalAgentOf(updated);
             if (external != null) {
-                String content = forwardExternal(sender, updated, external, question);
-                ChatMessageEntity assistant = appendMessage(updated.getId(), "assistant", content, 0, 0);
+                com.omnisynth.agent.ExternalAgentClient.Forwarded forwarded =
+                        forwardExternal(sender, updated, external, question);
+                ChatMessageEntity assistant = appendMessage(updated.getId(), "assistant",
+                        forwarded.content(), 0, forwarded.latencyMs());
                 captureMemory(updated, question);
                 Map<String, Object> extDone = new LinkedHashMap<>();
                 extDone.put("sessionId", updated.getId());
                 extDone.put("messageId", assistant.getId());
                 extDone.put("userMessageId", userMessage.getId());
                 extDone.put("tokens", 0);
-                extDone.put("latencyMs", assistant.getLatencyMs());
+                extDone.put("latencyMs", forwarded.latencyMs());
                 extDone.put("model", external.getName());
                 extDone.put("fallback", false);
                 extDone.put("sources", List.of());
@@ -806,10 +808,10 @@ public class ChatService {
     /**
      * 流式转发外部智能体：按 24 字符切片推送 delta，前端呈现与本地模型一致。
      *
-     * @return 第三方返回的完整正文，供调用方落库
+     * @return 第三方返回结果（正文与耗时），供调用方落库与回显
      */
-    private String forwardExternal(StreamSender sender, ChatSessionEntity session,
-                                   AgentEntity agent, String question) {
+    private com.omnisynth.agent.ExternalAgentClient.Forwarded forwardExternal(
+            StreamSender sender, ChatSessionEntity session, AgentEntity agent, String question) {
         com.omnisynth.agent.ExternalAgentClient.Forwarded forwarded =
                 externalAgentClient.forward(agent, question, historyOf(session.getId(), 10));
         sender.emit("external", Map.of("agentName", agent.getName(),
@@ -819,7 +821,7 @@ public class ChatService {
         for (int i = 0; i < content.length(); i += step) {
             sender.emit("delta", Map.of("text", content.substring(i, Math.min(content.length(), i + step))));
         }
-        return content;
+        return forwarded;
     }
 
     private ChatDtos.SessionView toView(ChatSessionEntity entity) {
