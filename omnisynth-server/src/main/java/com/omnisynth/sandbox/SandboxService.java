@@ -36,6 +36,9 @@ public class SandboxService {
     /** 非终态集合：排队 / 连接 / 运行 */
     private static final List<String> ACTIVE = List.of("QUEUING", "CONNECTING", "RUNNING");
 
+    /** 可重建的异常态集合：僵尸清理与载体创建失败会置 FAILED，但容器已销毁、数据卷仍在 */
+    private static final List<String> RECOVERABLE = List.of("QUEUING", "CONNECTING", "RUNNING", "FAILED");
+
     private final SandboxRepository repository;
     private final TenantScope tenantScope;
     private final OmniProperties properties;
@@ -287,7 +290,9 @@ public class SandboxService {
     @Transactional
     public SandboxDtos.SandboxView recover(String id, java.util.function.Predicate<String> volumeCheck) {
         SandboxEntity entity = require(id);
-        if (entity.terminal()) {
+        // FAILED 虽然不可再流转为其他状态，但它是「载体创建失败」的产物，容器已销毁、数据卷仍在，
+        // 必须允许重建，否则分配失败后只能回收再分配，前端「异常恢复」按钮直接报非法流转。
+        if (!RECOVERABLE.contains(entity.getStatus())) {
             throw BizException.conflict("沙箱已处于终态（" + entity.getStatus() + "），无法重建，请重新分配");
         }
         int maxRecover = properties.getSandbox().getMaxRecover();
@@ -304,15 +309,18 @@ public class SandboxService {
             throw BizException.conflict("数据卷完整性校验不通过，已中止重建并发起告警");
         }
 
-        // 重建：先销毁旧载体（可能已异常但仍有残留），再创建新载体，保留工作空间数据卷
+        // 重建：先销毁旧载体（可能已异常但仍有残留），再创建新载体，保留工作空间数据卷。
+        // 载体创建失败与僵尸清理都会把状态置为 FAILED，而 FAILED 是终态无法再流转，
+        // 所以重建前必须把状态复位为 CONNECTING（重建是在新载体上重新拉起，不是非法流转）。
         launcher.destroy(entity);
         entity.setPodName("sbx-" + entity.getId() + "-r" + (entity.getRecoverCount() + 1));
         entity.setRecoverCount(entity.getRecoverCount() + 1);
         entity.setLastActiveAt(LocalDateTime.now());
+        entity.setStatus("CONNECTING");
+        entity.setStatusMessage("容器异常，正在重建（第 " + entity.getRecoverCount() + " 次）");
+        entity.setUpdatedAt(LocalDateTime.now());
         repository.save(entity);
-        if (!"CONNECTING".equals(entity.getStatus())) {
-            transition(entity, "CONNECTING", "容器异常，正在重建（第 " + entity.getRecoverCount() + " 次）");
-        }
+        eventHub.publish(entity.getId(), "status", SandboxDtos.SandboxView.of(entity, false, null));
         // T-M1-02：重建同样走真实载体创建，失败不再谎报「重建成功」
         String launchError = launchRuntime(entity);
         if (launchError != null) {
