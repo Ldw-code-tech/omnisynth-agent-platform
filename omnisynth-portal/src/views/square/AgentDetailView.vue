@@ -30,19 +30,17 @@
       <!-- 头部：身份信息 + 一键动作 -->
       <div class="page-head">
         <div class="head-left">
-          <div class="row mt8 head-main">
-            <div v-if="agent.avatar" class="agent-logo agent-logo-img">
-              <img :src="agent.avatar" alt="智能体头像" />
-            </div>
-            <div v-else class="agent-logo" :style="iconStyle(agent.form)">
-              <icon-robot :size="26" />
-            </div>
-            <div class="flex1">
-              <div class="row gap8 wrap head-title">
-                <h1>{{ agent.name }}</h1>
-                <span class="chip" :class="statusClass(agent.status)"><span class="dot"></span>{{ agent.status }}</span>
-                <span v-if="agent.hitl" class="chip danger">人工确认</span>
-              </div>
+          <div v-if="agent.avatar" class="agent-logo agent-logo-img">
+            <img :src="agent.avatar" alt="智能体头像" />
+          </div>
+          <div v-else class="agent-logo" :style="iconStyle(agent.form)">
+            <icon-robot :size="26" />
+          </div>
+          <div class="head-info">
+            <h1>{{ agent.name }}</h1>
+            <div class="row gap8 wrap head-chips">
+              <span class="chip" :class="statusClass(agent.status)"><span class="dot"></span>{{ agent.status }}</span>
+              <span v-if="agent.hitl" class="chip danger">人工确认</span>
             </div>
           </div>
         </div>
@@ -511,11 +509,10 @@ onMounted(load)
 
 <style scoped>
 .loading-box { display: flex; align-items: center; justify-content: center; padding: 80px 0; }
-.head-left { flex: 1; min-width: 0; }
-/* 返回按钮改为蓝色实心：灰色文字按钮不够显眼 */
-.head-main { align-items: flex-start; /* 覆盖全局 gap12：用户反馈图标与名称间距过大 */ gap: 6px; }
-/* 标题行显式清零水平内边距：实测存在外部样式叠加 24px，导致图标与名称之间出现额外空隙 */
-.head-main .head-title { padding: 0 !important; margin: 0; }
+.head-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.head-info { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.head-info h1 { font-size: 20px; font-weight: 700; margin: 0; line-height: 1.3; }
+.head-chips { margin: 0; }
 .agent-logo {
   width: 52px; height: 52px; border-radius: 12px; flex: 0 0 52px;
   display: flex; align-items: center; justify-content: center;

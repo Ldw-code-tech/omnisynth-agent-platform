@@ -190,9 +190,8 @@ onMounted(loadPage)
     <header class="page-head">
       <div>
         <h1>多智能体协调</h1>
-        <p class="muted">从广场挑选已上架智能体，按真实流程组建项目小队并分工协作</p>
       </div>
-      <div class="head-actions">
+      <div class="acts">
         <a-button size="small" @click="loadPage"><template #icon><IconRefresh /></template>刷新</a-button>
         <a-button type="primary" @click="resetDraft(); createVisible = true">
           <template #icon><IconPlus /></template>新建调度项目
@@ -329,9 +328,7 @@ onMounted(loadPage)
 
 <style scoped>
 .page { padding: 22px 26px; }
-.page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 18px; }
-.page-head h1 { margin: 0 0 6px; font-size: 22px; }
-.page-head p { margin: 0; font-size: 13px; }
+.page-head h1 { margin: 0; font-size: 20px; }
 .head-actions { display: flex; gap: 8px; }
 .list-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
 .panel { background: #fff; border: 1px solid #e8edf4; border-radius: 12px; padding: 16px; box-shadow: 0 2px 10px rgba(31, 56, 88, .04); }

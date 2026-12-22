@@ -238,9 +238,7 @@ onBeforeUnmount(stopStream)
 
 <style scoped>
 .sandbox-page { max-width: 1280px; }
-.page-head { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 16px; }
-.page-head h1 { font-size: 20px; margin: 0; }
-.page-head .sub { margin: 4px 0 0; color: var(--color-text-3); font-size: 13px; }
+.page-head h1 { margin: 0; }
 .acts { display: flex; gap: 8px; }
 .mb16 { margin-bottom: 16px; }
 .mt16 { margin-top: 16px; }

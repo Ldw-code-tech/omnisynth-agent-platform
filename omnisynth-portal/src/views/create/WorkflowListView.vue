@@ -2,7 +2,7 @@
   <div class="wf-list">
     <div class="page-head">
       <div>
-        <div class="page-title page-title-center">编排中心</div>
+        <div class="page-title">编排中心</div>
       </div>
       <div class="acts">
         <a-button @click="openDrafts">
@@ -118,10 +118,11 @@
       <div class="mt8">未找到匹配的工作流，请调整筛选条件</div>
     </div>
 
-    <!-- 工作流卡片：标题居中放大，下方保留状态、标签与运行指标 -->
+    <!-- 工作流卡片：标题行左对齐（流程图标 + 名称 + 状态），下方保留标签与运行指标 -->
     <div v-else-if="mode === 'flow'" class="wf-grid mt16">
       <div v-for="wf in filtered" :key="wf.id" class="wf-card panel">
         <div class="card-title">
+          <div class="wf-ic"><icon-branch :size="20" /></div>
           <b class="name">{{ wf.name }}</b>
           <span class="chip" :class="statusClass(wf.status)"><span class="dot"></span>{{ wf.status }}</span>
         </div>
@@ -152,7 +153,7 @@
         <div class="card-foot">
           <!-- 列表接口不返回版本链（versions），不再展示版本数，仅展示接口返回的平均耗时 -->
           <span class="small muted">平均耗时 {{ wf.avgCostMs }}ms</span>
-          <div class="row gap6">
+          <div class="row gap6 foot-acts">
             <a-button size="mini" type="primary" @click="editWorkflow(wf)">编辑</a-button>
             <a-button size="mini" :loading="copyingId === wf.id" @click="copyWorkflow(wf)">复制</a-button>
             <a-button size="mini" @click="showRuns(wf)">执行记录</a-button>
@@ -552,33 +553,46 @@ async function removeDraft(id: string) {
 .gen-node { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 8px; background: #fff; border: 1px solid var(--line, #e5e6eb); }
 .gen-node:not(:last-child)::after { content: '→'; margin-left: 6px; color: var(--ink-3); }
 .gen-label { font-size: 12.5px; }
-.wf-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.wf-card { padding: 15px 16px; transition: 0.18s; }
+.wf-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.wf-card { padding: 14px; transition: 0.18s; display: flex; flex-direction: column; }
 .wf-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(20, 32, 57, 0.09); border-color: var(--primary-3, #94bfff); }
-/* 卡片标题：只保留名称，放大居中展示 */
+/* 卡片标题：流程图标 + 名称 + 状态，左对齐 */
 .card-title {
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
-  text-align: center; padding: 6px 0 14px; border-bottom: 1px solid var(--line-2); margin-bottom: 12px;
+  display: flex; align-items: center; gap: 10px;
+  text-align: left; padding-bottom: 10px; border-bottom: 1px solid var(--line-2); margin-bottom: 10px;
 }
-.name { font-size: 19px; font-weight: 700; letter-spacing: 0.3px; }
-.tags { display: flex; gap: 5px; flex-wrap: wrap; justify-content: center; }
+.wf-ic {
+  width: 38px; height: 38px; border-radius: 10px; flex: 0 0 38px;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--brand-bg, #f2f7ff); color: var(--brand, #165dff);
+}
+.card-title .name { font-size: 14px; font-weight: 700; letter-spacing: 0.2px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-title .chip { flex: none; }
+.tags { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-start; }
 .wf-metrics {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px; margin-top: 12px; padding: 10px 12px;
+  gap: 8px; margin-top: 10px; padding: 10px 12px;
   background: var(--fill-1); border-radius: 8px;
 }
 .metric { display: flex; flex-direction: column; align-items: center; gap: 5px; }
-.metric span { font-size: 12px; color: var(--ink-3); }
-.metric b { font-size: 19px; font-weight: 700; color: var(--ink-1); }
+.metric span { font-size: 11.5px; color: var(--ink-3); }
+.metric b { font-size: 15px; font-weight: 700; color: var(--ink-1); }
 .card-foot {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  margin-top: 11px; padding-top: 10px; border-top: 1px solid var(--line-2);
+  display: flex; align-items: center; justify-content: flex-start; gap: 8px;
+  margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line-2);
 }
+.foot-acts { margin-left: auto; justify-content: flex-end; }
 .filter-panel { margin-top: 16px; }
 .filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 14px; }
 .draft-tip { line-height: 1.6; padding-bottom: 10px; border-bottom: 1px solid var(--line-2); }
 .draft-item { padding: 12px 0; border-bottom: 1px dashed var(--line-2); }
-@media (max-width: 1200px) {
+@media (max-width: 1500px) {
+  .wf-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 1100px) {
+  .wf-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
   .wf-grid { grid-template-columns: 1fr; }
 }
 </style>

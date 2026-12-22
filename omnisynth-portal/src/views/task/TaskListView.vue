@@ -562,10 +562,7 @@ onBeforeUnmount(() => window.clearTimeout(recommendTimer))
 </script>
 
 <style scoped>
-.page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 16px; }
-.page-head h1 { margin: 4px 0; font-size: 22px; }
 .page-head .sub { margin: 0; color: var(--ink-3); font-size: 13px; max-width: 720px; }
-.acts { display: flex; gap: 8px; }
 
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
 .stat-card { background: #fff; border: 1px solid #e8edf4; border-radius: 12px; padding: 14px 16px; box-shadow: 0 2px 10px rgba(31, 56, 88, .04); }

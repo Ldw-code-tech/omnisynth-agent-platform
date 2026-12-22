@@ -68,6 +68,7 @@
     <div v-else-if="viewMode === 'card'" class="cards mt16">
       <div v-for="a in paged" :key="a.id" class="agent-card panel">
         <div class="card-title">
+          <div class="agent-ic"><icon-robot :size="20" /></div>
           <b class="name">{{ a.name }}</b>
           <span class="chip" :class="statusClass(a.status)"><span class="dot"></span>{{ a.status }}</span>
         </div>
@@ -81,15 +82,17 @@
         <div class="card-foot">
           <span>调用 <b class="mono">{{ a.calls.toLocaleString() }}</b></span>
           <span>更新 {{ a.updatedAt }}</span>
-          <a-link @click="openWorkbench(a.id)">打开工作台</a-link>
-          <a-link @click="viewDetail(a.id)">查看详情</a-link>
-          <a-popconfirm
-            v-if="canDelete(a)"
-            content="确认删除该智能体？删除后不可恢复"
-            @ok="removeAgent(a)"
-          >
-            <a-link status="danger">删除</a-link>
-          </a-popconfirm>
+          <span class="foot-acts">
+            <a-link @click="openWorkbench(a.id)">打开工作台</a-link>
+            <a-link @click="viewDetail(a.id)">查看详情</a-link>
+            <a-popconfirm
+              v-if="canDelete(a)"
+              content="确认删除该智能体？删除后不可恢复"
+              @ok="removeAgent(a)"
+            >
+              <a-link status="danger">删除</a-link>
+            </a-popconfirm>
+          </span>
         </div>
       </div>
     </div>
@@ -587,21 +590,28 @@ onMounted(async () => {
 
 <style scoped>
 .filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 14px; }
-.cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.agent-card { padding: 15px 16px; transition: 0.18s; }
+.cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.agent-card { padding: 14px; transition: 0.18s; display: flex; flex-direction: column; }
 .agent-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(20, 32, 57, 0.09); border-color: var(--primary-3, #94bfff); }
-/* 卡片标题：只保留名称，放大居中展示 */
+/* 卡片标题：头像 + 名称 + 状态，左对齐 */
 .card-title {
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
-  text-align: center; padding: 18px 0 16px; border-bottom: 1px solid var(--line-2); margin-bottom: 12px;
+  display: flex; align-items: center; gap: 10px;
+  text-align: left; padding-bottom: 10px; border-bottom: 1px solid var(--line-2); margin-bottom: 10px;
 }
-.name { font-size: 21px; font-weight: 700; letter-spacing: 0.3px; }
-.tags { display: flex; gap: 5px; flex-wrap: wrap; justify-content: center; }
+.agent-ic {
+  width: 38px; height: 38px; border-radius: 10px; flex: 0 0 38px;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--brand-bg, #f2f7ff); color: var(--brand, #165dff);
+}
+.card-title .name { font-size: 14px; font-weight: 700; letter-spacing: 0.2px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-title .chip { flex: none; }
+.tags { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-start; }
 .card-foot {
-  display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 11px; padding-top: 10px;
+  display: flex; align-items: center; justify-content: flex-start; gap: 10px; margin-top: auto; padding-top: 10px;
   border-top: 1px solid var(--line-2); font-size: 11px; color: var(--ink-3); flex-wrap: wrap;
 }
 .card-foot b { color: var(--ink-1); font-size: 11.5px; }
+.card-foot .foot-acts { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .pager { display: flex; justify-content: flex-end; margin-top: 14px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
 /* 对话创建 */
@@ -635,5 +645,7 @@ onMounted(async () => {
 .draft-grid > div { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
 .draft-grid .muted { font-size: 11px; }
 .draft-desc { margin: 8px 0 10px; font-size: 12px; color: var(--ink-2); line-height: 1.6; }
-@media (max-width: 1200px) { .cards { grid-template-columns: 1fr; } }
+@media (max-width: 1500px) { .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 1100px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .cards { grid-template-columns: 1fr; } }
 </style>

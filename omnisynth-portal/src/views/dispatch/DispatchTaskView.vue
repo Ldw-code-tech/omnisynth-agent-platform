@@ -492,12 +492,12 @@ onBeforeUnmount(disconnectStream)
     <header class="page-head">
       <div>
         <h1>{{ task?.title || '任务详情' }}</h1>
-        <p class="muted">
+        <p class="sub">
           <a-tag size="small" :color="statusColor(task?.status || '')">{{ task?.status || '-' }}</a-tag>
           <span class="small"> {{ task?.mode }} · {{ task?.assigneeType }} · {{ task?.assigneeName || task?.assigneeId }}</span>
         </p>
       </div>
-      <div class="head-actions">
+      <div class="acts">
         <a-button size="small" @click="router.push(`/dispatch/${projectId}`)"><template #icon><IconArrowLeft /></template>返回项目台</a-button>
         <span class="stream-hint small" :class="{ alive: streamAlive }">{{ streamAlive ? '事件流已连接' : '事件流未连接' }}</span>
         <a-button size="small" @click="loadAll"><template #icon><IconRefresh /></template>刷新</a-button>
@@ -708,10 +708,7 @@ onBeforeUnmount(disconnectStream)
 
 <style scoped>
 .page { padding: 20px 26px; background: #f7f9fc; min-height: 100%; }
-.page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 16px; }
-.page-head h1 { margin: 4px 0; font-size: 22px; }
-.page-head p { margin: 0; }
-.head-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.page-head h1 { margin: 0; font-size: 20px; }
 .stream-hint { color: #9aa4b2; }
 .stream-hint.alive { color: #52a838; }
 .panel { background: #fff; border: 1px solid #e8edf4; border-radius: 12px; padding: 16px; box-shadow: 0 2px 10px rgba(31,56,88,.04); margin-bottom: 16px; }

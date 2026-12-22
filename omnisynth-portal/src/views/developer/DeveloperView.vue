@@ -1428,10 +1428,6 @@ function prettyJson(value: unknown): string {
 
 <style scoped>
 .developer { max-width: 1440px; }
-.page-head { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 16px; }
-.page-head h1 { font-size: 22px; margin: 0 0 4px; }
-.sub { margin: 0; color: var(--ink-3); font-size: 12.5px; }
-.acts { display: flex; gap: 8px; }
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
 .stat-card { background: var(--panel-bg); border: 1px solid var(--line-2); border-radius: 12px; padding: 16px; }
 .stat-card .k { display: flex; align-items: center; justify-content: space-between; color: var(--ink-3); font-size: 12.5px; }

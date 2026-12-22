@@ -125,9 +125,10 @@
                 <span class="chip">{{ s.items.length }} 个资产</span>
                 <span class="chip">已安装 {{ s.installs }}</span>
               </div>
-              <div class="row between mt8 scene-acts">
-                <span class="small muted">{{ s.items.map(i => i.name).join(' · ') }}</span>
+              <div class="row mt8 scene-acts">
+                <span class="small muted scene-items">{{ s.items.map(i => i.name).join(' · ') }}</span>
                 <a-button
+                  class="scene-btn"
                   size="mini"
                   type="primary"
                   :status="s.installed ? 'success' : 'normal'"
@@ -176,15 +177,17 @@
                 <span class="muted">({{ ratingOf(a.id)!.count }})</span>
               </span>
               <span v-else>满意度 <b class="mono">{{ a.satisfaction }}%</b></span>
-              <a-link @click.stop="cloneAgent(a.id)">复制</a-link>
-              <a-popconfirm
-                v-if="canDelete(a)"
-                content="确认删除该智能体？删除后不可恢复"
-                @ok="removeAgent(a)"
-              >
-                <a-link status="danger" @click.stop>删除</a-link>
-              </a-popconfirm>
-              <a-link>详情 →</a-link>
+              <span class="foot-acts">
+                <a-link @click.stop="cloneAgent(a.id)">复制</a-link>
+                <a-popconfirm
+                  v-if="canDelete(a)"
+                  content="确认删除该智能体？删除后不可恢复"
+                  @ok="removeAgent(a)"
+                >
+                  <a-link status="danger" @click.stop>删除</a-link>
+                </a-popconfirm>
+                <a-link>详情 →</a-link>
+              </span>
             </div>
           </div>
         </div>
@@ -238,8 +241,10 @@
               <span>运行 <b class="mono">{{ w.runs.toLocaleString() }}</b></span>
               <span>成功率 <b class="mono">{{ w.successRate }}%</b></span>
               <span>耗时 <b class="mono">{{ w.avgCostMs }}ms</b></span>
-              <a-link @click.stop="cloneWorkflow(w.id)">复制</a-link>
-              <a-link>发起 / 详情 →</a-link>
+              <span class="foot-acts">
+                <a-link @click.stop="cloneWorkflow(w.id)">复制</a-link>
+                <a-link>发起 / 详情 →</a-link>
+              </span>
             </div>
           </div>
         </div>
@@ -623,7 +628,7 @@ onMounted(async () => {
 
 <style scoped>
 /* 上部分：分类目录与榜单排行并排；下部分：搜索与信息展示独占整行 */
-.square-top { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 16px; align-items: stretch; }
+.square-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: stretch; }
 .square-bottom { margin-top: 16px; }
 .cat-panel { align-self: start; }
 .tree { padding: 8px; }
@@ -641,23 +646,25 @@ onMounted(async () => {
 .tree-group:hover { background: var(--fill-1); }
 .tree-group.active { color: var(--brand); background: var(--brand-bg); }
 .filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 14px; }
-.cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.agent-card { padding: 15px 16px; cursor: pointer; transition: 0.18s; }
+.cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.agent-card { padding: 14px 14px; cursor: pointer; transition: 0.18s; display: flex; flex-direction: column; }
 .agent-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(20,32,57,.09); border-color: var(--primary-3, #94bfff); }
-/* 卡片标题区：图标 + 名称 + 状态居中放大，卡片不再展示简介 */
+/* 卡片标题区：头像 + 名称 + 状态左对齐，卡片不再展示简介 */
 .card-title {
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
-  text-align: center; padding: 14px 0 14px; border-bottom: 1px solid var(--line-2); margin-bottom: 12px;
+  display: flex; align-items: center; gap: 10px;
+  text-align: left; padding-bottom: 10px; border-bottom: 1px solid var(--line-2); margin-bottom: 10px;
 }
-.agent-ic { width: 46px; height: 46px; border-radius: 12px; display: flex; align-items: center; justify-content: center; flex: 0 0 46px; }
+.agent-ic { width: 38px; height: 38px; border-radius: 10px; display: flex; align-items: center; justify-content: center; flex: 0 0 38px; }
 /* 系统设置中上传的智能体头像 */
 .agent-ic-img { overflow: hidden; }
 .agent-ic-img img { width: 100%; height: 100%; object-fit: cover; }
-.name { font-size: 20px; font-weight: 700; letter-spacing: 0.3px; }
-.tags { display: flex; gap: 5px; flex-wrap: wrap; justify-content: center; }
-.card-foot { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 11px; padding-top: 10px; border-top: 1px solid var(--line-2); font-size: 11px; color: var(--ink-3); flex-wrap: wrap; }
+.card-title .name { font-size: 14px; font-weight: 700; letter-spacing: 0.2px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-title .chip { flex: none; }
+.tags { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-start; }
+.card-foot { display: flex; align-items: center; justify-content: flex-start; gap: 10px; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line-2); font-size: 11px; color: var(--ink-3); flex-wrap: wrap; }
 .card-foot b { color: var(--ink-1); font-size: 11.5px; }
-.card-foot a { margin-left: auto; font-size: 11.5px; }
+.card-foot .foot-acts { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.card-foot a { font-size: 11.5px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 14px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
 
@@ -685,18 +692,27 @@ onMounted(async () => {
   border: 1px solid var(--line-2); border-left: 3px solid var(--scene-color, var(--brand));
   border-radius: 9px; padding: 12px 14px; background: var(--panel-bg);
 }
-/* 场景包标题区：名称与状态居中放大，安装按钮独立居中 */
-.scene-top { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; padding-bottom: 8px; border-bottom: 1px solid var(--line-2); }
-.scene-card .name { font-size: 17px; font-weight: 700; }
-.scene-acts { justify-content: center; }
+/* 场景包标题区：名称 + 状态左对齐，安装按钮靠右 */
+.scene-top { display: flex; align-items: center; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line-2); }
+.scene-card .name { font-size: 14px; font-weight: 700; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scene-acts { display: flex; align-items: center; gap: 10px; }
+.scene-items { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.scene-btn { flex: none; margin-left: auto; }
 
 /* 卡片评分（T-M12-03）：用星级替满意度时保持同字号基线 */
 .rating-mini { display: inline-flex; align-items: center; gap: 3px; }
 .rating-mini :deep(svg) { width: 12px; height: 12px; }
 
-@media (max-width: 1200px) {
+@media (max-width: 1500px) {
+  .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 1100px) {
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .scene-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .square-top { grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) {
   .cards { grid-template-columns: 1fr; }
   .scene-grid { grid-template-columns: 1fr; }
-  .square-top { grid-template-columns: 1fr; }
 }
 </style>

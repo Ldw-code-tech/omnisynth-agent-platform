@@ -18,16 +18,18 @@
 
   <div v-else class="wf-detail">
     <div class="page-head">
-      <div class="row gap8 wrap">
+      <div>
+        <h1>{{ detail.card.name }}</h1>
+        <div class="row gap8 wrap head-chips">
+          <span class="chip primary">{{ detail.card.version }}</span>
+          <span class="chip" :class="statusClass(detail.card.status)">{{ detail.card.status }}</span>
+          <span v-if="detail.card.hitl" class="chip danger">人工确认</span>
+        </div>
+      </div>
+      <div class="acts">
         <a-button size="small" @click="router.push('/square')">
           <template #icon><icon-left /></template>返回广场
         </a-button>
-        <h1>{{ detail.card.name }}</h1>
-        <span class="chip primary">{{ detail.card.version }}</span>
-        <span class="chip" :class="statusClass(detail.card.status)">{{ detail.card.status }}</span>
-        <span v-if="detail.card.hitl" class="chip danger">人工确认</span>
-      </div>
-      <div class="acts">
         <a-button v-if="detail.card.subscribed" @click="toggleSubscribe">
           <template #icon><icon-star-fill style="color:#ffb400" /></template>已订阅
         </a-button>

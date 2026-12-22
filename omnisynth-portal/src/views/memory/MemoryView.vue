@@ -4,7 +4,7 @@
       <div>
         <h1>记忆系统</h1>
       </div>
-      <div class="row gap8">
+      <div class="acts">
         <a-tag v-if="stats && !stats.enabled" color="red">记忆系统已关闭</a-tag>
         <a-tag v-else-if="stats" color="green">自动抽取{{ stats.autoCapture ? '已开启' : '已关闭' }}</a-tag>
         <a-button :loading="loading" @click="loadAll">
@@ -532,9 +532,6 @@ async function refreshAfterWrite() {
 
 <style scoped>
 .memory-page { display: flex; flex-direction: column; gap: 16px; }
-.page-head { display: flex; justify-content: space-between; align-items: flex-start; }
-.page-head h1 { font-size: 20px; margin: 0; }
-.page-head .sub { margin: 4px 0 0; color: var(--color-text-3); font-size: 13px; max-width: 760px; }
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .stat-card { background: var(--color-bg-2); border: 1px solid var(--color-border-2); border-radius: 8px; padding: 14px 16px; }
 .stat-card .k { color: var(--color-text-3); font-size: 13px; }

@@ -4,7 +4,7 @@
       <div>
         <h1>专家广场</h1>
       </div>
-      <div class="row gap8">
+      <div class="acts">
         <a-button :loading="loading" @click="loadAll">
           <template #icon><icon-refresh /></template>刷新
         </a-button>
@@ -380,10 +380,6 @@ async function onImportFile(event: Event) {
 
 <style scoped>
 .expert-page { display: flex; flex-direction: column; gap: 16px; }
-.page-head { display: flex; justify-content: space-between; align-items: flex-start; }
-.page-head h1 { font-size: 20px; margin: 0; }
-.page-head .sub { margin: 4px 0 0; color: var(--color-text-3); font-size: 13px; max-width: 760px; }
-.page-head code { background: var(--color-fill-2); padding: 1px 4px; border-radius: 3px; }
 .row { display: flex; align-items: center; }
 .gap6 { gap: 6px; }
 .gap8 { gap: 8px; }

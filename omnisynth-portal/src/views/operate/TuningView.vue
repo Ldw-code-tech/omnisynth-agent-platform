@@ -13,10 +13,6 @@
     <div class="page-head">
       <div>
         <h1>模型调优闭环</h1>
-        <p class="muted small">
-          把线上使用中的点赞、采纳与纠错回流成训练样本，经标注质检后进入 SFT 微调；
-          每一步都能追到原始会话或任务执行，规则是「不回流就没有语料，不质检就不进训练集」。
-        </p>
       </div>
       <div class="acts">
         <a-button :loading="collecting" @click="collectAll">
@@ -772,10 +768,7 @@ function stepStatus(status: string): 'finish' | 'process' | 'wait' | 'error' {
 
 <style scoped>
 .tuning { padding: 4px 0 24px; }
-.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
-.page-head h1 { font-size: 20px; margin: 0 0 6px; }
-.page-head p { margin: 0; max-width: 820px; line-height: 1.6; }
-.acts { display: flex; gap: 8px; }
+.page-head h1 { margin: 0; }
 .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 16px; }
 .stat-card { background: var(--color-bg-2); border: 1px solid var(--color-border-2); border-radius: 8px; padding: 12px 14px; }
 .stat-value { font-size: 22px; font-weight: 600; line-height: 1.3; }

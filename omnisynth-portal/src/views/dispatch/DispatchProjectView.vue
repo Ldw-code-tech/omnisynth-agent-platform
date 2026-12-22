@@ -588,9 +588,8 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
     <header class="page-head">
       <div class="head-left">
         <h1>{{ project?.name || '项目台' }}</h1>
-        <p class="muted">{{ project?.description || '暂无项目描述' }}</p>
       </div>
-      <div class="head-actions">
+      <div class="acts">
         <a-button size="small" @click="router.push('/dispatch')"><template #icon><IconArrowLeft /></template>返回列表</a-button>
         <a-button size="small" @click="loadAll"><template #icon><IconRefresh /></template>刷新</a-button>
         <a-button size="small" @click="openMemberModal">邀请同事</a-button>
@@ -928,9 +927,7 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
 
 <style scoped>
 .page { padding: 20px 26px; background: #f7f9fc; min-height: 100%; }
-.page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 16px; }
-.head-left h1 { margin: 4px 0 4px; font-size: 22px; }
-.head-left p { margin: 0; font-size: 13px; }
+.head-left h1 { margin: 0; font-size: 20px; }
 .head-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .panel { background: #fff; border: 1px solid #e8edf4; border-radius: 12px; padding: 16px; box-shadow: 0 2px 10px rgba(31,56,88,.04); }
 .summary-panel { display: flex; flex-wrap: wrap; gap: 28px; margin-bottom: 16px; }

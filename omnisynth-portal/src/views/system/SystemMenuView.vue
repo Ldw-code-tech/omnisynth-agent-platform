@@ -4,7 +4,7 @@
       <div>
         <h1>菜单管理</h1>
       </div>
-      <div class="row gap8">
+      <div class="acts">
         <a-button @click="resetDefaults">
           <template #icon><icon-refresh /></template>恢复默认
         </a-button>
@@ -360,7 +360,6 @@ onMounted(load)
 </script>
 
 <style scoped>
-.page-head .sub { font-size: 12px; color: var(--ink-3); margin: 4px 0 0; }
 .menu-title-cell { display: flex; align-items: center; gap: 6px; }
 .menu-title-ic { width: 15px; height: 15px; color: var(--brand); }
 .row.gap4 { gap: 2px; }

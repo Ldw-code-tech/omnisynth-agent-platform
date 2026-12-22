@@ -14,10 +14,6 @@
     <div class="page-head">
       <div>
         <h1>评测运营</h1>
-        <p class="muted small">
-          用例来自 MCP Builder 评估集或手工录入，支持「精确 / 包含 / 正则 / LLM」四档评分标准；
-          回归通过率低于阈值时，智能体无法从灰度转正式上线。所有数字都来自真实模型调用，不做估算。
-        </p>
       </div>
       <div class="acts">
         <a-select
@@ -829,10 +825,7 @@ async function openCaseDetail(record: EvalCase) {
 <style scoped>
 .detail-pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--mono, monospace); font-size: 12.5px; max-height: 220px; overflow: auto; }
 .eval { padding: 4px 0 24px; }
-.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
-.page-head h1 { font-size: 20px; margin: 0 0 6px; }
-.page-head p { margin: 0; max-width: 860px; line-height: 1.6; }
-.acts { display: flex; gap: 8px; align-items: center; }
+.page-head h1 { margin: 0; }
 .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 16px; }
 .stat-card { background: var(--color-bg-2); border: 1px solid var(--color-border-2); border-radius: 8px; padding: 12px 14px; }
 .stat-value { font-size: 22px; font-weight: 600; line-height: 1.3; }

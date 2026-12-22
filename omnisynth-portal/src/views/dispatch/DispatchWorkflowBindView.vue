@@ -211,11 +211,8 @@ onMounted(loadAll)
     <header class="page-head">
       <div>
         <h1>工作流节点绑定</h1>
-        <p class="muted small">
-          项目 {{ projectId }} · 工作流 {{ workflowId }}<template v-if="dispatchTaskId"> · 调度任务 {{ dispatchTaskId }}</template>
-        </p>
       </div>
-      <div class="head-actions">
+      <div class="acts">
         <a-button
           size="small"
           @click="dispatchTaskId ? router.push(`/dispatch/${projectId}/task/${dispatchTaskId}`) : router.push(`/dispatch/${projectId}`)"
@@ -330,10 +327,7 @@ onMounted(loadAll)
 
 <style scoped>
 .page { padding: 20px 26px; background: #f7f9fc; min-height: 100%; }
-.page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 16px; }
-.page-head h1 { margin: 4px 0; font-size: 22px; }
-.page-head p { margin: 0; }
-.head-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.page-head h1 { margin: 0; font-size: 20px; }
 .panel { background: #fff; border: 1px solid #e8edf4; border-radius: 12px; padding: 16px; box-shadow: 0 2px 10px rgba(31,56,88,.04); margin-bottom: 16px; }
 .task-hint { display: flex; align-items: center; gap: 10px; }
 .bind-layout { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr); gap: 16px; align-items: start; }

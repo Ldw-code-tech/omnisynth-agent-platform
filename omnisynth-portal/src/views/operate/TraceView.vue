@@ -12,10 +12,6 @@
     <div class="page-head">
       <div>
         <h1>全链路追踪</h1>
-        <p class="muted small">
-          任务与工作流共用同一份执行记录：每一步的模型、工具、知识检索与交付调用都挂在同一条节点行上，
-          展开即可看到该步的入参、出参与失败原因。
-        </p>
       </div>
       <div class="acts">
         <a-button @click="reload">
@@ -340,10 +336,7 @@ function typeColor(type: string): string {
 
 <style scoped>
 .trace { padding: 4px 0 24px; }
-.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
-.page-head h1 { font-size: 20px; margin: 0 0 6px; }
-.page-head p { margin: 0; max-width: 760px; line-height: 1.6; }
-.acts { display: flex; gap: 8px; }
+.page-head h1 { margin: 0; }
 .filters { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .panel { background: var(--color-bg-2); border: 1px solid var(--color-border-2); border-radius: 8px; padding: 14px 16px; }
 .panel-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }

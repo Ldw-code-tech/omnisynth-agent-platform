@@ -12,7 +12,6 @@
     <div class="page-head">
       <div>
         <h1>字典管理</h1>
-        <p class="small muted">平台业务枚举集中维护，业务页面按字典编码取用下拉选项</p>
       </div>
       <div class="acts">
         <a-button type="primary" @click="openCreateType">

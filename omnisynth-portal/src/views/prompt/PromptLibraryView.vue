@@ -4,7 +4,7 @@
       <div>
         <h1>提示词模板</h1>
       </div>
-      <div class="row gap8">
+      <div class="acts">
         <a-button :loading="loading" @click="loadAll">
           <template #icon><icon-refresh /></template>刷新
         </a-button>
@@ -615,10 +615,6 @@ watch(tab, value => {
 
 <style scoped>
 .prompt-page { display: flex; flex-direction: column; gap: 16px; }
-.page-head { display: flex; justify-content: space-between; align-items: flex-start; }
-.page-head h1 { font-size: 20px; margin: 0; }
-.page-head .sub { margin: 4px 0 0; color: var(--color-text-3); font-size: 13px; max-width: 780px; }
-.page-head code { background: var(--color-fill-2); padding: 1px 4px; border-radius: 3px; }
 .panel { background: var(--color-bg-2); border: 1px solid var(--color-border-2); border-radius: 8px; padding: 14px 16px; }
 .panel-h { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .row { display: flex; align-items: center; }

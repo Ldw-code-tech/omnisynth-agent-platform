@@ -11,21 +11,14 @@
     <template v-else-if="agent">
       <!-- 头部：名称、版本、状态与发布动作 -->
       <div class="page-head">
-        <div class="head-left">
-          <a-button size="small" @click="router.push('/create')">
-            <template #icon><icon-left /></template>
-          </a-button>
-          <div>
-            <div class="row gap8 title-row">
-              <h1>{{ agent.name }}</h1>
-              <span class="chip" :class="statusClass(agent.status)"><span class="dot"></span>{{ agent.status }}</span>
-              <a-select v-model="version" size="small" style="width: 96px">
-                <a-option v-for="v in VERSIONS" :key="v" :value="v">{{ v }}</a-option>
-              </a-select>
-            </div>
-          </div>
+        <div>
+          <h1>{{ agent.name }}</h1>
         </div>
         <div class="acts">
+          <span class="chip" :class="statusClass(agent.status)"><span class="dot"></span>{{ agent.status }}</span>
+          <a-select v-model="version" size="small" style="width: 96px">
+            <a-option v-for="v in VERSIONS" :key="v" :value="v">{{ v }}</a-option>
+          </a-select>
           <a-button v-if="canEdit" @click="saveDraft"><template #icon><icon-save /></template>保存草稿</a-button>
           <a-button v-if="canEdit" @click="submitReview"><template #icon><icon-send /></template>提交审核</a-button>
           <a-button v-if="agent.status === '灰度中'" type="primary" @click="publishAgent">

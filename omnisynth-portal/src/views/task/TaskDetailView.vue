@@ -2,26 +2,24 @@
   <div class="task-detail">
     <div class="page-head">
       <div class="head-left">
-        <div>
-          <h1>{{ task?.goal || '任务详情' }}</h1>
-          <p class="sub">
-            <span class="chip" :class="statusClass(task?.status)">
-              {{ task?.statusText || '加载中' }}
-            </span>
-            <span class="chip" :class="planClass(task?.planStatus)">{{ planText(task?.planStatus) }}</span>
-            <span v-if="streamState === 'open'" class="chip primary live">● 实时</span>
-            <span v-else-if="streamState === 'closed'" class="chip">已结束</span>
-            <span
-              v-if="task?.agentId"
-              class="chip agent-chip"
-              title="查看关联智能体详情"
-              @click="openAgent(task.agentId)"
-            >
-              关联智能体：{{ task.agentName || task.agentId }}
-            </span>
-            <span class="mono">{{ task?.id }}</span>
-          </p>
-        </div>
+        <h1>{{ task?.goal || '任务详情' }}</h1>
+        <p class="sub">
+          <span class="chip" :class="statusClass(task?.status)">
+            {{ task?.statusText || '加载中' }}
+          </span>
+          <span class="chip" :class="planClass(task?.planStatus)">{{ planText(task?.planStatus) }}</span>
+          <span v-if="streamState === 'open'" class="chip primary live">● 实时</span>
+          <span v-else-if="streamState === 'closed'" class="chip">已结束</span>
+          <span
+            v-if="task?.agentId"
+            class="chip agent-chip"
+            title="查看关联智能体详情"
+            @click="openAgent(task.agentId)"
+          >
+            关联智能体：{{ task.agentName || task.agentId }}
+          </span>
+          <span class="mono">{{ task?.id }}</span>
+        </p>
       </div>
       <div class="acts">
         <a-button @click="back">
@@ -747,11 +745,10 @@ onBeforeUnmount(disconnect)
 </script>
 
 <style scoped>
-.page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 16px; }
-.head-left { display: flex; gap: 12px; align-items: flex-start; }
-.page-head h1 { margin: 4px 0; font-size: 20px; }
+.head-left { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.page-head h1 { margin: 0; font-size: 20px; }
 .page-head .sub { margin: 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--ink-3); }
-.acts { display: flex; gap: 8px; }
+.acts { display: flex; gap: 8px; margin-left: auto; }
 /* 执行预算条（T-M2-07） */
 .budget-bar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 16px;
