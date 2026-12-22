@@ -13,6 +13,10 @@
         <h1>角色管理</h1>
       </div>
       <div class="acts">
+        <a-radio-group v-model="viewMode" type="button" size="small">
+          <a-radio value="card">卡片</a-radio>
+          <a-radio value="list">列表</a-radio>
+        </a-radio-group>
         <a-button type="primary" @click="openCreate">
           <template #icon><icon-plus /></template>
           新建角色
@@ -25,7 +29,7 @@
     </div>
 
     <!-- 角色卡片：遍历五类内置角色，admin 卡片高亮且不提供编辑入口 -->
-    <div class="role-grid">
+    <div v-if="viewMode === 'card'" class="role-grid">
       <div v-for="r in roles" :key="r.key" class="role-card" :class="{ admin: r.key === 'admin' }">
         <div class="rc-head">
           <div class="rc-title">
@@ -76,7 +80,55 @@
       </div>
     </div>
 
-    <!-- 新建角色弹窗：自定义角色标识全局唯一，创建后可在卡片中编辑或删除 -->
+    <!-- 列表视图：与卡片信息等价，菜单/权限以标签行展示，操作收在行尾 -->
+    <div v-else class="panel role-table">
+      <a-table :data="roles" :pagination="false" row-key="key">
+        <template #columns>
+          <a-table-column title="角色" :width="220">
+            <template #cell="{ record }">
+              <div class="rc-title">
+                <div class="rc-icon" :class="record.key">{{ record.name.slice(0, 1) }}</div>
+                <div>
+                  <b>{{ record.name }}</b>
+                  <div class="small muted">{{ record.key }}</div>
+                </div>
+              </div>
+            </template>
+          </a-table-column>
+          <a-table-column title="描述" data-index="description" :width="230" />
+          <a-table-column title="成员" :width="80">
+            <template #cell="{ record }">
+              {{ record.key === 'admin' ? '—' : `${userCount(record.key)} 人` }}
+            </template>
+          </a-table-column>
+          <a-table-column title="可见菜单">
+            <template #cell="{ record }">
+              <div class="tag-wrap">
+                <span v-for="m in record.modules" :key="m" class="chip">{{ moduleName(m) }}</span>
+                <span v-if="!record.modules.length" class="small muted">未授权任何菜单</span>
+              </div>
+            </template>
+          </a-table-column>
+          <a-table-column title="权限点" :width="80">
+            <template #cell="{ record }">{{ record.permissions.length }} 个</template>
+          </a-table-column>
+          <a-table-column title="操作" :width="180" align="right">
+            <template #cell="{ record }">
+              <div class="row gap6" style="justify-content: flex-end">
+                <a-button v-if="!isBuiltin(record.key)" size="mini" status="danger" @click="removeRole(record)">
+                  删除
+                </a-button>
+                <a-button v-if="record.key !== 'admin'" size="mini" @click="openEdit(record)">
+                  <template #icon><icon-edit /></template>编辑
+                </a-button>
+                <span v-else class="chip purple">不可编辑</span>
+              </div>
+            </template>
+          </a-table-column>
+        </template>
+      </a-table>
+    </div>
+
     <a-modal
       v-model:visible="createVisible"
       title="新建角色"
@@ -170,6 +222,8 @@ const MODULE_OPTIONS = [
 
 /** 角色列表：页面卡片与保存结果的数据源 */
 const roles = ref<Role[]>([])
+/** 视图模式：卡片（默认，展示职责与授权明细）/ 列表（紧凑对照） */
+const viewMode = ref<'card' | 'list'>('card')
 /** 用户列表：仅用于聚合各角色成员数 */
 const users = ref<User[]>([])
 /** 编辑弹窗可见性 */
@@ -404,5 +458,17 @@ onMounted(load)
   .role-grid {
     grid-template-columns: 1fr;
   }
+}
+.role-table {
+  padding: 4px 12px 12px;
+}
+.role-table .rc-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.role-table .rc-title b {
+  font-size: 13.5px;
 }
 </style>
