@@ -140,23 +140,35 @@
             </div>
             <div class="tags">
               <span class="chip primary">{{ a.form }}</span>
-              <span v-if="a.hitl" class="chip danger">人工确认</span>
-              <span class="chip" v-if="favorites.includes(a.id)" @click.stop="toggleFav(a.id)">
-                <icon-star-fill style="color:#ffb400" />已订阅
+              <span class="tags-acts">
+                <span v-if="a.hitl" class="chip danger">人工确认</span>
+                <a-button
+                  v-if="favorites.includes(a.id)"
+                  size="mini"
+                  type="primary"
+                  status="success"
+                  @click.stop="toggleFav(a.id)"
+                >
+                  <template #icon><icon-star-fill /></template>已订阅
+                </a-button>
+                <a-button v-else size="mini" @click.stop="toggleFav(a.id)">
+                  <template #icon><icon-star /></template>订阅
+                </a-button>
+                <a-button size="mini" type="primary" @click.stop="cloneAgent(a.id)">
+                  <template #icon><icon-copy /></template>复制
+                </a-button>
               </span>
-              <span class="chip" v-else @click.stop="toggleFav(a.id)"><icon-star />订阅</span>
             </div>
             <div class="card-foot">
               <span>调用 <b class="mono">{{ a.calls.toLocaleString() }}</b></span>
               <span>成功率 <b class="mono">{{ a.successRate }}%</b></span>
               <span v-if="ratingOf(a.id)" class="rating-mini">
-                <icon-star-fill style="color:#ffb400" />
+                <span>满意度</span>
                 <b class="mono">{{ ratingOf(a.id)!.average.toFixed(1) }}</b>
-                <span class="muted">({{ ratingOf(a.id)!.count }})</span>
+                <span class="muted">({{ ratingOf(a.id)!.count }}评)</span>
               </span>
               <span v-else>满意度 <b class="mono">{{ a.satisfaction }}%</b></span>
               <span class="foot-acts">
-                <a-link @click.stop="cloneAgent(a.id)">复制</a-link>
                 <a-popconfirm
                   v-if="canDelete(a)"
                   content="确认删除该智能体？删除后不可恢复"
@@ -207,20 +219,32 @@
             </div>
             <div class="tags">
               <span class="chip primary">{{ w.version }}</span>
-              <span class="chip">触发：{{ w.trigger }}</span>
-              <span class="chip">节点 {{ w.nodeCount }}</span>
-              <span v-if="w.hitl" class="chip danger">人工确认</span>
-              <span v-if="w.subscribed" class="chip" @click.stop="toggleWorkflowFav(w.id, true)">
-                <icon-star-fill style="color:#ffb400" />已订阅
+              <span class="tags-acts">
+                <span class="chip">触发：{{ w.trigger }}</span>
+                <span class="chip">节点 {{ w.nodeCount }}</span>
+                <span v-if="w.hitl" class="chip danger">人工确认</span>
+                <a-button
+                  v-if="w.subscribed"
+                  size="mini"
+                  type="primary"
+                  status="success"
+                  @click.stop="toggleWorkflowFav(w.id, true)"
+                >
+                  <template #icon><icon-star-fill /></template>已订阅
+                </a-button>
+                <a-button v-else size="mini" @click.stop="toggleWorkflowFav(w.id, false)">
+                  <template #icon><icon-star /></template>订阅
+                </a-button>
+                <a-button size="mini" type="primary" @click.stop="cloneWorkflow(w.id)">
+                  <template #icon><icon-copy /></template>复制
+                </a-button>
               </span>
-              <span v-else class="chip" @click.stop="toggleWorkflowFav(w.id, false)"><icon-star />订阅</span>
             </div>
             <div class="card-foot">
               <span>运行 <b class="mono">{{ w.runs.toLocaleString() }}</b></span>
               <span>成功率 <b class="mono">{{ w.successRate }}%</b></span>
               <span>耗时 <b class="mono">{{ w.avgCostMs }}ms</b></span>
               <span class="foot-acts">
-                <a-link @click.stop="cloneWorkflow(w.id)">复制</a-link>
                 <a-link>发起 / 详情 →</a-link>
               </span>
             </div>
@@ -629,10 +653,14 @@ onMounted(async () => {
 .agent-ic-img img { width: 100%; height: 100%; object-fit: cover; }
 .card-title .name { font-size: 14px; font-weight: 700; letter-spacing: 0.2px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-title .chip { flex: none; }
-.tags { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-start; }
-.card-foot { display: flex; align-items: center; justify-content: flex-start; gap: 10px; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line-2); font-size: 11px; color: var(--ink-3); flex-wrap: wrap; }
+.tags { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; justify-content: flex-start; }
+/* 标签行右侧固定为操作区：订阅与复制按钮始终贴右，不受左侧标签数量影响 */
+.tags-acts { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
+.tags-acts .chip { flex: none; }
+.card-foot { display: flex; align-items: center; justify-content: flex-start; gap: 12px; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line-2); font-size: 11px; color: var(--ink-3); flex-wrap: nowrap; white-space: nowrap; }
+.card-foot > span { flex: none; }
 .card-foot b { color: var(--ink-1); font-size: 11.5px; }
-.card-foot .foot-acts { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.card-foot .foot-acts { display: flex; align-items: center; gap: 10px; margin-left: auto; flex: none; }
 .card-foot a { font-size: 11.5px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 14px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
@@ -651,9 +679,8 @@ onMounted(async () => {
 .scene-items { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
 .scene-btn { flex: none; margin-left: auto; }
 
-/* 卡片评分（T-M12-03）：用星级替满意度时保持同字号基线 */
-.rating-mini { display: inline-flex; align-items: center; gap: 3px; }
-.rating-mini :deep(svg) { width: 12px; height: 12px; }
+/* 卡片满意度：固定前缀「满意度」，与百分比口径展示一致 */
+.rating-mini { display: inline-flex; align-items: center; gap: 4px; }
 
 @media (max-width: 1500px) {
   .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
