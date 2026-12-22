@@ -3,7 +3,6 @@
     <div class="page-head">
       <div>
         <h1>组件管理</h1>
-        <p class="sub">统一管理通用组件与原子能力，提供检索、详情、引用与调用测试</p>
       </div>
     </div>
 
@@ -15,7 +14,6 @@
           <div class="stat-icon"><icon-apps /></div>
         </div>
         <div class="v">{{ stats.components }}<small>个</small></div>
-        <div class="d">已被智能体 / 工作流引用的组件</div>
       </div>
       <div class="stat-card">
         <div class="k">
@@ -23,7 +21,6 @@
           <div class="stat-icon"><icon-clock-circle /></div>
         </div>
         <div class="v">{{ stats.atoms }}<small>个</small></div>
-        <div class="d">可直接调用的原子引擎能力</div>
       </div>
       <div class="stat-card">
         <div class="k">
@@ -31,7 +28,6 @@
           <div class="stat-icon"><icon-check-circle /></div>
         </div>
         <div class="v">{{ stats.online }}<small>个</small></div>
-        <div class="d">两类组件中已上架 / 可用的总数</div>
       </div>
       <div class="stat-card">
         <div class="k">
@@ -39,7 +35,6 @@
           <div class="stat-icon"><icon-thunderbolt /></div>
         </div>
         <div class="v">{{ stats.calls.toLocaleString() }}<small>次</small></div>
-        <div class="d">近 30 日组件调用累计</div>
       </div>
     </div>
 

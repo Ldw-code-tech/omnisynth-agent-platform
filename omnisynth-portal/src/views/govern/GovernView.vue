@@ -21,7 +21,6 @@
           </div>
         </div>
         <div class="v">{{ m.value }}<small>{{ m.suffix }}</small></div>
-        <div class="d" :class="{ danger: m.danger }">{{ m.desc }}</div>
       </div>
     </div>
 

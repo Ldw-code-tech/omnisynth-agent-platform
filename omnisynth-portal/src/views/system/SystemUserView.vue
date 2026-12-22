@@ -29,22 +29,18 @@
       <div class="stat-card">
         <div class="k">用户总数</div>
         <div class="v">{{ users.length }}</div>
-        <div class="d">覆盖 {{ tenantCount }} 个租户</div>
       </div>
       <div class="stat-card">
         <div class="k">启用账号</div>
         <div class="v">{{ countOf('启用') }}</div>
-        <div class="d">可正常登录</div>
       </div>
       <div class="stat-card">
         <div class="k">停用账号</div>
         <div class="v">{{ countOf('禁用') }}</div>
-        <div class="d">登录将被拦截</div>
       </div>
       <div class="stat-card">
         <div class="k">超级管理员</div>
         <div class="v">{{ adminCount }}</div>
-        <div class="d">独占系统管理</div>
       </div>
     </div>
 

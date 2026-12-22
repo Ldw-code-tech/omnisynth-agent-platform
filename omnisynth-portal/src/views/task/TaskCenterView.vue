@@ -4,7 +4,6 @@
     <div class="page-head">
       <div>
         <h1>任务调度中心</h1>
-        <p class="sub">两类执行方式统一纳管：单人任务由单个智能体规划执行，复杂目标由多个智能体组建小队分工协作。</p>
       </div>
       <div class="acts">
         <a-button :loading="loading" @click="load">

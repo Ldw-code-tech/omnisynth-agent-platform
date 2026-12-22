@@ -3,7 +3,6 @@
     <div class="page-head">
       <div>
         <h1>发布渠道</h1>
-        <p class="sub">把智能体以网页组件或接口形式发布到官网、帮助中心与第三方系统，鉴权复用所属应用 AppKey</p>
       </div>
       <div class="row gap8">
         <a-button :loading="loading" @click="loadAll">
@@ -19,22 +18,18 @@
       <div class="stat-card">
         <div class="k">渠道总数</div>
         <div class="v">{{ channels.length }}<small>个</small></div>
-        <div class="d">已配置的发布渠道</div>
       </div>
       <div class="stat-card">
         <div class="k">启用中</div>
         <div class="v">{{ enabledCount }}<small>个</small></div>
-        <div class="d">对外可访问的渠道</div>
       </div>
       <div class="stat-card">
         <div class="k">嵌入形态</div>
         <div class="v">{{ embedCount }}<small>个</small></div>
-        <div class="d">其余为悬浮挂件</div>
       </div>
       <div class="stat-card">
         <div class="k">累计调用</div>
         <div class="v">{{ totalCalls.toLocaleString() }}<small>次</small></div>
-        <div class="d">计入所属应用计量账单</div>
       </div>
     </div>
 

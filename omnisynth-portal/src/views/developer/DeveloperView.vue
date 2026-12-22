@@ -3,7 +3,6 @@
     <div class="page-head">
       <div>
         <h1>开发者中心</h1>
-        <p class="sub">第三方 MCP 工具与智能体接入 · 注册、调试、体检、上架全流程</p>
       </div>
       <div class="acts">
         <a-button :loading="loading" @click="loadAll">
@@ -17,22 +16,18 @@
       <div class="stat-card">
         <div class="k">MCP 服务<div class="stat-icon"><icon-apps /></div></div>
         <div class="v">{{ mcpStats.onlineServices }}<small>/ {{ mcpStats.totalServices }}</small></div>
-        <div class="d">已上架 / 全部注册服务</div>
       </div>
       <div class="stat-card">
         <div class="k">可用工具<div class="stat-icon"><icon-tool /></div></div>
         <div class="v">{{ mcpStats.totalTools }}<small>个</small></div>
-        <div class="d">跨服务工具定义总数</div>
       </div>
       <div class="stat-card">
         <div class="k">智能体<div class="stat-icon"><icon-user-group /></div></div>
         <div class="v">{{ onlineAgents }}<small>/ {{ agents.length }}</small></div>
-        <div class="d">已上线 / 已接入</div>
       </div>
       <div class="stat-card">
         <div class="k">网关调用<div class="stat-icon"><icon-thunderbolt /></div></div>
         <div class="v">{{ mcpStats.totalCalls.toLocaleString() }}<small>次</small></div>
-        <div class="d">成功率 {{ mcpStats.avgSuccessRate }}% · P95 {{ mcpStats.avgP95 }}ms</div>
       </div>
     </div>
 
@@ -116,7 +111,7 @@
             <div class="panel-b steps">
               <div v-for="(s, i) in MCP_STEPS" :key="s.title" class="step">
                 <span class="step-no">{{ i + 1 }}</span>
-                <div><b>{{ s.title }}</b><div class="small muted">{{ s.desc }}</div></div>
+                <div><b>{{ s.title }}</b></div>
               </div>
             </div>
           </div>
@@ -209,7 +204,7 @@
           <div class="panel-b steps">
             <div v-for="(s, i) in AGENT_STEPS" :key="s.title" class="step">
               <span class="step-no">{{ i + 1 }}</span>
-              <div><b>{{ s.title }}</b><div class="small muted">{{ s.desc }}</div></div>
+              <div><b>{{ s.title }}</b></div>
             </div>
           </div>
         </div>
@@ -218,18 +213,17 @@
       <!-- ================= 接入规范 ================= -->
       <a-tab-pane key="apps" title="应用与密钥">
         <div class="row between mb12">
-          <span class="small muted">自助创建应用、申请 AppKey、安全体检与月度账单；密钥明文仅创建时展示一次</span>
+          <span></span>
           <a-button type="primary" @click="openAppCreate">
             <template #icon><icon-plus /></template>新建应用
           </a-button>
         </div>
         <div class="dev-app-grid">
           <div v-for="app in devApps" :key="app.id" class="panel dev-app-card">
-            <div class="row between">
-              <b>{{ app.name }}</b>
+            <div class="card-title">
+              <b class="name">{{ app.name }}</b>
               <span class="chip" :class="app.environment === '生产' ? 'success' : 'primary'">{{ app.environment }}</span>
             </div>
-            <p class="small muted app-desc">{{ app.description || '暂无应用说明' }}</p>
             <div class="small mono muted app-endpoint">{{ app.endpoint || '未配置回调端点' }}</div>
             <div class="row between small app-meta">
               <span>调用 <b class="mono">{{ app.calls }}</b> 次</span>
@@ -274,7 +268,6 @@
             <div class="panel-b">
               <div v-for="s in MCP_STEPS" :key="s.title" class="spec-block">
                 <b>{{ s.title }}</b>
-                <p>{{ s.desc }}</p>
               </div>
             </div>
           </div>
@@ -283,7 +276,6 @@
             <div class="panel-b">
               <div v-for="s in AGENT_STEPS" :key="s.title" class="spec-block">
                 <b>{{ s.title }}</b>
-                <p>{{ s.desc }}</p>
               </div>
             </div>
           </div>
@@ -730,18 +722,18 @@ const pendingAgents = computed(() => agents.value.filter(a => a.status === '待�
 const SYSTEMS = ['企业微信', '会议系统', 'OA', '文档系统', 'CRM', '合同系统', '其他']
 const AGENT_FORMS: AgentForm[] = ['监测预警型', '流程执行型', '内容生成型', '检索问答型', '审核校验型', '交互服务型']
 const MCP_STEPS = [
-  { title: '注册服务', desc: '填写名称、系统、传输协议、端点与凭证引用，进入调试中。' },
-  { title: '准备工具', desc: '优先同步服务端 tools/list；无法同步时按契约手动登记工具。' },
-  { title: '调试调用', desc: '在调试台发起真实 tools/call，校验参数 Schema 与返回结构。' },
-  { title: '健康体检', desc: '发送协议层 ping，确认端点可达并回写健康状态。' },
-  { title: '发布上架', desc: '上架后工作流 tool 节点才可引用，网关持续限流、熔断与审计。' }
+  { title: '注册服务' },
+  { title: '准备工具' },
+  { title: '调试调用' },
+  { title: '健康体检' },
+  { title: '发布上架' }
 ]
 const AGENT_STEPS = [
-  { title: '创建草稿', desc: '填写业务域、业务分类（通用/专业）、形态、负责人，绑定模型与工作流。' },
-  { title: '提交审核', desc: '草稿提交后进入待审核，由平台管理员在「我的工作 → 我的审批」复核能力与权限边界。' },
-  { title: '灰度发布', desc: '审批通过后自动进入灰度，按流量观察成功率与人工确认情况；灰度中仅支持全量上线或下线。' },
-  { title: '全量上线', desc: '灰度试运行无阻断问题后，点击本页「全量上线」或工作台「全量发布」转为已上线；转态后门户与控制台数量同步更新。' },
-  { title: '下线治理', desc: '版本迭代或风险处置时可下线，重新编辑后再次走审核流程。' }
+  { title: '创建草稿' },
+  { title: '提交审核' },
+  { title: '灰度发布' },
+  { title: '全量上线' },
+  { title: '下线治理' }
 ]
 const MCP_SECURITY = [
   '凭证仅保存 env: / prop: 引用，响应中不回显明文。',
@@ -1466,13 +1458,13 @@ function prettyJson(value: unknown): string {
 
 .guide-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .steps { display: flex; flex-direction: column; gap: 14px; }
-.step { display: flex; gap: 12px; align-items: flex-start; }
+.step { display: flex; gap: 12px; align-items: center; }
 .step-no { width: 22px; height: 22px; flex-shrink: 0; border-radius: 50%; background: var(--brand-bg); color: var(--brand); font-size: 12px; font-weight: 700; display: grid; place-items: center; }
 .sec-item { display: flex; gap: 8px; align-items: flex-start; padding: 7px 0; color: var(--ink-2); font-size: 12.5px; }
 .sec-ic { color: #00b42a; margin-top: 2px; }
-.spec-block { padding: 8px 0; border-bottom: 1px dashed var(--line-2); }
+.spec-block { padding: 10px 0; border-bottom: 1px dashed var(--line-2); text-align: center; }
 .spec-block:last-child { border-bottom: 0; }
-.spec-block p { margin: 4px 0 0; color: var(--ink-3); font-size: 12.5px; line-height: 1.7; }
+.spec-block b { font-size: 15px; font-weight: 600; }
 .code-list { display: flex; flex-direction: column; gap: 12px; }
 .code-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .code-row code { background: var(--fill-1); border-radius: 6px; padding: 3px 8px; font-size: 12px; }
@@ -1481,10 +1473,11 @@ function prettyJson(value: unknown): string {
 .tool-list { display: flex; flex-direction: column; gap: 10px; max-height: 420px; overflow: auto; }
 .dev-app-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
 .dev-app-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
-.app-desc { margin: 0; min-height: 32px; }
-.app-endpoint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dev-app-card .card-title { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding-bottom: 10px; border-bottom: 1px solid var(--line-2); }
+.dev-app-card .name { font-size: 19px; font-weight: 700; letter-spacing: 0.3px; }
+.app-endpoint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
 .app-meta { border-top: 1px dashed var(--line-2); padding-top: 8px; }
-.app-actions { flex-wrap: wrap; }
+.app-actions { flex-wrap: wrap; justify-content: center; }
 .key-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px dashed var(--line-2); }
 .verify-box { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line-2); }
 .secret-text { margin-top: 6px; word-break: break-all; user-select: all; }

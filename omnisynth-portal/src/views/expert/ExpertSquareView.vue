@@ -3,10 +3,6 @@
     <div class="page-head">
       <div>
         <h1>专家广场</h1>
-        <p class="sub">
-          专家 = 方法论 + SOP + 可选技能与工具。对话里输入 <code>@别名</code> 即注入该专家人设参与回答。
-          只有「已发布」的专家可被 @ 到。
-        </p>
       </div>
       <div class="row gap8">
         <a-button :loading="loading" @click="loadAll">
@@ -42,15 +38,14 @@
           <div class="card-top">
             <div class="avatar">{{ avatarText(expert) }}</div>
             <div class="card-title">
-              <div class="row gap6">
-                <b>{{ expert.name }}</b>
+              <div class="row gap6 title-row">
+                <b class="name">{{ expert.name }}</b>
                 <a-tag size="small" color="arcoblue">@{{ expert.alias }}</a-tag>
                 <a-tag v-if="expert.builtin" size="small" color="purple">内置</a-tag>
               </div>
               <div class="small muted">{{ expert.category }} · {{ expert.status }}</div>
             </div>
           </div>
-          <p class="desc">{{ expert.description || '暂无简介' }}</p>
           <div class="tags">
             <a-tag v-for="s in expert.skills.slice(0, 3)" :key="s" size="small">{{ s }}</a-tag>
             <a-tag v-for="t in expert.tools.slice(0, 2)" :key="t" size="small" color="gray">{{ t }}</a-tag>
@@ -135,7 +130,6 @@
               <div class="small muted">{{ detail.category }} · {{ detail.status }} · 被 @ {{ detail.usageCount }} 次</div>
             </div>
           </div>
-          <p class="desc">{{ detail.description }}</p>
           <section>
             <h4>方法论</h4>
             <pre class="block">{{ detail.methodology || '—' }}</pre>
@@ -398,12 +392,14 @@ async function onImportFile(event: Event) {
 .filters { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
 .card { background: var(--color-bg-2); border: 1px solid var(--color-border-2); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
-.card-top { display: flex; gap: 10px; align-items: center; }
-.avatar { width: 38px; height: 38px; border-radius: 10px; background: var(--color-fill-2); display: flex; align-items: center; justify-content: center; font-weight: 600; flex: none; }
-.card-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.card-top { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding-bottom: 10px; border-bottom: 1px solid var(--color-border-1); }
+.avatar { width: 46px; height: 46px; border-radius: 12px; background: var(--color-fill-2); display: flex; align-items: center; justify-content: center; font-size: 17px; font-weight: 700; flex: none; }
+.card-title { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
+.card-title .name { font-size: 19px; font-weight: 700; letter-spacing: 0.3px; }
+.title-row { justify-content: center; flex-wrap: wrap; }
 .desc { margin: 0; font-size: 13px; color: var(--color-text-2); line-height: 1.6; min-height: 40px; }
-.tags { display: flex; flex-wrap: wrap; gap: 6px; }
-.card-foot { display: flex; justify-content: space-between; align-items: center; border-top: 1px dashed var(--color-border-2); padding-top: 8px; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.card-foot { display: flex; justify-content: center; align-items: center; gap: 12px; flex-wrap: wrap; border-top: 1px dashed var(--color-border-2); padding-top: 8px; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .detail { display: flex; flex-direction: column; gap: 14px; }
 .detail h4 { margin: 0 0 6px; font-size: 13px; color: var(--color-text-2); }

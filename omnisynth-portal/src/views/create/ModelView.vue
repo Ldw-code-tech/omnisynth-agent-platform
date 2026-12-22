@@ -25,7 +25,6 @@
         <div class="v">
           {{ metrics.enabled }}<small>/ {{ models.length }}</small>
         </div>
-        <div class="d">禁用与维护中的模型不参与路由</div>
       </div>
       <div class="stat-card">
         <div class="k">
@@ -33,7 +32,6 @@
           <div class="stat-icon"><icon-thunderbolt /></div>
         </div>
         <div class="v">{{ metrics.calls.toLocaleString() }}<small>次</small></div>
-        <div class="d">含文本、Embedding 与 Rerank 调用</div>
       </div>
       <div class="stat-card">
         <div class="k">
@@ -41,7 +39,6 @@
           <div class="stat-icon"><icon-clock-circle /></div>
         </div>
         <div class="v">{{ metrics.avgLatency }}<small>ms</small></div>
-        <div class="d">按启用模型算术平均</div>
       </div>
       <div class="stat-card">
         <div class="k">
@@ -49,7 +46,6 @@
           <div class="stat-icon"><icon-fire /></div>
         </div>
         <div class="v">¥{{ metrics.cost }}<small>元</small></div>
-        <div class="d">按 800 / 400 tokens 估算</div>
       </div>
     </div>
 

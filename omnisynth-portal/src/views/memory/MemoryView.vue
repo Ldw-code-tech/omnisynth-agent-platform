@@ -3,10 +3,6 @@
     <div class="page-head">
       <div>
         <h1>记忆系统</h1>
-        <p class="sub">
-          平台从对话中沉淀你的偏好、背景与长期要求，对话时按相关度注入提示词。
-          记忆按「用户 + 租户」隔离，只对你自己生效。
-        </p>
       </div>
       <div class="row gap8">
         <a-tag v-if="stats && !stats.enabled" color="red">记忆系统已关闭</a-tag>
@@ -24,22 +20,18 @@
       <div class="stat-card">
         <div class="k">记忆总数</div>
         <div class="v">{{ stats?.total ?? 0 }}<small>条</small></div>
-        <div class="d">上限 {{ stats?.maxItems ?? 0 }} 条 / 人</div>
       </div>
       <div class="stat-card">
         <div class="k">生效中</div>
         <div class="v">{{ stats?.active ?? 0 }}<small>条</small></div>
-        <div class="d">参与提示词注入</div>
       </div>
       <div class="stat-card">
         <div class="k">待确认</div>
         <div class="v">{{ stats?.pending ?? 0 }}<small>条</small></div>
-        <div class="d">{{ stats?.requireConfirm ? '自动抽取需你确认后生效' : '自动抽取直接生效' }}</div>
       </div>
       <div class="stat-card">
         <div class="k">可遗忘</div>
         <div class="v">{{ stats?.stale ?? 0 }}<small>条</small></div>
-        <div class="d">超过 {{ stats?.decayDays ?? 0 }} 天未命中且价值低</div>
       </div>
     </div>
 

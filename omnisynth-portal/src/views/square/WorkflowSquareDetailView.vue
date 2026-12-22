@@ -46,7 +46,6 @@
         <div class="panel">
           <div class="panel-h"><b>流程概览</b></div>
           <div class="panel-b">
-            <p class="desc">{{ detail.card.description }}</p>
             <div class="kv-grid">
               <div><span>业务域</span><b>{{ detail.card.domain }}</b></div>
               <div><span>责任人</span><b>{{ detail.card.owner }}</b></div>

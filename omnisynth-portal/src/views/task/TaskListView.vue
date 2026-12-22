@@ -4,7 +4,6 @@
     <div class="page-head">
       <div>
         <h1>单智能体执行</h1>
-        <p class="sub">用一句话描述目标，平台自动拆解为带依赖的步骤计划；确认计划后逐步执行，全程可见进度与结果。</p>
       </div>
       <div class="acts">
         <a-button :loading="loading" @click="load">
@@ -21,24 +20,18 @@
       <div class="stat-card">
         <div class="k">任务总数<div class="stat-icon"><icon-command /></div></div>
         <div class="v">{{ tasks.length }}<small>个</small></div>
-        <div class="d">仅统计我发起的任务</div>
       </div>
       <div class="stat-card">
         <div class="k">执行中<div class="stat-icon"><icon-thunderbolt /></div></div>
         <div class="v">{{ runningCount }}<small>个</small></div>
-        <div class="d" style="color: var(--ink-3)">点击进入可查看步骤流</div>
       </div>
       <div class="stat-card">
         <div class="k">待确认<div class="stat-icon"><icon-clock-circle /></div></div>
         <div class="v">{{ waitingCount }}<small>个</small></div>
-        <div class="d" :style="{ color: waitingCount ? 'var(--warning)' : 'var(--ink-3)' }">
-          {{ waitingCount ? '计划待确认或高风险步骤待人工确认' : '暂无待确认任务' }}
-        </div>
       </div>
       <div class="stat-card">
         <div class="k">已完成<div class="stat-icon"><icon-check-circle /></div></div>
         <div class="v">{{ successCount }}<small>个</small></div>
-        <div class="d" style="color: var(--ink-3)">产物已落在任务工作空间</div>
       </div>
     </div>
 

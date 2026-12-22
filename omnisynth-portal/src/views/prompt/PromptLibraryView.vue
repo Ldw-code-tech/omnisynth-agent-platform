@@ -3,10 +3,6 @@
     <div class="page-head">
       <div>
         <h1>提示词模板</h1>
-        <p class="sub">
-          模板用 <code v-pre>{{变量}}</code> 占位，智能体提示词里写 <code>@模板名</code> 即按已发布版本引用。
-          改正文或变量声明才升版本，已发布模板改动后退回草稿需重新审批。
-        </p>
       </div>
       <div class="row gap8">
         <a-button :loading="loading" @click="loadAll">

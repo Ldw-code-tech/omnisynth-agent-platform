@@ -10,7 +10,6 @@
     <div class="page-head">
       <div>
         <h1>系统管理</h1>
-        <div class="desc">平台运行状态总览与租户、账号、权限等管理入口</div>
       </div>
       <div class="acts">
         <span class="chip" :class="healthTone">
@@ -31,9 +30,6 @@
           <span class="stat-icon"><icon-heart /></span>
         </div>
         <div class="v" :style="{ color: healthColor }">{{ healthText }}</div>
-        <div class="d" :class="{ warn: health !== 'ok' }">
-          {{ health === 'ok' ? `接口响应 ${latencyMs} ms` : healthDesc }}
-        </div>
       </div>
       <div class="stat-card">
         <div class="k">
@@ -41,7 +37,6 @@
           <span class="stat-icon"><icon-check-circle /></span>
         </div>
         <div class="v">{{ sla.successRate }}<small>%</small></div>
-        <div class="d">共 {{ sla.totalRuns }} 次执行 · 失败 {{ sla.failedRuns }}</div>
       </div>
       <div class="stat-card">
         <div class="k">
@@ -49,9 +44,6 @@
           <span class="stat-icon"><icon-exclamation-circle /></span>
         </div>
         <div class="v">{{ pendingTotal }}</div>
-        <div class="d" :class="{ warn: pendingTotal > 0 }">
-          人工确认 {{ metrics.pendingHitl }} · 风险 {{ metrics.openRisks }}
-        </div>
       </div>
       <div class="stat-card">
         <div class="k">
@@ -59,7 +51,6 @@
           <span class="stat-icon"><icon-user-group /></span>
         </div>
         <div class="v">{{ metrics.activeUsers }}</div>
-        <div class="d">账号总数 {{ userTotal }} · 租户 {{ tenantTotal }}</div>
       </div>
     </div>
 

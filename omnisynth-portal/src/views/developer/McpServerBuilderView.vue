@@ -3,7 +3,6 @@
     <div class="page-head">
       <div>
         <h1>MCP Server 构建器</h1>
-        <div class="desc">定义工具 → 质量评审 → 生成脚手架 → 评估集与一键注册，方法论全流程产品化</div>
       </div>
       <div class="acts">
         <a-button @click="newProject"><template #icon><icon-plus /></template>新建项目</a-button>

@@ -113,21 +113,19 @@
         <div v-if="scenes.length" class="panel mt16 scene-zone">
           <div class="panel-h">
             <b>场景包专区</b>
-            <span class="small muted">智能体 + 工作流 + 技能组合，一键安装到工作台</span>
           </div>
           <div class="panel-b scene-grid">
             <div v-for="s in scenes" :key="s.id" class="scene-card" :style="{ '--scene-color': s.coverColor }">
               <div class="scene-top">
-                <b>{{ s.name }}</b>
+                <b class="name">{{ s.name }}</b>
                 <span class="chip" :class="s.status === '上架' ? 'success' : ''">{{ s.status }}</span>
               </div>
-              <p class="desc">{{ s.description }}</p>
               <div class="tags">
                 <span v-if="s.category" class="chip primary">{{ s.category }}</span>
                 <span class="chip">{{ s.items.length }} 个资产</span>
                 <span class="chip">已安装 {{ s.installs }}</span>
               </div>
-              <div class="row between mt8">
+              <div class="row between mt8 scene-acts">
                 <span class="small muted">{{ s.items.map(i => i.name).join(' · ') }}</span>
                 <a-button
                   size="mini"
@@ -151,22 +149,16 @@
         <!-- 卡片视图：突出状态、标签、订阅入口与调用/成功率/满意度 -->
         <div v-else-if="assetType === 'agent' && viewMode === 'card'" class="cards mt16">
           <div v-for="a in paged" :key="a.id" class="agent-card panel" @click="goDetail(a.id)">
-            <div class="card-top">
+            <div class="card-title">
               <div v-if="a.avatar" class="agent-ic agent-ic-img">
                 <img :src="a.avatar" alt="" />
               </div>
               <div v-else class="agent-ic" :style="iconStyle(a.form)">
-                <component :is="iconOf(a.form)" :size="20" />
+                <component :is="iconOf(a.form)" :size="22" />
               </div>
-              <div class="flex1">
-                <div class="row between">
-                  <b class="name">{{ a.name }}</b>
-                  <span class="chip" :class="statusClass(a.status)"><span class="dot"></span>{{ a.status }}</span>
-                </div>
-                <div class="meta">{{ a.domain }} · {{ a.group }} · 责任人 {{ a.owner }}</div>
-              </div>
+              <b class="name">{{ a.name }}</b>
+              <span class="chip" :class="statusClass(a.status)"><span class="dot"></span>{{ a.status }}</span>
             </div>
-            <p class="desc">{{ a.description }}</p>
             <div class="tags">
               <span class="chip primary">{{ a.form }}</span>
               <span v-if="a.hitl" class="chip danger">人工确认</span>
@@ -227,17 +219,11 @@
         <!-- 工作流卡片（P2-G）：流程即智能体，支持订阅与进入详情发起真实执行 -->
         <div v-else class="cards mt16">
           <div v-for="w in pagedWorkflows" :key="w.id" class="agent-card panel" @click="goWorkflow(w.id)">
-            <div class="card-top">
-              <div class="agent-ic" style="background:var(--brand-bg);color:var(--brand)"><icon-branch :size="20" /></div>
-              <div class="flex1">
-                <div class="row between">
-                  <b class="name">{{ w.name }}</b>
-                  <span class="chip" :class="statusClass(w.status)"><span class="dot"></span>{{ w.status }}</span>
-                </div>
-                <div class="meta">{{ w.domain }} · 责任人 {{ w.owner }}</div>
-              </div>
+            <div class="card-title">
+              <div class="agent-ic" style="background:var(--brand-bg);color:var(--brand)"><icon-branch :size="22" /></div>
+              <b class="name">{{ w.name }}</b>
+              <span class="chip" :class="statusClass(w.status)"><span class="dot"></span>{{ w.status }}</span>
             </div>
-            <p class="desc">{{ w.description }}</p>
             <div class="tags">
               <span class="chip primary">{{ w.version }}</span>
               <span class="chip">触发：{{ w.trigger }}</span>
@@ -658,16 +644,18 @@ onMounted(async () => {
 .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .agent-card { padding: 15px 16px; cursor: pointer; transition: 0.18s; }
 .agent-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(20,32,57,.09); border-color: var(--primary-3, #94bfff); }
-.card-top { display: flex; gap: 10px; align-items: center; }
-.agent-ic { width: 40px; height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; flex: 0 0 40px; }
+/* 卡片标题区：图标 + 名称 + 状态居中放大，卡片不再展示简介 */
+.card-title {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  text-align: center; padding: 14px 0 14px; border-bottom: 1px solid var(--line-2); margin-bottom: 12px;
+}
+.agent-ic { width: 46px; height: 46px; border-radius: 12px; display: flex; align-items: center; justify-content: center; flex: 0 0 46px; }
 /* 系统设置中上传的智能体头像 */
 .agent-ic-img { overflow: hidden; }
 .agent-ic-img img { width: 100%; height: 100%; object-fit: cover; }
-.name { font-size: 14.5px; }
-.meta { font-size: 11px; color: var(--ink-3); margin-top: 3px; }
-.desc { font-size: 12px; color: var(--ink-2); line-height: 1.65; margin: 10px 0; min-height: 39px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.tags { display: flex; gap: 5px; flex-wrap: wrap; }
-.card-foot { display: flex; align-items: center; gap: 14px; margin-top: 11px; padding-top: 10px; border-top: 1px solid var(--line-2); font-size: 11px; color: var(--ink-3); }
+.name { font-size: 20px; font-weight: 700; letter-spacing: 0.3px; }
+.tags { display: flex; gap: 5px; flex-wrap: wrap; justify-content: center; }
+.card-foot { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 11px; padding-top: 10px; border-top: 1px solid var(--line-2); font-size: 11px; color: var(--ink-3); flex-wrap: wrap; }
 .card-foot b { color: var(--ink-1); font-size: 11.5px; }
 .card-foot a { margin-left: auto; font-size: 11.5px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 14px; }
@@ -697,8 +685,10 @@ onMounted(async () => {
   border: 1px solid var(--line-2); border-left: 3px solid var(--scene-color, var(--brand));
   border-radius: 9px; padding: 12px 14px; background: var(--panel-bg);
 }
-.scene-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.scene-card .desc { min-height: 0; margin: 8px 0; }
+/* 场景包标题区：名称与状态居中放大，安装按钮独立居中 */
+.scene-top { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; padding-bottom: 8px; border-bottom: 1px solid var(--line-2); }
+.scene-card .name { font-size: 17px; font-weight: 700; }
+.scene-acts { justify-content: center; }
 
 /* 卡片评分（T-M12-03）：用星级替满意度时保持同字号基线 */
 .rating-mini { display: inline-flex; align-items: center; gap: 3px; }

@@ -23,7 +23,6 @@
                 <a-option v-for="v in VERSIONS" :key="v" :value="v">{{ v }}</a-option>
               </a-select>
             </div>
-            <div class="desc">{{ agent.domain }} · {{ agent.group }} · 责任人 {{ agent.owner }} · 最近更新 {{ agent.updatedAt }}</div>
           </div>
         </div>
         <div class="acts">

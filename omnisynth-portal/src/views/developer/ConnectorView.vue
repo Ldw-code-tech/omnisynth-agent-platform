@@ -3,7 +3,6 @@
     <div class="page-head">
       <div>
         <h1>应用连接器</h1>
-        <p class="sub">一键接入企业微信、公众号、网盘等第三方应用；授权成功后自动注册为 MCP 工具，工作流与任务统一经网关调用</p>
       </div>
       <div class="row gap8">
         <a-button :loading="loading" @click="loadAll">
@@ -16,22 +15,18 @@
       <div class="stat-card">
         <div class="k">连接器总数</div>
         <div class="v">{{ stats.total }}<small>个</small></div>
-        <div class="d">目录中可接入的应用</div>
       </div>
       <div class="stat-card">
         <div class="k">已上架</div>
         <div class="v">{{ stats.online }}<small>个</small></div>
-        <div class="d">通过审核可对外提供能力</div>
       </div>
       <div class="stat-card">
         <div class="k">我已授权</div>
         <div class="v">{{ stats.authorized }}<small>个</small></div>
-        <div class="d">当前账号已完成授权且启用</div>
       </div>
       <div class="stat-card">
         <div class="k">扫描高风险</div>
         <div class="v">{{ stats.highRisk }}<small>个</small></div>
-        <div class="d">存在明文端点或全量权限</div>
       </div>
     </div>
 
@@ -50,18 +45,16 @@
         <div v-if="connectors.length" class="cards">
           <div v-for="item in connectors" :key="item.id" class="card">
             <div class="card-h">
-              <div class="logo">{{ item.logoText || item.name.slice(0, 1) }}</div>
-              <div class="card-title">
+              <div class="card-title-main">
+                <div class="logo">{{ item.logoText || item.name.slice(0, 1) }}</div>
                 <div class="name">
                   {{ item.name }}
                   <span v-if="item.builtin" class="chip">官方</span>
                 </div>
-                <div class="small muted">{{ item.vendor }} · {{ item.category }}</div>
+                <span class="chip" :class="statusClass(item.authStatus)">{{ item.authStatus }}</span>
               </div>
-              <span class="chip" :class="statusClass(item.authStatus)">{{ item.authStatus }}</span>
             </div>
 
-            <div class="desc">{{ item.description }}</div>
 
             <div class="meta">
               <span class="chip">{{ item.authType === 'oauth2' ? 'OAuth2' : 'API Key' }}</span>
@@ -336,12 +329,11 @@ async function onSubmit(item: ConnectorView) {
 .chip.danger { background: rgb(var(--red-1)); color: rgb(var(--red-6)); }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
 .card { border: 1px solid var(--color-border-2); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 10px; background: var(--color-bg-1); }
-.card-h { display: flex; align-items: flex-start; gap: 10px; }
-.logo { width: 36px; height: 36px; border-radius: 8px; background: rgb(var(--primary-1)); color: rgb(var(--primary-6)); display: flex; align-items: center; justify-content: center; font-weight: 600; flex: none; }
-.card-title { flex: 1; min-width: 0; }
-.card-title .name { font-weight: 600; display: flex; align-items: center; gap: 6px; }
-.desc { color: var(--color-text-2); font-size: 13px; line-height: 1.6; min-height: 42px; }
-.meta { display: flex; flex-wrap: wrap; gap: 4px; }
+.card-h { display: flex; justify-content: center; }
+.card-title-main { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; width: 100%; padding-bottom: 10px; border-bottom: 1px solid var(--color-border-1); }
+.logo { width: 46px; height: 46px; border-radius: 12px; background: rgb(var(--primary-1)); color: rgb(var(--primary-6)); display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 700; flex: none; }
+.card-title-main .name { font-size: 19px; font-weight: 700; letter-spacing: 0.3px; display: flex; align-items: center; justify-content: center; gap: 6px; }
+.meta { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; }
 .auth-line { display: flex; align-items: center; gap: 6px; padding-top: 8px; border-top: 1px dashed var(--color-border-2); }
 .auth-line .arco-switch { margin-left: auto; }
 .card-f { display: flex; gap: 8px; flex-wrap: wrap; }

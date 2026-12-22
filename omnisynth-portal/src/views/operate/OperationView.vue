@@ -18,22 +18,18 @@
           <div class="stat-card">
             <div class="k">累计运行次数<div class="stat-icon"><icon-thunderbolt /></div></div>
             <div class="v">{{ metrics.totalRuns.toLocaleString() }}<small>次</small></div>
-            <div class="d">成功 {{ sla?.successRuns ?? 0 }} · 失败 {{ sla?.failedRuns ?? 0 }}</div>
           </div>
           <div class="stat-card">
             <div class="k">运行成功率<div class="stat-icon"><icon-check-circle /></div></div>
             <div class="v">{{ metrics.successRate }}<small>%</small></div>
-            <div class="d">按执行记录实时计算</div>
           </div>
           <div class="stat-card">
             <div class="k">启用账号<div class="stat-icon"><icon-user /></div></div>
             <div class="v">{{ metrics.activeUsers }}<small>人</small></div>
-            <div class="d">来自系统用户列表</div>
           </div>
           <div class="stat-card">
             <div class="k">平均耗时<div class="stat-icon"><icon-schedule /></div></div>
             <div class="v">{{ metrics.avgDurationMs }}<small>ms</small></div>
-            <div class="d">P95 {{ metrics.p95DurationMs }} ms</div>
           </div>
         </div>
 
@@ -66,22 +62,18 @@
           <div class="stat-card">
             <div class="k">执行总数<div class="stat-icon"><icon-safe /></div></div>
             <div class="v">{{ sla?.totalRuns ?? 0 }}<small>次</small></div>
-            <div class="d">含成功、失败、运行中</div>
           </div>
           <div class="stat-card">
             <div class="k">P95 响应时延<div class="stat-icon"><icon-schedule /></div></div>
             <div class="v">{{ p95Seconds }}<small>s</small></div>
-            <div class="d">目标 ≤ 1.5s</div>
           </div>
           <div class="stat-card">
             <div class="k">工作流成功率<div class="stat-icon"><icon-check-circle /></div></div>
             <div class="v">{{ sla?.successRate ?? 0 }}<small>%</small></div>
-            <div class="d">目标 ≥ 98%</div>
           </div>
           <div class="stat-card">
             <div class="k">运行中 / 待确认<div class="stat-icon"><icon-user-group /></div></div>
             <div class="v">{{ sla?.runningRuns ?? 0 }}<small>/ {{ sla?.waitingRuns ?? 0 }}</small></div>
-            <div class="d">运行中 / 等待人工确认</div>
           </div>
         </div>
 

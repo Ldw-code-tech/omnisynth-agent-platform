@@ -89,12 +89,10 @@
       <div class="stat-card">
         <div class="k">步骤</div>
         <div class="v">{{ task?.finishedSteps ?? 0 }}<small>/ {{ task?.totalSteps ?? 0 }}</small></div>
-        <div class="d" style="color: var(--ink-3)">{{ task?.currentNodeLabel || '尚未开始执行' }}</div>
       </div>
       <div class="stat-card">
         <div class="k">时间</div>
         <div class="v time">{{ task?.startedAt || '—' }}</div>
-        <div class="d" style="color: var(--ink-3)">结束：{{ task?.finishedAt || '—' }}</div>
       </div>
     </div>
 

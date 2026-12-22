@@ -2,8 +2,7 @@
   <div class="wf-list">
     <div class="page-head">
       <div>
-        <h1>编排中心</h1>
-        <p class="sub">两种编排模式共用同一套执行链路：拖拽画布精确控制每一步，或用一句话让智能体自主规划</p>
+        <div class="page-title page-title-center">编排中心</div>
       </div>
       <div class="acts">
         <a-button @click="openDrafts">
@@ -26,8 +25,7 @@
       >
         <span class="mode-icon"><component :is="m.icon" /></span>
         <div class="mode-body">
-          <b>{{ m.title }}</b>
-          <span class="mode-desc">{{ m.desc }}</span>
+          <b class="mode-title">{{ m.title }}</b>
         </div>
         <span v-if="mode === m.key" class="chip primary">当前</span>
       </div>
@@ -39,7 +37,6 @@
         <div class="panel-b">
           <div class="plan-head">
             <b>描述业务目标，自动生成可编辑的工作流</b>
-            <span class="small muted">生成的是流程图资产：确认后保存到工作流列表，可继续拖拽调整并发布上线</span>
           </div>
           <a-textarea
             v-model="planGoal"
@@ -56,10 +53,6 @@
               <template #icon><icon-thunderbolt /></template>生成流程
             </a-button>
           </div>
-          <div class="small muted mt8">
-            生成结果先以预览形式给出，不会直接入库；确认保存后可在编辑器中继续增删节点、配置属性并发布。
-          </div>
-
           <!-- 生成结果预览：确认前可丢弃，避免垃圾流程进入流程库 -->
           <div v-if="generated" class="gen-box mt12">
             <div class="row between">
@@ -89,22 +82,18 @@
       <div class="stat-card">
         <div class="k"><span>流程总数</span><span class="stat-icon"><icon-branch /></span></div>
         <div class="v">{{ stats.total }}<small>个</small></div>
-        <div class="d">覆盖 {{ domains.length }} 个业务域</div>
       </div>
       <div class="stat-card">
         <div class="k"><span>已上线</span><span class="stat-icon" style="background:var(--success-bg);color:#00b42a"><icon-check-circle /></span></div>
         <div class="v">{{ stats.online }}<small>个</small></div>
-        <div class="d">可直接被智能体与用户调用</div>
       </div>
       <div class="stat-card">
         <div class="k"><span>灰度中</span><span class="stat-icon" style="background:var(--warning-bg);color:#ff7d00"><icon-clock-circle /></span></div>
         <div class="v">{{ stats.gray }}<small>个</small></div>
-        <div class="d">按比例放量，观察运行指标</div>
       </div>
       <div class="stat-card">
         <div class="k"><span>平均成功率</span><span class="stat-icon" style="background:var(--purple-bg);color:#722ed1"><icon-bar-chart /></span></div>
         <div class="v">{{ stats.avg }}<small>%</small></div>
-        <div class="d">按全部流程运行数据加权平均</div>
       </div>
     </div>
 
@@ -129,21 +118,13 @@
       <div class="mt8">未找到匹配的工作流，请调整筛选条件</div>
     </div>
 
-    <!-- 工作流卡片：状态、触发方式、节点数与 HITL 标记，底部展示运行指标与版本链操作 -->
+    <!-- 工作流卡片：标题居中放大，下方保留状态、标签与运行指标 -->
     <div v-else-if="mode === 'flow'" class="wf-grid mt16">
       <div v-for="wf in filtered" :key="wf.id" class="wf-card panel">
-        <div class="card-top">
-          <span class="wf-ic"><icon-branch /></span>
-          <div class="flex1">
-            <div class="row between gap8">
-              <b class="name">{{ wf.name }}</b>
-              <span class="chip" :class="statusClass(wf.status)"><span class="dot"></span>{{ wf.status }}</span>
-            </div>
-            <div class="meta">{{ wf.domain }} · 责任人 {{ wf.owner }}</div>
-          </div>
+        <div class="card-title">
+          <b class="name">{{ wf.name }}</b>
+          <span class="chip" :class="statusClass(wf.status)"><span class="dot"></span>{{ wf.status }}</span>
         </div>
-
-        <p class="desc">{{ wf.description }}</p>
 
         <div class="tags">
           <span class="chip primary">{{ wf.version }}</span>
@@ -277,18 +258,16 @@ const drafts = ref<WorkflowCard[]>([])
 /** 编排模式：flow = 流程编排（手绘 DAG）；plan = 自主规划（目标驱动） */
 const mode = ref<'flow' | 'plan'>('flow')
 
-/** 模式卡片配置：图标、标题与一句话说明，让用户一眼分清两种编排方式的差异 */
+/** 模式卡片配置：只保留图标与标题 */
 const MODES = [
   {
     key: 'flow' as const,
     title: '流程编排',
-    desc: '拖拽节点画出确定流程，每一步可控、可审计',
     icon: IconBranch
   },
   {
     key: 'plan' as const,
     title: '自主规划',
-    desc: '描述目标，智能体自动拆解步骤并逐步执行',
     icon: IconThunderbolt
   }
 ]
@@ -536,26 +515,25 @@ async function removeDraft(id: string) {
 </script>
 
 <style scoped>
-/* 页头副标题（T-M2-14）：说明双模式定位 */
-.page-head .sub { margin: 4px 0 0; font-size: 12px; color: var(--ink-3); }
-/* 双模式切换卡片：选中态用主色描边 + 浅底，未选中保持中性，视觉上强调「二选一」 */
+/* 双模式切换卡片：选中态用主色描边 + 浅底，标题居中放大 */
 .mode-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
 .mode-card {
-  display: flex; align-items: center; gap: 12px; cursor: pointer;
-  padding: 14px 16px; border-radius: 12px; border: 1px solid var(--line-1, #e5e6eb);
+  position: relative;
+  display: flex; align-items: center; justify-content: center; gap: 12px; cursor: pointer;
+  padding: 22px 16px; border-radius: 12px; border: 1px solid var(--line-1, #e5e6eb);
   background: #fff; transition: 0.18s;
 }
 .mode-card:hover { border-color: var(--primary-3, #94bfff); }
 .mode-card.active { border-color: var(--brand, #165dff); background: var(--brand-bg, #f2f7ff); }
+.mode-card .chip { position: absolute; right: 12px; top: 12px; }
 .mode-icon {
   width: 38px; height: 38px; border-radius: 10px; flex: 0 0 38px;
   display: flex; align-items: center; justify-content: center;
   background: var(--fill-1, #f7f8fa); font-size: 18px; color: var(--ink-2);
 }
 .mode-card.active .mode-icon { background: #fff; color: var(--brand, #165dff); }
-.mode-body { display: flex; flex-direction: column; gap: 3px; flex: 1; }
-.mode-body b { font-size: 14px; }
-.mode-desc { font-size: 12px; color: var(--ink-3); }
+.mode-body { display: flex; align-items: center; }
+.mode-title { font-size: 17px; font-weight: 600; letter-spacing: 0.2px; }
 /* 自主规划面板 */
 .plan-panel { padding: 0; }
 .plan-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
@@ -577,27 +555,21 @@ async function removeDraft(id: string) {
 .wf-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .wf-card { padding: 15px 16px; transition: 0.18s; }
 .wf-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(20, 32, 57, 0.09); border-color: var(--primary-3, #94bfff); }
-.card-top { display: flex; align-items: center; gap: 10px; }
-.wf-ic {
-  width: 40px; height: 40px; border-radius: 10px; flex: 0 0 40px;
-  display: flex; align-items: center; justify-content: center;
-  background: var(--brand-bg); color: var(--brand); font-size: 18px;
+/* 卡片标题：只保留名称，放大居中展示 */
+.card-title {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  text-align: center; padding: 6px 0 14px; border-bottom: 1px solid var(--line-2); margin-bottom: 12px;
 }
-.name { font-size: 14.5px; }
-.meta { font-size: 11px; color: var(--ink-3); margin-top: 3px; }
-.desc {
-  font-size: 12px; color: var(--ink-2); line-height: 1.65; margin: 10px 0;
-  min-height: 39px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-}
-.tags { display: flex; gap: 5px; flex-wrap: wrap; }
+.name { font-size: 19px; font-weight: 700; letter-spacing: 0.3px; }
+.tags { display: flex; gap: 5px; flex-wrap: wrap; justify-content: center; }
 .wf-metrics {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px; margin-top: 12px; padding: 10px 12px;
   background: var(--fill-1); border-radius: 8px;
 }
-.metric { display: flex; flex-direction: column; gap: 3px; }
-.metric span { font-size: 11px; color: var(--ink-3); }
-.metric b { font-size: 14px; color: var(--ink-1); }
+.metric { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+.metric span { font-size: 12px; color: var(--ink-3); }
+.metric b { font-size: 19px; font-weight: 700; color: var(--ink-1); }
 .card-foot {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   margin-top: 11px; padding-top: 10px; border-top: 1px solid var(--line-2);

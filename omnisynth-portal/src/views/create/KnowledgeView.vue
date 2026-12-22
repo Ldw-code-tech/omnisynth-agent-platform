@@ -22,7 +22,6 @@
           <div class="stat-icon"><icon-book /></div>
         </div>
         <div class="v">{{ metrics.total }}<small>个</small></div>
-        <div class="d">覆盖制度、会议、合同、人事等场景</div>
       </div>
       <div class="stat-card">
         <div class="k">
@@ -30,7 +29,6 @@
           <div class="stat-icon"><icon-file /></div>
         </div>
         <div class="v">{{ metrics.docs.toLocaleString() }}<small>篇</small></div>
-        <div class="d">支持 PDF / Office / HTML / 图片 / 文本</div>
       </div>
       <div class="stat-card">
         <div class="k">
@@ -38,7 +36,6 @@
           <div class="stat-icon"><icon-storage /></div>
         </div>
         <div class="v">{{ metrics.chunks.toLocaleString() }}<small>段</small></div>
-        <div class="d">按固定窗口 / 标题 / 语义 / 表格切分</div>
       </div>
       <div class="stat-card">
         <div class="k">
@@ -46,7 +43,6 @@
           <div class="stat-icon"><icon-thunderbolt /></div>
         </div>
         <div class="v">{{ metrics.vectorRate }}<small>%</small></div>
-        <div class="d">未完成的库需补跑向量化任务</div>
       </div>
     </div>
 

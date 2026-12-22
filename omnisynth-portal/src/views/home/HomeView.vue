@@ -38,22 +38,18 @@
       <div class="stat-card">
         <div class="k">已上线智能体<div class="stat-icon"><icon-robot /></div></div>
         <div class="v">{{ metrics.agentsOnline }}<small>/ {{ metrics.agentsTotal }}</small></div>
-        <div class="d">来自智能体统计接口</div>
       </div>
       <div class="stat-card">
         <div class="k">已发布工作流<div class="stat-icon"><icon-branch /></div></div>
         <div class="v">{{ metrics.workflowsOnline }}<small>/ {{ metrics.workflowsTotal }}</small></div>
-        <div class="d">流程即智能体 · 统一纳管</div>
       </div>
       <div class="stat-card">
         <div class="k">MCP 服务<div class="stat-icon"><icon-link /></div></div>
         <div class="v">{{ metrics.mcpOnline }}<small>/ {{ metrics.mcpTotal }}</small></div>
-        <div class="d">已上架服务 / 全部注册服务</div>
       </div>
       <div class="stat-card">
         <div class="k">待我确认<div class="stat-icon"><icon-safe /></div></div>
         <div class="v">{{ metrics.pendingHitl }}<small>项</small></div>
-        <div class="d" style="color: var(--ink-3)">高风险动作人工确认</div>
       </div>
     </div>
 

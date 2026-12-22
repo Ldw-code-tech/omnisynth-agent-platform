@@ -21,22 +21,18 @@
       <div class="stat-card">
         <div class="k">智能体总数<div class="stat-icon"><icon-robot /></div></div>
         <div class="v">{{ stats.total }}<small>个</small></div>
-        <div class="d" style="color: var(--ink-3)">覆盖 {{ domainOptions.length }} 大业务域</div>
       </div>
       <div class="stat-card">
         <div class="k">已上线<div class="stat-icon"><icon-check-circle /></div></div>
         <div class="v">{{ stats.online }}<small>个</small></div>
-        <div class="d">稳定运行 · 全量可用</div>
       </div>
       <div class="stat-card">
         <div class="k">灰度中<div class="stat-icon"><icon-experiment /></div></div>
         <div class="v">{{ stats.gray }}<small>个</small></div>
-        <div class="d" style="color: var(--warning)">按比例放量观察</div>
       </div>
       <div class="stat-card">
         <div class="k">草稿<div class="stat-icon"><icon-edit /></div></div>
         <div class="v">{{ stats.draft }}<small>个</small></div>
-        <div class="d" style="color: var(--ink-3)">待完成 Prompt / 工具编排</div>
       </div>
     </div>
 
@@ -71,17 +67,10 @@
     <!-- 卡片视图 -->
     <div v-else-if="viewMode === 'card'" class="cards mt16">
       <div v-for="a in paged" :key="a.id" class="agent-card panel">
-        <div class="card-top">
-          <div class="agent-ic"><icon-robot :size="19" /></div>
-          <div class="flex1">
-            <div class="row between">
-              <b class="name">{{ a.name }}</b>
-              <span class="chip" :class="statusClass(a.status)"><span class="dot"></span>{{ a.status }}</span>
-            </div>
-            <div class="meta">{{ a.domain }} · {{ a.group }} · 责任人 {{ a.owner }}</div>
-          </div>
+        <div class="card-title">
+          <b class="name">{{ a.name }}</b>
+          <span class="chip" :class="statusClass(a.status)"><span class="dot"></span>{{ a.status }}</span>
         </div>
-        <p class="desc">{{ a.description }}</p>
         <div class="tags">
           <span class="chip primary">{{ a.form }}</span>
           <span class="chip success">{{ a.agentType }}</span>
@@ -601,22 +590,16 @@ onMounted(async () => {
 .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .agent-card { padding: 15px 16px; transition: 0.18s; }
 .agent-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(20, 32, 57, 0.09); border-color: var(--primary-3, #94bfff); }
-.card-top { display: flex; gap: 10px; align-items: center; }
-.agent-ic {
-  width: 40px; height: 40px; border-radius: 10px; flex: 0 0 40px;
-  display: flex; align-items: center; justify-content: center;
-  background: var(--brand-bg); color: var(--brand);
+/* 卡片标题：只保留名称，放大居中展示 */
+.card-title {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  text-align: center; padding: 18px 0 16px; border-bottom: 1px solid var(--line-2); margin-bottom: 12px;
 }
-.name { font-size: 14.5px; }
-.meta { font-size: 11px; color: var(--ink-3); margin-top: 3px; }
-.desc {
-  font-size: 12px; color: var(--ink-2); line-height: 1.65; margin: 10px 0; min-height: 39px;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-}
-.tags { display: flex; gap: 5px; flex-wrap: wrap; }
+.name { font-size: 21px; font-weight: 700; letter-spacing: 0.3px; }
+.tags { display: flex; gap: 5px; flex-wrap: wrap; justify-content: center; }
 .card-foot {
-  display: flex; align-items: center; gap: 14px; margin-top: 11px; padding-top: 10px;
-  border-top: 1px solid var(--line-2); font-size: 11px; color: var(--ink-3);
+  display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 11px; padding-top: 10px;
+  border-top: 1px solid var(--line-2); font-size: 11px; color: var(--ink-3); flex-wrap: wrap;
 }
 .card-foot b { color: var(--ink-1); font-size: 11.5px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 14px; }

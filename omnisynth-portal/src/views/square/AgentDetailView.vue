@@ -43,10 +43,6 @@
                 <span class="chip" :class="statusClass(agent.status)"><span class="dot"></span>{{ agent.status }}</span>
                 <span v-if="agent.hitl" class="chip danger">人工确认</span>
               </div>
-              <div class="desc">
-                版本 <b class="mono">{{ agent.version }}</b> · {{ agent.form }} · 责任人 {{ agent.owner }} ·
-                优先级 <b>{{ agent.priority }}</b> · 更新于 {{ agent.updatedAt }}
-              </div>
             </div>
           </div>
         </div>

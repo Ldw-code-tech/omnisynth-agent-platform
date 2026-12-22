@@ -164,7 +164,6 @@ onBeforeUnmount(stopStream)
     <div class="page-head">
       <div>
         <h1>沙箱运行态</h1>
-        <p class="sub">查看隔离执行环境的资源配额、空闲倒计时与状态流转，支持恢复与手动回收</p>
       </div>
       <div class="acts">
         <a-button :loading="loading" @click="load">

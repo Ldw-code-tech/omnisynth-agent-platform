@@ -21,7 +21,6 @@
         <div class="v">
           {{ metrics.online }}<small>/ {{ services.length }}</small>
         </div>
-        <div class="d">覆盖企业微信、会议、OA、文档、CRM</div>
       </div>
       <div class="stat-card">
         <div class="k">
@@ -29,7 +28,6 @@
           <div class="stat-icon"><icon-tool /></div>
         </div>
         <div class="v">{{ metrics.tools }}<small>个</small></div>
-        <div class="d">按需授权给智能体调用</div>
       </div>
       <div class="stat-card">
         <div class="k">
@@ -37,7 +35,6 @@
           <div class="stat-icon"><icon-thunderbolt /></div>
         </div>
         <div class="v">{{ metrics.calls.toLocaleString() }}<small>次</small></div>
-        <div class="d">近 30 日网关转发累计</div>
       </div>
       <div class="stat-card">
         <div class="k">
@@ -45,7 +42,6 @@
           <div class="stat-icon"><icon-check-circle /></div>
         </div>
         <div class="v">{{ metrics.avgSuccess }}<small>%</small></div>
-        <div class="d">失败请求自动重试并留痕</div>
       </div>
     </div>
 

@@ -3,7 +3,6 @@
     <div class="page-head">
       <div>
         <h1>文档中心</h1>
-        <p class="desc">接入文档、服务协议与合规材料统一归集，随平台版本持续更新。</p>
       </div>
       <div class="acts">
         <span class="chip primary">{{ DOCS.length }} 份文档</span>

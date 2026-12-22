@@ -17,26 +17,18 @@
       <div class="stat-card">
         <div class="k">进行中会话<div class="stat-icon"><icon-message /></div></div>
         <div class="v">{{ activeSessions }}<small>个</small></div>
-        <div class="d" style="color: var(--ink-3)">点击「我的会话」可继续对话</div>
       </div>
       <div class="stat-card">
         <div class="k">运行中任务<div class="stat-icon"><icon-thunderbolt /></div></div>
         <div class="v">{{ runningTasks }}<small>个</small></div>
-        <div class="d" style="color: var(--ink-3)">来自工作流运行引擎</div>
       </div>
       <div class="stat-card">
         <div class="k">待我审批<div class="stat-icon"><icon-check-square /></div></div>
         <div class="v">{{ pendingApprovalCount }}<small>项</small></div>
-        <div class="d" :style="{ color: pendingApprovalCount ? 'var(--warning)' : 'var(--ink-3)' }">
-          {{ pendingApprovalCount ? '请及时处理，避免阻塞发布' : '暂无待审批事项' }}
-        </div>
       </div>
       <div class="stat-card">
         <div class="k">待我确认<div class="stat-icon"><icon-clock-circle /></div></div>
         <div class="v">{{ pendingHitlCount }}<small>项</small></div>
-        <div class="d" :style="{ color: pendingHitlCount ? 'var(--danger)' : 'var(--ink-3)' }">
-          {{ pendingHitlCount ? '高风险动作需人工确认' : '暂无待确认事项' }}
-        </div>
       </div>
     </div>
 

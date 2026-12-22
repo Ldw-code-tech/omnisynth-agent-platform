@@ -25,22 +25,18 @@
       <div class="stat-card">
         <div class="k">租户总数</div>
         <div class="v">{{ tenants.length }}</div>
-        <div class="d">覆盖试点与事业部</div>
       </div>
       <div class="stat-card">
         <div class="k">正常租户</div>
         <div class="v">{{ countOf('正常') }}</div>
-        <div class="d">服务中</div>
       </div>
       <div class="stat-card">
         <div class="k">即将到期</div>
         <div class="v">{{ countOf('即将到期') }}</div>
-        <div class="d">{{ countOf('即将到期') ? '请及时续费' : '暂无' }}</div>
       </div>
       <div class="stat-card">
         <div class="k">已停用</div>
         <div class="v">{{ countOf('已停用') }}</div>
-        <div class="d">{{ countOf('已停用') ? '数据保留 90 天' : '暂无' }}</div>
       </div>
     </div>
 

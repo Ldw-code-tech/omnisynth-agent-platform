@@ -3,7 +3,6 @@
     <div class="page-head">
       <div>
         <h1>菜单管理</h1>
-        <p class="sub">调整当前租户的导航菜单：排序、新增、删除、隐藏，配置仅对本租户生效</p>
       </div>
       <div class="row gap8">
         <a-button @click="resetDefaults">
