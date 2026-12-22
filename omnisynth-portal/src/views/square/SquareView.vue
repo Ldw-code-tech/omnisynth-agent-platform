@@ -299,11 +299,6 @@
               <a-option v-for="f in FORMS" :key="f" :value="f">{{ f }}</a-option>
             </a-select>
           </a-form-item>
-          <a-form-item label="优先级">
-            <a-select v-model="form.priority">
-              <a-option value="P0">P0</a-option><a-option value="P1">P1</a-option><a-option value="P2">P2</a-option>
-            </a-select>
-          </a-form-item>
         </div>
         <a-form-item label="简介">
           <a-textarea v-model="form.description" :rows="3" placeholder="一句话说明智能体解决什么问题" />

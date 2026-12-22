@@ -461,13 +461,6 @@
               <a-option v-for="f in AGENT_FORMS" :key="f" :value="f">{{ f }}</a-option>
             </a-select>
           </a-form-item>
-          <a-form-item label="优先级">
-            <a-select v-model="agentForm.priority">
-              <a-option value="P0">P0</a-option>
-              <a-option value="P1">P1</a-option>
-              <a-option value="P2">P2</a-option>
-            </a-select>
-          </a-form-item>
         </div>
         <div class="form-grid">
           <a-form-item label="负责人">
