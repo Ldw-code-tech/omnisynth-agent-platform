@@ -22,6 +22,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -70,6 +71,8 @@ public class ChatService {
     /** @专家 解析与人设注入（T-M6-06） */
     private final com.omnisynth.prompt.ExpertMentionResolver expertMentionResolver;
     private final com.omnisynth.prompt.ExpertService expertService;
+    /** 外部智能体转发：链接接入 / API 接入的对话走这里，不经过本地模型路由 */
+    private final com.omnisynth.agent.ExternalAgentClient externalAgentClient;
 
     public ChatService(ChatSessionRepository sessionRepository, ChatMessageRepository messageRepository,
                        ModelRouterService modelRouterService, AgentRepository agentRepository,
@@ -87,7 +90,8 @@ public class ChatService {
                        com.omnisynth.memory.MemoryExtractor memoryExtractor,
                        com.omnisynth.prompt.PromptTemplateService promptTemplateService,
                        com.omnisynth.prompt.ExpertMentionResolver expertMentionResolver,
-                       com.omnisynth.prompt.ExpertService expertService) {
+                       com.omnisynth.prompt.ExpertService expertService,
+                       com.omnisynth.agent.ExternalAgentClient externalAgentClient) {
         this.sessionRepository = sessionRepository;
         this.messageRepository = messageRepository;
         this.modelRouterService = modelRouterService;
@@ -108,6 +112,7 @@ public class ChatService {
         this.promptTemplateService = promptTemplateService;
         this.expertMentionResolver = expertMentionResolver;
         this.expertService = expertService;
+        this.externalAgentClient = externalAgentClient;
     }
 
     /**
@@ -256,6 +261,18 @@ public class ChatService {
         enforceInputGuards("对话消息", question, sessionId);
         appendMessage(sessionId, "user", question, 0, 0, writeParts(request.parts()));
         ChatSessionEntity updated = touch(session, question);
+
+        // 外部智能体：直接转发给第三方，不回落到本地模型
+        AgentEntity external = externalAgentOf(updated);
+        if (external != null) {
+            com.omnisynth.agent.ExternalAgentClient.Forwarded forwarded =
+                    externalAgentClient.forward(external, question, historyOf(sessionId, 10));
+            ChatMessageEntity assistant = appendMessage(sessionId, "assistant", forwarded.content(),
+                    0, forwarded.latencyMs());
+            captureMemory(updated, question);
+            return new ChatDtos.ReplyView(sessionId, toMessageView(assistant),
+                    assistant.getTokens(), assistant.getLatencyMs());
+        }
 
         // 视觉能力判定（T-M5-03）：模型不支持看图时，图片不送模型，但会以文字提示用户
         boolean vision = composer.supportsVision(updated.getModelId());
@@ -445,6 +462,30 @@ public class ChatService {
             List<ModelDtos.ChatMessage> messages = composer.withImages(
                     List.of(new ModelDtos.ChatMessage("user", injected.augmented())),
                     composed.imageDataUrls(), vision);
+
+            // 外部智能体：转发第三方后按片段推送，前端交互与本地模型保持一致
+            AgentEntity external = externalAgentOf(updated);
+            if (external != null) {
+                String content = forwardExternal(sender, updated, external, question);
+                ChatMessageEntity assistant = appendMessage(updated.getId(), "assistant", content, 0, 0);
+                captureMemory(updated, question);
+                Map<String, Object> extDone = new LinkedHashMap<>();
+                extDone.put("sessionId", updated.getId());
+                extDone.put("messageId", assistant.getId());
+                extDone.put("userMessageId", userMessage.getId());
+                extDone.put("tokens", 0);
+                extDone.put("latencyMs", assistant.getLatencyMs());
+                extDone.put("model", external.getName());
+                extDone.put("fallback", false);
+                extDone.put("sources", List.of());
+                extDone.put("parts", request.parts() == null ? List.of() : request.parts());
+                // 标记来源，前端可展示「外部接入」角标
+                extDone.put("external", true);
+                extDone.put("accessMode", external.getAccessMode());
+                emitter.send(SseEmitter.event().name("done").data(extDone, MediaType.APPLICATION_JSON));
+                emitter.complete();
+                return;
+            }
 
             // 真实逐 token 流式：上游增量直接转发给前端，不再整包取回后回放
             ModelDtos.ChatResult result = modelRouterService.streamChatMessages(
@@ -729,6 +770,56 @@ public class ChatService {
                 .map(this::resolveAgentPrompt)
                 .filter(prompt -> prompt != null && !prompt.isBlank())
                 .orElse(DEFAULT_SYSTEM_PROMPT);
+    }
+
+    /**
+     * 取出会话绑定的外部智能体；平台自建（NATIVE）返回 null，走原有模型链路。
+     *
+     * <p>只有「链接接入」和「配置了地址的 API 接入」才会转发，避免接入方式被切换
+     * 但字段缺失时误判成外部调用。</p>
+     */
+    private AgentEntity externalAgentOf(ChatSessionEntity session) {
+        if (session == null || session.getAgentId() == null) {
+            return null;
+        }
+        AgentEntity agent = agentRepository.findById(session.getAgentId()).orElse(null);
+        boolean external = com.omnisynth.agent.ExternalAgentClient.isExternal(agent)
+                || com.omnisynth.agent.ExternalAgentClient.isApiAgent(agent);
+        return external ? agent : null;
+    }
+
+    /** 取最近若干轮历史，转成对端可读的 {role, content} 结构（时间正序） */
+    private List<Map<String, String>> historyOf(String sessionId, int limit) {
+        List<ChatMessageEntity> recent = messageRepository.findBySessionIdOrderByCreatedAtAsc(sessionId);
+        List<Map<String, String>> history = new ArrayList<>();
+        int from = Math.max(0, recent.size() - limit);
+        for (ChatMessageEntity m : recent.subList(from, recent.size())) {
+            if (m.getContent() == null || m.getContent().isBlank()) {
+                continue;
+            }
+            history.add(Map.of("role", "user".equalsIgnoreCase(m.getRole()) ? "user" : "assistant",
+                    "content", m.getContent()));
+        }
+        return history;
+    }
+
+    /**
+     * 流式转发外部智能体：按 24 字符切片推送 delta，前端呈现与本地模型一致。
+     *
+     * @return 第三方返回的完整正文，供调用方落库
+     */
+    private String forwardExternal(StreamSender sender, ChatSessionEntity session,
+                                   AgentEntity agent, String question) {
+        com.omnisynth.agent.ExternalAgentClient.Forwarded forwarded =
+                externalAgentClient.forward(agent, question, historyOf(session.getId(), 10));
+        sender.emit("external", Map.of("agentName", agent.getName(),
+                "accessMode", agent.getAccessMode() == null ? "" : agent.getAccessMode()));
+        String content = forwarded.content();
+        int step = 24;
+        for (int i = 0; i < content.length(); i += step) {
+            sender.emit("delta", Map.of("text", content.substring(i, Math.min(content.length(), i + step))));
+        }
+        return content;
     }
 
     private ChatDtos.SessionView toView(ChatSessionEntity entity) {
