@@ -26,9 +26,12 @@ import java.util.List;
 public class WorkflowController {
 
     private final WorkflowService workflowService;
+    private final WorkflowGeneratorService workflowGeneratorService;
 
-    public WorkflowController(WorkflowService workflowService) {
+    public WorkflowController(WorkflowService workflowService,
+                              WorkflowGeneratorService workflowGeneratorService) {
         this.workflowService = workflowService;
+        this.workflowGeneratorService = workflowGeneratorService;
     }
 
     /** 工作流列表：支持状态、业务域与关键词筛选 */
@@ -49,6 +52,26 @@ public class WorkflowController {
     @PostMapping
     public ApiResult<WorkflowCardDto> create(@Valid @RequestBody WorkflowRequests.CreateRequest request) {
         return ApiResult.ok(workflowService.create(request));
+    }
+
+    /**
+     * 自主规划：把一句业务目标生成为可编辑的工作流 DAG。
+     *
+     * <p>只返回预览稿，不落库；用户在工作流弹窗确认后再走创建与保存接口，
+     * 避免模型产出直接污染流程库。</p>
+     */
+    @PostMapping("/generate")
+    public ApiResult<GenerateView> generate(@RequestBody WorkflowRequests.GenerateRequest request) {
+        WorkflowGeneratorService.Result result = workflowGeneratorService.generate(
+                request.goal(), request.name(), request.modelId(), request.maxNodes());
+        WorkflowDsl.ValidationResult v = result.validation();
+        return ApiResult.ok(new GenerateView(result.dsl(), v.executionOrder(), v.nodeCount(),
+                v.edgeCount(), v.warnings(), result.tokens()));
+    }
+
+    /** 生成结果视图：DSL + 执行顺序 + 规模 + 告警，供前端预览卡片展示 */
+    public record GenerateView(WorkflowDsl dsl, List<String> executionOrder, int nodeCount,
+                               int edgeCount, List<String> warnings, long tokens) {
     }
 
     /** 保存画布：newVersion=true 时同时写入版本链 */

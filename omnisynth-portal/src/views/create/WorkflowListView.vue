@@ -38,50 +38,46 @@
       <div class="panel plan-panel">
         <div class="panel-b">
           <div class="plan-head">
-            <b>用一句话描述目标，智能体自动拆解步骤</b>
-            <span class="small muted">计划生成后可预览、修改、重排，确认后才开始消耗 Token</span>
+            <b>描述业务目标，自动生成可编辑的工作流</b>
+            <span class="small muted">生成的是流程图资产：确认后保存到工作流列表，可继续拖拽调整并发布上线</span>
           </div>
           <a-textarea
             v-model="planGoal"
-            placeholder="例如：调研三家同类产品的定价策略，汇总成对比表并输出一份 800 字分析结论"
+            placeholder="例如：每周一自动汇总各渠道销售数据，生成周报并推送给区域经理确认后归档"
             :auto-size="{ minRows: 3, maxRows: 6 }"
             class="mt12"
           />
           <div class="plan-acts">
-            <a-input-number v-model="planMaxSteps" :min="1" :max="60" size="small" style="width: 120px">
-              <template #prefix>步数上限</template>
+            <a-input v-model="planName" placeholder="流程名称（留空自动提炼）" size="small" style="width: 200px" allow-clear />
+            <a-input-number v-model="planMaxNodes" :min="3" :max="16" size="small" style="width: 130px">
+              <template #prefix>节点上限</template>
             </a-input-number>
-            <a-input-number v-model="planTokenBudget" :min="1000" :step="10000" size="small" style="width: 170px">
-              <template #prefix>Token 预算</template>
-            </a-input-number>
-            <a-button type="primary" :loading="planning" @click="submitPlanTask">
-              <template #icon><icon-thunderbolt /></template>生成计划
+            <a-button type="primary" :loading="planning" @click="submitPlanGenerate">
+              <template #icon><icon-thunderbolt /></template>生成流程
             </a-button>
-            <a-button @click="goTaskList">查看我的任务</a-button>
           </div>
           <div class="small muted mt8">
-            生成后可在任务详情页查看步骤流与实时进度；两者共用同一执行引擎，控制闸、人工确认与失败处理完全一致。
+            生成结果先以预览形式给出，不会直接入库；确认保存后可在编辑器中继续增删节点、配置属性并发布。
           </div>
-        </div>
-      </div>
 
-      <!-- 最近任务：让用户从编排中心直接回到正在跑的任务 -->
-      <div class="panel mt16">
-        <div class="panel-b">
-          <div class="row between">
-            <b>最近任务</b>
-            <a-link @click="loadRecentTasks">刷新</a-link>
-          </div>
-          <div v-if="taskLoading" class="empty-box small muted">加载中…</div>
-          <div v-else-if="!recentTasks.length" class="empty-box small muted">
-            暂无任务。在上方输入目标即可让智能体自主规划并执行。
-          </div>
-          <div v-else class="task-list mt8">
-            <div v-for="t in recentTasks" :key="t.id" class="task-row" @click="openTask(t.id)">
-              <span class="chip" :class="taskStatusClass(t.status)">{{ t.statusText }}</span>
-              <span class="task-goal">{{ t.goal }}</span>
-              <span class="task-progress">{{ t.finishedSteps }}/{{ t.totalSteps }} 步</span>
-              <span class="task-time">{{ t.startedAt || '—' }}</span>
+          <!-- 生成结果预览：确认前可丢弃，避免垃圾流程进入流程库 -->
+          <div v-if="generated" class="gen-box mt12">
+            <div class="row between">
+              <b>{{ generated.dsl.name }}</b>
+              <span class="small muted">节点 {{ generated.nodeCount }} · 连线 {{ generated.edgeCount }} · 消耗 {{ generated.tokens }} token</span>
+            </div>
+            <div class="gen-flow mt8">
+              <div v-for="id in generated.executionOrder" :key="id" class="gen-node">
+                <span class="chip">{{ nodeTypeLabel(generated.dsl.nodes.find(n => n.id === id)?.type) }}</span>
+                <span class="gen-label">{{ generated.dsl.nodes.find(n => n.id === id)?.label }}</span>
+              </div>
+            </div>
+            <div v-if="generated.warnings?.length" class="small muted mt8">
+              提示：{{ generated.warnings.join('；') }}
+            </div>
+            <div class="row gap8 mt12">
+              <a-button type="primary" size="small" :loading="savingPlan" @click="saveGenerated">保存并编辑</a-button>
+              <a-button size="small" @click="discardGenerated">丢弃</a-button>
             </div>
           </div>
         </div>
@@ -249,8 +245,8 @@ import {
   IconBarChart, IconBranch, IconCheckCircle, IconClockCircle, IconFile, IconInfoCircle, IconPlus, IconSearch,
   IconThunderbolt
 } from '@arco-design/web-vue/es/icon'
-import { api, taskApi } from '@/api'
-import type { TaskView } from '@/api'
+import { api } from '@/api'
+import type { GeneratedWorkflow } from '@/api'
 import { runtime, runtimeAvailable } from '@/api/runtime'
 import type { LifecycleStatus, Workflow, WorkflowCard } from '@/types'
 
@@ -299,71 +295,86 @@ const MODES = [
 
 /** 自主规划模式的状态 */
 const planGoal = ref('')
-const planMaxSteps = ref<number>(20)
-const planTokenBudget = ref<number>(200000)
+const planName = ref('')
+const planMaxNodes = ref<number>(8)
+/** 生成中的加载态 */
 const planning = ref(false)
-const recentTasks = ref<TaskView[]>([])
-const taskLoading = ref(false)
+/** 生成结果：确认前只做预览，不落库 */
+const generated = ref<GeneratedWorkflow | null>(null)
+/** 是否已确认并保存，用于按钮文案 */
+const savingPlan = ref(false)
 
-/** 切换模式：进入自主规划时顺带拉一次最近任务，避免用户看到空白 */
+/** 切换模式：离开自主规划时清掉上次的预览稿，避免误保存旧结果 */
 function switchMode(next: 'flow' | 'plan') {
   mode.value = next
-  if (next === 'plan') {
-    loadRecentTasks()
+  if (next !== 'plan') {
+    generated.value = null
   }
 }
 
-/** 生成计划：调用 M2 任务接口，成功后跳转任务详情页做计划预览与确认 */
-async function submitPlanTask() {
+/**
+ * 生成流程：调用生成接口拿到 DAG 预览稿。
+ * 这里刻意不创建任务——目标是把一句需求变成可复用、可编辑的流程图资产，
+ * 与单智能体的任务执行区分开。
+ */
+async function submitPlanGenerate() {
   const goal = planGoal.value.trim()
   if (!goal) {
-    Message.warning('请先描述要完成的任务目标')
+    Message.warning('请先描述要自动化的业务流程')
     return
   }
   planning.value = true
+  generated.value = null
   try {
-    const created = await taskApi.create({
-      goal,
-      maxSteps: planMaxSteps.value,
-      tokenBudget: planTokenBudget.value
-    })
-    Message.success('计划已生成，请预览并确认后开始执行')
-    planGoal.value = ''
-    router.push({ name: 'task-detail', params: { id: created.id } })
+    generated.value = await api.generateWorkflow(goal, planName.value.trim(), planMaxNodes.value)
+    Message.success(`已生成 ${generated.value.nodeCount} 个节点的流程，确认后可保存到工作流列表`)
   } catch (e) {
-    Message.error((e as Error).message || '生成计划失败')
+    Message.error((e as Error).message || '生成流程失败')
   } finally {
     planning.value = false
   }
 }
 
-/** 最近任务列表：只取本人发起的，避免看到他人的任务 */
-async function loadRecentTasks() {
-  taskLoading.value = true
+/** 保存为工作流：先建空流程拿到 id，再把生成的 DSL 写进去，最后进入编辑器 */
+async function saveGenerated() {
+  const draft = generated.value
+  if (!draft) return
+  savingPlan.value = true
   try {
-    recentTasks.value = await taskApi.list(true, 10)
-  } catch {
-    recentTasks.value = []
+    const created = await api.createWorkflow(draft.dsl.name)
+    await api.saveWorkflow({
+      ...created,
+      name: draft.dsl.name,
+      nodes: draft.dsl.nodes.map(n => ({
+        id: n.id, type: n.type as Workflow['nodes'][number]['type'], label: n.label,
+        x: n.x, y: n.y, config: n.config
+      })),
+      edges: draft.dsl.edges.map(e => ({ id: e.id, source: e.source, target: e.target, label: e.label }))
+    })
+    Message.success('流程已保存，进入编辑器可继续调整')
+    generated.value = null
+    planGoal.value = ''
+    planName.value = ''
+    router.push({ name: 'workflow-editor', params: { id: created.id } })
+  } catch (e) {
+    Message.error((e as Error).message || '保存流程失败')
   } finally {
-    taskLoading.value = false
+    savingPlan.value = false
   }
 }
 
-function openTask(id: string) {
-  router.push({ name: 'task-detail', params: { id } })
+/** 丢弃预览稿 */
+function discardGenerated() {
+  generated.value = null
 }
 
-function goTaskList() {
-  router.push({ name: 'task-list' })
-}
-
-/** 任务状态色：与任务详情页保持同一套语义色 */
-function taskStatusClass(status?: string) {
-  if (status === 'SUCCESS') return 'success'
-  if (status === 'FAILED') return 'danger'
-  if (status === 'WAITING_HITL') return 'warning'
-  if (status === 'RUNNING') return 'primary'
-  return ''
+/** 节点类型中文名：预览里用可读文案，避免直接暴露 trigger/agent 这类内部标识 */
+function nodeTypeLabel(type?: string) {
+  const map: Record<string, string> = {
+    trigger: '触发', agent: '智能体', model: '模型', tool: '工具',
+    knowledge: '知识库', control: '分支', hitl: '人工确认', output: '输出'
+  }
+  return type ? (map[type] || type) : ''
 }
 
 // 业务域选项从现有流程中去重得到，避免出现无数据的空筛选项
@@ -551,13 +562,18 @@ async function removeDraft(id: string) {
 .plan-acts { display: flex; align-items: center; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
 /* 最近任务列表：整行可点，进入任务详情 */
 .task-list { display: flex; flex-direction: column; gap: 6px; }
-.task-row {
-  display: flex; align-items: center; gap: 10px; cursor: pointer;
+.task-row {  display: flex; align-items: center; gap: 10px; cursor: pointer;
   padding: 9px 12px; border-radius: 8px; background: var(--fill-1, #f7f8fa);
 }
 .task-row:hover { background: var(--fill-2, #f2f3f5); }
 .task-goal { flex: 1; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-progress, .task-time { font-size: 12px; color: var(--ink-3); }
+/* 生成结果预览：横向节点流，让用户一眼看清自动生成的流程骨架 */
+.gen-box { padding: 12px 14px; border: 1px solid var(--primary-3, #94bfff); border-radius: 10px; background: var(--brand-bg, #f2f7ff); }
+.gen-flow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.gen-node { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 8px; background: #fff; border: 1px solid var(--line, #e5e6eb); }
+.gen-node:not(:last-child)::after { content: '→'; margin-left: 6px; color: var(--ink-3); }
+.gen-label { font-size: 12.5px; }
 .wf-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .wf-card { padding: 15px 16px; transition: 0.18s; }
 .wf-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(20, 32, 57, 0.09); border-color: var(--primary-3, #94bfff); }

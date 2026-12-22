@@ -182,6 +182,21 @@ interface BackendWorkflowCard {
   subscribed: boolean
 }
 
+/** 自主规划生成结果：DSL 预览稿 + 执行顺序 + 规模 + 告警 */
+export interface GeneratedWorkflow {
+  dsl: {
+    name: string
+    version: string
+    nodes: Array<{ id: string; type: string; label: string; x: number; y: number; config: Record<string, unknown> }>
+    edges: Array<{ id: string; source: string; target: string; label: string }>
+  }
+  executionOrder: string[]
+  nodeCount: number
+  edgeCount: number
+  warnings: string[]
+  tokens: number
+}
+
 interface BackendWorkflowDetail {
   card: BackendWorkflowCard
   nodes: { id: string; type: string; label: string; x?: number; y?: number; config?: Record<string, unknown> }[]
@@ -1774,6 +1789,17 @@ export const api = {
   async createWorkflow(name: string): Promise<Workflow> {
     const row = await request<BackendWorkflowCard>('/v1/workflows', { method: 'POST', body: { name } })
     return toWorkflowCard(row)
+  },
+
+  /**
+   * 自主规划：把业务目标生成为工作流 DAG 预览稿（不落库）。
+   * 用户确认后再调用 createWorkflow + saveWorkflow 写库，避免模型产出直接进流程库。
+   */
+  async generateWorkflow(goal: string, name?: string, maxNodes?: number): Promise<GeneratedWorkflow> {
+    return request<GeneratedWorkflow>('/v1/workflows/generate', {
+      method: 'POST',
+      body: { goal, name: name || '', modelId: '', maxNodes: maxNodes || 0 }
+    })
   },
 
   async publishWorkflow(id: string): Promise<Workflow> {

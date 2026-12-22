@@ -22,4 +22,15 @@ public final class WorkflowRequests {
     /** 直接校验前端传来的 DSL（不落库），用于编辑器保存前预检 */
     public record ValidateRequest(WorkflowDsl dsl) {
     }
+
+    /**
+     * 自主规划生成工作流。
+     *
+     * @param goal     业务目标描述，必填
+     * @param name     期望的流程名称，留空由模型提炼
+     * @param modelId  指定模型，留空走默认路由
+     * @param maxNodes 节点规模上限，0 表示用服务端默认值
+     */
+    public record GenerateRequest(String goal, String name, String modelId, int maxNodes) {
+    }
 }

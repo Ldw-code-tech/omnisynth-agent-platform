@@ -695,8 +695,14 @@ public class OmniProperties {
 
     /** 跨域配置 */
     public static class Cors {
-        /** 允许的前端来源，逗号分隔 */
-        private String allowedOrigins = "http://localhost:5173,http://127.0.0.1:5173";
+        /**
+         * 允许的前端来源，逗号分隔。
+         *
+         * <p>除本地开发端口外，默认放开内网私有网段：测试环境常用「IP:8080」直连门户，
+         * 若白名单只写 127.0.0.1，浏览器跨域预检会直接 403，表现为页面上所有按钮报错。</p>
+         */
+        private String allowedOrigins = "http://localhost:5173,http://127.0.0.1:5173,"
+                + "http://127.0.0.1:8080,http://localhost:8080";
 
         public String getAllowedOrigins() {
             return allowedOrigins;

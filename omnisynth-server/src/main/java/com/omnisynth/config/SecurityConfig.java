@@ -24,6 +24,7 @@ import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -105,10 +106,21 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOrigins(Arrays.stream(properties.getCors().getAllowedOrigins().split(","))
+        List<String> origins = Arrays.stream(properties.getCors().getAllowedOrigins().split(","))
                 .map(String::trim)
                 .filter(origin -> !origin.isEmpty())
-                .toList());
+                .toList();
+        // 内网私有网段用模式匹配放开：测试环境常用「服务器 IP:端口」直连门户，IP 会随环境变化，
+        // 逐个枚举不现实；限定 RFC1918 网段与回环地址，不放开公网来源。
+        // 注意：一旦设置了 allowedOriginPatterns，精确来源必须一并放进这里，否则精确项会被忽略。
+        List<String> patterns = new ArrayList<>(origins);
+        patterns.addAll(List.of(
+                "http://10.*:*", "http://192.168.*:*", "http://172.16.*:*", "http://172.17.*:*",
+                "http://172.18.*:*", "http://172.19.*:*", "http://172.2*.*:*", "http://172.30.*:*",
+                "http://172.31.*:*", "https://10.*:*", "https://192.168.*:*", "https://172.16.*:*",
+                "https://172.17.*:*", "https://172.18.*:*", "https://172.19.*:*",
+                "https://172.2*.*:*", "https://172.30.*:*", "https://172.31.*:*"));
+        configuration.setAllowedOriginPatterns(patterns);
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
         configuration.setExposedHeaders(List.of("Authorization"));
