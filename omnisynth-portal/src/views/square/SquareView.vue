@@ -356,8 +356,8 @@ const filter = reactive({
 })
 /** 当前页码：筛选条件变化时会重置为 1 */
 const page = ref(1)
-/** 每页条数：前端分页固定 16 条（四列 × 四行） */
-const pageSize = 16
+/** 每页条数：前端分页固定 12 条（三列 × 四行） */
+const pageSize = 12
 
 /** 创建表单的默认值工厂：每次重置都返回新对象，避免引用共享 */
 const createDefault = () => ({
@@ -639,7 +639,7 @@ onMounted(async () => {
 .tree-group:hover { background: var(--fill-1); }
 .tree-group.active { color: var(--brand); background: var(--brand-bg); }
 .filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 14px; }
-.cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .agent-card { padding: 14px 14px; cursor: pointer; transition: 0.18s; display: flex; flex-direction: column; }
 .agent-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(20,32,57,.09); border-color: var(--primary-3, #94bfff); }
 /* 卡片标题区：头像 + 名称 + 状态左对齐，卡片不再展示简介 */
@@ -683,7 +683,7 @@ onMounted(async () => {
 .rating-mini { display: inline-flex; align-items: center; gap: 4px; }
 
 @media (max-width: 1500px) {
-  .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 1100px) {
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -313,8 +313,8 @@ const loading = ref(false)
 const viewMode = ref<'card' | 'table'>('card')
 // 当前页码：与分页器双向绑定，筛选条件变化时重置
 const page = ref(1)
-// 卡片每页 16 条，四列布局下为四行，避免分页过多与大块留白
-const pageSize = 16
+// 卡片每页 12 条，三列布局下为四行，避免单行过窄导致内容拥挤
+const pageSize = 12
 
 // 筛选条件集中管理，空字符串表示不限制该维度
 const filter = reactive<{ kw: string; domain: string; form: AgentForm | ''; type: AgentType | ''; status: LifecycleStatus | '' }>({
@@ -590,7 +590,7 @@ onMounted(async () => {
 
 <style scoped>
 .filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 14px; }
-.cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .agent-card { padding: 14px; transition: 0.18s; display: flex; flex-direction: column; }
 .agent-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(20, 32, 57, 0.09); border-color: var(--primary-3, #94bfff); }
 /* 卡片标题：头像 + 名称 + 状态，左对齐 */
@@ -645,7 +645,7 @@ onMounted(async () => {
 .draft-grid > div { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
 .draft-grid .muted { font-size: 11px; }
 .draft-desc { margin: 8px 0 10px; font-size: 12px; color: var(--ink-2); line-height: 1.6; }
-@media (max-width: 1500px) { .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 1500px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 1100px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 760px) { .cards { grid-template-columns: 1fr; } }
 </style>
