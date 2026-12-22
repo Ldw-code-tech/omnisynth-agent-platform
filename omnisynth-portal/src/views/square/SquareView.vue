@@ -2,7 +2,7 @@
   <!--
     智能体广场
     页面职责：统一门户与分类检索，支持卡片/列表两种视图浏览智能体，并可订阅或进入详情。
-    用户场景：业务人员按业务域/形态/优先级查找可用智能体；开发者从广场进入创建流程。
+    用户场景：业务人员按分类目录与榜单发现资产，再通过搜索与形态筛选定位具体智能体。
     数据来源：src/api 的 api.listAgents、api.favorites（读），api.toggleFavorite、api.createAgent（写）。
     权限与路由：路由 /square，meta.module = 'square'；「创建智能体」按钮受 user.canAccess('create') 控制。
     一期边界：分类目录由后端智能体数据聚合；分页为前端切片，非服务端分页。
@@ -32,8 +32,9 @@
       </div>
     </div>
 
-    <div class="square-grid">
-      <!-- 分类目录：业务域可展开场景组，点击写入 filter 联动右侧列表 -->
+    <!-- 上部分：左侧分类目录、右侧榜单排行 -->
+    <div class="square-top">
+      <!-- 分类目录：业务域可展开场景组，点击写入 filter 联动下方列表 -->
       <div class="panel cat-panel">
         <div class="panel-h">
           <b>分类目录</b>
@@ -64,17 +65,19 @@
             </div>
           </div>
         </div>
+      </div>
 
-        <!-- 榜单（T-M12-03）：热度 / 新品 / 好评三榜切换，覆盖智能体、工作流与技能 -->
-        <div class="rank-panel">
-          <div class="rank-h">
-            <b>广场榜单 TOP5</b>
-            <a-radio-group v-model="rankType" type="button" size="mini" @change="loadRankings">
-              <a-radio value="hot">热度</a-radio>
-              <a-radio value="new">新品</a-radio>
-              <a-radio value="rating">好评</a-radio>
-            </a-radio-group>
-          </div>
+      <!-- 榜单（T-M12-03）：热度 / 新品 / 好评三榜切换，覆盖智能体、工作流与技能 -->
+      <div class="panel rank-panel">
+        <div class="panel-h">
+          <b>榜单排行 TOP5</b>
+          <a-radio-group v-model="rankType" type="button" size="mini" @change="loadRankings">
+            <a-radio value="hot">热度</a-radio>
+            <a-radio value="new">新品</a-radio>
+            <a-radio value="rating">好评</a-radio>
+          </a-radio-group>
+        </div>
+        <div class="panel-b tight">
           <div v-if="!rankTop.length" class="small muted rank-empty">暂无排行数据</div>
           <div v-for="item in rankTop" :key="item.subjectType + item.subjectId" class="rank-row" @click="openRanking(item)">
             <span class="rank-no" :class="item.rank <= 3 ? 'hot' : ''">{{ item.rank }}</span>
@@ -83,9 +86,12 @@
           </div>
         </div>
       </div>
+    </div>
 
+    <!-- 下部分：搜索筛选 + 智能体信息展示 -->
+    <div class="square-bottom">
       <div>
-        <!-- 筛选区：关键词/形态/优先级/订阅范围组合过滤，右侧显示命中数量 -->
+        <!-- 筛选区：关键词/形态/订阅范围组合过滤，右侧显示命中数量 -->
         <div class="panel">
           <div class="panel-b filter-bar">
             <a-input v-model="filter.kw" placeholder="搜索名称 / 责任人 / 场景组" allow-clear style="max-width: 280px">
@@ -93,11 +99,6 @@
             </a-input>
             <a-select v-if="assetType === 'agent'" v-model="filter.form" placeholder="全部形态" allow-clear style="width: 150px">
               <a-option v-for="f in FORMS" :key="f" :value="f">{{ f }}</a-option>
-            </a-select>
-            <a-select v-model="filter.priority" placeholder="全部优先级" allow-clear style="width: 130px">
-              <a-option value="P0">P0 最高</a-option>
-              <a-option value="P1">P1 高</a-option>
-              <a-option value="P2">P2 中</a-option>
             </a-select>
             <a-radio-group v-model="filter.scope" type="button" size="small">
               <a-radio value="all">全部</a-radio>
@@ -168,7 +169,6 @@
             <p class="desc">{{ a.description }}</p>
             <div class="tags">
               <span class="chip primary">{{ a.form }}</span>
-              <span class="chip" :class="a.priority === 'P0' ? 'danger' : ''">{{ a.priority }}</span>
               <span v-if="a.hitl" class="chip danger">人工确认</span>
               <span class="chip" v-if="favorites.includes(a.id)" @click.stop="toggleFav(a.id)">
                 <icon-star-fill style="color:#ffb400" />已订阅
@@ -208,7 +208,6 @@
                 </template>
               </a-table-column>
               <a-table-column title="形态" data-index="form" :width="110" />
-              <a-table-column title="优先级" data-index="priority" :width="80" />
               <a-table-column title="责任人" data-index="owner" :width="90" />
               <a-table-column title="状态" :width="100">
                 <template #cell="{ record }">
@@ -363,7 +362,6 @@ const filter = reactive({
   domain: '',
   group: '',
   form: '',
-  priority: '',
   scope: 'all'
 })
 /** 当前页码：筛选条件变化时会重置为 1 */
@@ -410,7 +408,6 @@ const filtered = computed(() => {
     if (filter.domain && a.domain !== filter.domain) return false
     if (filter.group && a.group !== filter.group) return false
     if (filter.form && a.form !== filter.form) return false
-    if (filter.priority && a.priority !== filter.priority) return false
     if (filter.scope === 'fav' && !favorites.value.includes(a.id)) return false
     if (filter.scope === 'hitl' && !a.hitl) return false
     // 关键词拼接名称/责任人/场景组/简介多字段后 includes，兼顾多种检索习惯
@@ -428,7 +425,6 @@ const filteredWorkflows = computed(() => {
   const kw = filter.kw.trim()
   return workflowCards.value.filter(w => {
     if (filter.domain && w.domain !== filter.domain) return false
-    if (filter.priority && w.priority !== filter.priority) return false
     if (filter.scope === 'fav' && !w.subscribed) return false
     if (filter.scope === 'hitl' && !w.hitl) return false
     if (kw && !(w.name + w.owner + w.domain + w.description).includes(kw)) return false
@@ -455,7 +451,7 @@ function rankValue(item: SquareRankItem) {
 }
 
 /** 任一筛选条件变化都回到第一页，避免停留在越界页码 */
-watch(() => [filter.kw, filter.domain, filter.group, filter.form, filter.priority, filter.scope], () => { page.value = 1 })
+watch(() => [filter.kw, filter.domain, filter.group, filter.form, filter.scope], () => { page.value = 1 })
 
 /** 状态到标签样式映射：已上线/灰度中/待审核，其余为默认 */
 function statusClass(s: string) {
@@ -640,8 +636,10 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.square-grid { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 16px; align-items: start; }
-.cat-panel { position: sticky; top: 0; }
+/* 上部分：分类目录与榜单排行并排；下部分：搜索与信息展示独占整行 */
+.square-top { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 16px; align-items: stretch; }
+.square-bottom { margin-top: 16px; }
+.cat-panel { align-self: start; }
 .tree { padding: 8px; }
 .tree-all, .tree-row {
   display: flex; align-items: center; gap: 6px; padding: 7px 8px;
@@ -675,13 +673,12 @@ onMounted(async () => {
 .pager { display: flex; justify-content: flex-end; margin-top: 14px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
 
-/* 用量排行：左侧目录底部的轻量榜单 */
-.rank-panel { border-top: 1px solid var(--line-2); padding: 10px 10px 4px; }
-.rank-h { display: flex; align-items: center; justify-content: space-between; font-size: 12px; margin-bottom: 6px; }
+/* 榜单排行：右上独立面板，与左侧分类目录同高 */
+.rank-panel { padding: 0; overflow: hidden; }
 .rank-empty { padding: 6px 2px; }
 .rank-row {
   display: flex; align-items: center; gap: 8px;
-  padding: 6px 4px; border-radius: 6px; cursor: pointer; font-size: 12px;
+  padding: 8px 6px; border-radius: 6px; cursor: pointer; font-size: 12.5px;
 }
 .rank-row:hover { background: var(--fill-1); }
 .rank-no {
@@ -707,5 +704,9 @@ onMounted(async () => {
 .rating-mini { display: inline-flex; align-items: center; gap: 3px; }
 .rating-mini :deep(svg) { width: 12px; height: 12px; }
 
-@media (max-width: 1200px) { .cards { grid-template-columns: 1fr; } .scene-grid { grid-template-columns: 1fr; } }
+@media (max-width: 1200px) {
+  .cards { grid-template-columns: 1fr; }
+  .scene-grid { grid-template-columns: 1fr; }
+  .square-top { grid-template-columns: 1fr; }
+}
 </style>
