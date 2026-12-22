@@ -55,12 +55,13 @@
             <div v-if="filter.domain === d.name" class="tree-groups">
               <div
                 v-for="g in d.groups"
-                :key="g"
+                :key="g.name"
                 class="tree-group"
-                :class="{ active: filter.group === g }"
-                @click.stop="filter.group = filter.group === g ? '' : g"
+                :class="{ active: filter.group === g.name }"
+                @click.stop="filter.group = filter.group === g.name ? '' : g.name"
               >
-                {{ g }}
+                <span class="tree-gname">{{ g.name }}</span>
+                <span class="count small muted">{{ g.count }}</span>
               </div>
             </div>
           </div>
@@ -372,23 +373,29 @@ const form = reactive(createDefault())
 /** 监听路由关键词：从首页/搜索结果跳入时同步到筛选，并回到第一页 */
 watch(() => route.query.kw, (v) => { filter.kw = (v as string) || ''; page.value = 1 })
 
-/** 分类目录：智能体以 seed 场景组为底；工作流按业务域聚合 */
+/** 分类目录：业务域 → 场景组二级树，计数均来自当前智能体数据，与右侧展示同源 */
+interface DomainGroup { name: string; count: number }
 const domains = computed(() => {
   if (assetType.value === 'workflow') {
     const names = [...new Set(workflowCards.value.map(w => w.domain))]
     return names.map(name => ({
       name,
-      groups: [] as string[],
+      groups: [] as DomainGroup[],
       count: workflowCards.value.filter(w => w.domain === name).length
     }))
   }
-  // 业务域与场景组直接由后端智能体数据聚合，避免维护第二份分类字典
   const names = [...new Set(agents.value.map(a => a.domain))]
-  return names.map(name => ({
-    name,
-    groups: [...new Set(agents.value.filter(a => a.domain === name).map(a => a.group))],
-    count: agents.value.filter(a => a.domain === name).length
-  }))
+  return names.map(name => {
+    const inDomain = agents.value.filter(a => a.domain === name)
+    return {
+      name,
+      groups: [...new Set(inDomain.map(a => a.group))].map(group => ({
+        name: group,
+        count: inDomain.filter(a => a.group === group).length
+      })),
+      count: inDomain.length
+    }
+  })
 })
 
 /** 组合过滤：先按域/组，再按形态/优先级/订阅范围，最后做关键词模糊匹配 */
@@ -635,7 +642,23 @@ onMounted(async () => {
 .tree-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .count { margin-left: auto; font-size: 10.5px; color: var(--ink-3); flex: none; }
 .tree-groups { padding-left: 24px; }
-.tree-group { font-size: 11.5px; color: var(--ink-3); padding: 5px 8px; border-radius: 5px; cursor: pointer; }
+.tree-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  padding: 5px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.tree-gname {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .tree-group:hover { background: var(--fill-1); }
 .tree-group.active { color: var(--brand); background: var(--brand-bg); }
 .filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 14px; }
