@@ -217,7 +217,9 @@ public class CodeRunTool implements BuiltinTool {
         String configured = properties.getSandbox().getDockerHost();
         String host = configured == null || configured.isBlank() ? System.getenv("DOCKER_HOST") : configured;
         if (host == null || host.isBlank()) {
-            return "";
+            // 与 SandboxRuntimeLauncher 保持同一默认：Linux 部署挂载 docker.sock 即可执行，
+            // 不必额外配置端点（容器内 socket 路径由 compose 挂载保持一致）
+            return isWindows() ? "" : "unix:///var/run/docker.sock";
         }
         return host.startsWith("tcp://") ? "http://" + host.substring("tcp://".length()) : host;
     }
@@ -285,6 +287,9 @@ public class CodeRunTool implements BuiltinTool {
     }
 
     private RawResponse httpPostRaw(String url, String body, long timeoutMs) throws ToolException {
+        if (url.startsWith("unix://")) {
+            return dockerSendUnix(url, "POST", body.getBytes(StandardCharsets.UTF_8), timeoutMs);
+        }
         if (url.isBlank() || !url.startsWith("http")) {
             throw ToolException.fatal("Docker 端点不可用，请配置 omnisynth.sandbox.docker-host=tcp://host:2375");
         }
@@ -311,6 +316,9 @@ public class CodeRunTool implements BuiltinTool {
     }
 
     private String httpGet(String url, long timeoutMs) throws ToolException {
+        if (url.startsWith("unix://")) {
+            return new String(dockerSendUnix(url, "GET", new byte[0], timeoutMs), StandardCharsets.UTF_8);
+        }
         if (url.isBlank() || !url.startsWith("http")) {
             return "";
         }
@@ -324,6 +332,107 @@ public class CodeRunTool implements BuiltinTool {
         } catch (Exception e) {
             return "";
         }
+    }
+
+    /**
+     * 通过 unix socket 发送 Docker Engine API 请求（挂载 docker.sock 的部署形态）。
+     *
+     * <p>JDK HttpClient 不支持 unix socket，这里用 {@code SocketChannel} 手写
+     * 最小 HTTP/1.1 报文，并解开 {@code Transfer-Encoding: chunked} 响应。</p>
+     */
+    private byte[] dockerSendUnix(String url, String method, byte[] payload, long timeoutMs) throws ToolException {
+        int separator = url.indexOf("/v1.");
+        if (separator <= "unix://".length()) {
+            throw ToolException.fatal("Docker unix 端点格式不正确：" + url);
+        }
+        String socketPath = url.substring("unix://".length(), separator);
+        String path = url.substring(separator);
+        if (!Files.exists(Paths.get(socketPath))) {
+            throw ToolException.fatal("Docker socket 不存在：" + socketPath);
+        }
+        StringBuilder head = new StringBuilder();
+        head.append(method).append(' ').append(path).append(" HTTP/1.1\r\n")
+                .append("Host: docker\r\nConnection: close\r\n")
+                .append("Content-Length: ").append(payload.length).append("\r\n");
+        if ("POST".equals(method)) {
+            head.append("Content-Type: application/json\r\n");
+        }
+        head.append("\r\n");
+        long timeout = Math.max(1000, timeoutMs);
+        try (java.nio.channels.SocketChannel channel = java.nio.channels.SocketChannel
+                .open(java.net.UnixDomainSocketAddress.of(Paths.get(socketPath)))) {
+            channel.configureBlocking(true);
+            java.nio.ByteBuffer out = java.nio.ByteBuffer.allocate(head.length() + payload.length);
+            out.put(head.toString().getBytes(StandardCharsets.US_ASCII)).put(payload).flip();
+            long deadline = System.currentTimeMillis() + timeout;
+            while (out.hasRemaining()) {
+                if (System.currentTimeMillis() > deadline) {
+                    return new byte[0];
+                }
+                channel.write(out);
+            }
+            java.io.ByteArrayOutputStream raw = new java.io.ByteArrayOutputStream();
+            java.nio.ByteBuffer chunk = java.nio.ByteBuffer.allocate(8192);
+            while (true) {
+                if (System.currentTimeMillis() > deadline) {
+                    return new byte[0];
+                }
+                chunk.clear();
+                int read = channel.read(chunk);
+                if (read < 0) {
+                    break;
+                }
+                raw.write(chunk.array(), 0, read);
+            }
+            return unixResponseBody(raw.toByteArray());
+        } catch (java.io.IOException e) {
+            throw ToolException.fatal("Docker API 调用失败：" + e.getMessage());
+        }
+    }
+
+    /** 从原始 HTTP 响应里取出 body：4xx 报错，chunked 响应按块解码 */
+    private byte[] unixResponseBody(byte[] raw) throws ToolException {
+        String text = new String(raw, StandardCharsets.UTF_8);
+        int split = text.indexOf("\r\n\r\n");
+        if (split < 0) {
+            return raw;
+        }
+        String[] lines = text.substring(0, split).split("\r\n");
+        int status;
+        try {
+            status = Integer.parseInt(lines[0].split(" ")[1]);
+        } catch (RuntimeException e) {
+            throw ToolException.fatal("Docker API 状态行无法解析：" + lines[0]);
+        }
+        String body = text.substring(split + 4);
+        boolean chunked = false;
+        for (int i = 1; i < lines.length; i++) {
+            String lower = lines[i].toLowerCase(java.util.Locale.ROOT);
+            if (lower.startsWith("transfer-encoding:") && lower.contains("chunked")) {
+                chunked = true;
+            }
+        }
+        if (chunked) {
+            StringBuilder decoded = new StringBuilder();
+            int cursor = 0;
+            while (cursor < body.length()) {
+                int lineEnd = body.indexOf("\r\n", cursor);
+                if (lineEnd < 0) {
+                    break;
+                }
+                int size = Integer.parseInt(body.substring(cursor, lineEnd).trim(), 16);
+                if (size == 0) {
+                    break;
+                }
+                decoded.append(body, lineEnd + 2, Math.min(lineEnd + 2 + size, body.length()));
+                cursor = lineEnd + 2 + size + 2;
+            }
+            body = decoded.toString();
+        }
+        if (status >= 400) {
+            throw ToolException.fatal("Docker API 返回 " + status + "：" + truncate(body));
+        }
+        return body.getBytes(StandardCharsets.UTF_8);
     }
 
     /** JSON 字符串转义：脚本内容原样传递，避免引号被 shell 截断 */

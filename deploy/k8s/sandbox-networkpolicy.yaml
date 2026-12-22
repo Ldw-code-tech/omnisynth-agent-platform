@@ -1,0 +1,67 @@
+# =============================================================================
+# 万象智合 OmniSynth · 沙箱网络隔离
+# -----------------------------------------------------------------------------
+# 平台层 SandboxNetworkPolicy 只在工具层校验出口，容器内直接 curl/socket 不受控；
+# 真正生效必须落在集群网络层：本清单给出沙箱命名空间的默认拒绝 + 必要放通。
+#
+# 放通范围（最小化）：
+#   1. DNS：解析外部域名必需；
+#   2. 公网 80/443：WebFetch / 数据取数类脚本；
+#   3. 平台内部 MySQL/Redis：智能体脚本读写业务数据的既有能力，按需保留，
+#      若租户要求完全隔离可删除该条（沙箱内代码随即无法直连数据库）。
+# =============================================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-default-deny
+  namespace: omnisynth-sandbox
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+  ingress: []
+  egress:
+    # DNS
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-allow-web-egress
+  namespace: omnisynth-sandbox
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+  egress:
+    - ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 443
+---
+# 沙箱访问平台内部数据服务（按需保留 / 删除）
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-allow-platform-data
+  namespace: omnisynth-sandbox
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: omnisynth
+      ports:
+        - protocol: TCP
+          port: 3306
+        - protocol: TCP
+          port: 6379

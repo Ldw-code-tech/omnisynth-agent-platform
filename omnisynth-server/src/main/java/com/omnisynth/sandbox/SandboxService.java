@@ -14,9 +14,11 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
-import java.net.InetSocketAddress;import java.net.Socket;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * 沙箱分配服务（T-M1-02，含 T-M1-03 资源限额下发）。
@@ -389,19 +391,62 @@ public class SandboxService {
         if (probedRuntime != null && now - probedAt < 60_000) {
             return new Runtime(probedRuntime, runtimeReason(probedRuntime));
         }
-        Runtime result;
-        String reason;
-        if (reachable("127.0.0.1", 6443)) {
-            result = new Runtime(Names.K8S, "检测到 K8s API Server，使用 gVisor("
-                    + properties.getSandbox().getRuntimeClass() + ") 隔离");
-        } else if (reachable("127.0.0.1", 2375)) {
-            result = new Runtime(Names.DOCKER, "未检测到 K8s API Server，降级为 Docker 容器沙箱");
-        } else {
-            result = new Runtime(Names.LOCAL, "K8s 与 Docker 均不可用，降级为本地受限沙箱（仅文件与受限命令）");
-        }
+        Runtime result = detectK8s().orElseGet(() -> detectDocker()
+                .orElse(new Runtime(Names.LOCAL, "K8s 与 Docker 均不可用，降级为本地受限沙箱（仅文件与受限命令）")));
         probedRuntime = result.name();
         probedAt = now;
         return result;
+    }
+
+    /**
+     * K8s 可用性判定：显式配置的 API Server（或集群内 ServiceAccount 环境）优先，
+     * 其次是本机 6443 探测。显式配置存在却连不上时不做静默降级以外的猜测，
+     * 由 allocate 的真实创建动作把失败原因回传到沙箱记录。
+     */
+    private Optional<Runtime> detectK8s() {
+        String configured = properties.getSandbox().getK8sApiServer();
+        boolean inCluster = System.getenv("KUBERNETES_SERVICE_HOST") != null;
+        if ((configured != null && !configured.isBlank()) || inCluster) {
+            return Optional.of(new Runtime(Names.K8S, "已配置 K8s API Server，使用 gVisor("
+                    + properties.getSandbox().getRuntimeClass() + ") 隔离"));
+        }
+        if (reachable("127.0.0.1", 6443)) {
+            return Optional.of(new Runtime(Names.K8S, "检测到 K8s API Server，使用 gVisor("
+                    + properties.getSandbox().getRuntimeClass() + ") 隔离"));
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Docker 可用性判定：显式配置的端点（tcp:// 或 unix://）优先探测，
+     * 端点可达即可用；未配置时退回本机 2375 探测。unix socket 走本地文件探测，
+     * 不依赖 JDK HttpClient 对 unix 的支持。
+     */
+    private Optional<Runtime> detectDocker() {
+        String configured = properties.getSandbox().getDockerHost();
+        String host = (configured == null || configured.isBlank()) ? System.getenv("DOCKER_HOST") : configured;
+        if (host != null && !host.isBlank()) {
+            String reason = "已配置 Docker 端点 " + host + "，使用 Docker 容器沙箱";
+            if (host.startsWith("unix://")) {
+                java.nio.file.Path socket = java.nio.file.Paths.get(host.substring("unix://".length()));
+                if (java.nio.file.Files.exists(socket)) {
+                    return Optional.of(new Runtime(Names.DOCKER, reason));
+                }
+                return Optional.empty();
+            }
+            String address = host.startsWith("tcp://") ? host.substring("tcp://".length()) : host;
+            int colon = address.lastIndexOf(':');
+            String hostPart = colon > 0 ? address.substring(0, colon) : address;
+            int port = colon > 0 ? Integer.parseInt(address.substring(colon + 1)) : 2375;
+            if (reachable(hostPart, port)) {
+                return Optional.of(new Runtime(Names.DOCKER, reason));
+            }
+            return Optional.empty();
+        }
+        if (reachable("127.0.0.1", 2375)) {
+            return Optional.of(new Runtime(Names.DOCKER, "检测到 Docker 守护进程，使用 Docker 容器沙箱"));
+        }
+        return Optional.empty();
     }
 
     /** TCP 探测：连接成功即视为运行时可用的最小判定 */
@@ -427,9 +472,9 @@ public class SandboxService {
     /** 运行时说明文案：缓存命中也需返回完整原因 */
     private String runtimeReason(String name) {
         return switch (name) {
-            case "K8S" -> "检测到 K8s API Server，使用 gVisor("
+            case "K8S" -> "K8s 运行时生效，使用 gVisor("
                     + properties.getSandbox().getRuntimeClass() + ") 隔离";
-            case "DOCKER" -> "未检测到 K8s API Server，降级为 Docker 容器沙箱";
+            case "DOCKER" -> "Docker 容器沙箱生效（非 K8s 形态，属降级运行）";
             default -> "K8s 与 Docker 均不可用，降级为本地受限沙箱（仅文件与受限命令）";
         };
     }

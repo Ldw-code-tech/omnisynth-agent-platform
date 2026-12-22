@@ -60,6 +60,17 @@ services:
       JPA_DDL_AUTO: ${JPA_DDL_AUTO:-update}
       OMNI_SEED_ENABLED: ${OMNI_SEED_ENABLED:-true}
       OMNI_MCP_ALLOW_PRIVATE_HOSTS: ${OMNI_MCP_ALLOW_PRIVATE_HOSTS:-false}
+      # --- 沙箱真实隔离（T-M1-02）--------------------------------------------
+      # 后端容器内挂载宿主 docker.sock 后会拒绝启动，原因见 Dockerfile 注释；
+      # 因此沙箱走后端自建的 Docker TCP 代理（sandbox-proxy 服务），代理再转发给宿主守护进程。
+      OMNI_SANDBOX_RUNTIME: ${OMNI_SANDBOX_RUNTIME:-auto}
+      OMNI_SANDBOX_DOCKER_HOST: ${OMNI_SANDBOX_DOCKER_HOST:-tcp://sandbox-proxy:2375}
+      OMNI_SANDBOX_IMAGE: ${OMNI_SANDBOX_IMAGE:-omnisynth/sandbox-base:1.0}
+      # 工作空间在宿主上的真实路径（容器内路径不能直接给宿主 Docker 做 bind）
+      OMNI_SANDBOX_HOST_WORKSPACE_ROOT: ${OMNI_SANDBOX_HOST_WORKSPACE_ROOT:-/opt/omnisynth/server-data/workspace}
+      # 沙箱容器共享平台容器网络：代码里可直接访问 mysql/redis 服务名
+      OMNI_SANDBOX_SHARE_BACKEND_NETWORK: ${OMNI_SANDBOX_SHARE_BACKEND_NETWORK:-true}
+      OMNI_SANDBOX_BACKEND_NETWORK_MODE: ${OMNI_SANDBOX_BACKEND_NETWORK_MODE:-}
       # preferIPv4Stack：容器内 IPv6 出网不通，而 api.deepseek.com 等域名优先返回 AAAA，
       # JVM 默认会先试 IPv6 直到超时，导致自定义模型调用误报 request timed out
       JAVA_OPTS: ${JAVA_OPTS:--Xms512m -Xmx1024m -Duser.timezone=Asia/Shanghai -Djava.net.preferIPv4Stack=true}
@@ -69,6 +80,10 @@ services:
     volumes:
       - server-logs:/app/logs
       - server-data:/app/data
+      # 工作空间数据卷再以宿主路径挂一次：沙箱容器按宿主路径 bind，后端必须
+      # 能按同一路径解析，否则沙箱内看不到后端写入的文件（路径与
+      # OMNI_SANDBOX_HOST_WORKSPACE_ROOT 必须一致）
+      - ${OMNI_SANDBOX_HOST_WORKSPACE_ROOT:-/opt/omnisynth/server-data/workspace}:/opt/omnisynth/server-data/workspace
     networks: [omnisynth]
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/8080'"]
@@ -76,6 +91,31 @@ services:
       timeout: 5s
       retries: 20
       start_period: 60s
+
+  # 沙箱 Docker 代理：把后端对沙箱容器的 Docker API 调用转发给宿主守护进程。
+  # 说明：后端容器挂载 /var/run/docker.sock 后，沙箱容器上来的 exec 请求会打回
+  # 后端自身（socket 在容器内是同一 inode），导致后端被 exec 卡死；代理层把
+  # 请求落到宿主守护进程，且只暴露必要的 Engine API 路径。
+  sandbox-proxy:
+    image: tecnativa/docker-socket-proxy:0.2
+    container_name: omnisynth-sandbox-proxy
+    restart: unless-stopped
+    environment:
+      # 只放通沙箱生命周期所需能力：创建/启动/停止/删除容器、exec、镜像查询
+      CONTAINERS: 1
+      EXEC: 1
+      IMAGES: 1
+      POST: 1
+      DELETE: 1
+      # 明确关闭：卷、网络、系统信息等高风险能力
+      VOLUMES: 0
+      NETWORKS: 0
+      SYSTEM: 0
+      INFO: 0
+      AUTH: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [omnisynth]
 
   portal:
     image: ghcr.io/ldw-code-tech/omnisynth-agent-platform/portal:${VERSION:-v2.4.0}

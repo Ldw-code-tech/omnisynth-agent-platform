@@ -6,12 +6,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -20,6 +22,7 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * 沙箱运行载体创建与销毁（T-M1-02 的真实落地实现）。
@@ -140,12 +143,19 @@ public class SandboxRuntimeLauncher {
         securityContext.put("allowPrivilegeEscalation", false);
         securityContext.put("runAsNonRoot", true);
         securityContext.put("readOnlyRootFilesystem", false);
+        securityContext.put("capabilities", Map.of("drop", List.of("ALL")));
         container.put("securityContext", securityContext);
 
         Map<String, Object> podSpec = new LinkedHashMap<>();
         podSpec.put("containers", List.of(container));
         podSpec.put("restartPolicy", "Never");
         podSpec.put("activeDeadlineSeconds", entity.getMaxMinutes() * 60L);
+        // 沙箱 Pod 不挂载 ServiceAccount 令牌：集群内不可访问 K8s API，杜绝越权
+        podSpec.put("automountServiceAccountToken", false);
+        podSpec.put("securityContext", Map.of(
+                "runAsNonRoot", true,
+                "runAsUser", 10001,
+                "seccompProfile", Map.of("type", "RuntimeDefault")));
         // 工作空间卷：有宿主路径走 hostPath（单机/开发集群），否则空目录兜底
         Map<String, Object> volume = new LinkedHashMap<>();
         volume.put("name", "workspace");
@@ -155,6 +165,7 @@ public class SandboxRuntimeLauncher {
             volume.put("emptyDir", Map.of("sizeLimit", entity.getDiskMb() + "Mi"));
         }
         podSpec.put("volumes", List.of(volume));
+        podSpec.put("serviceAccountName", "omnisynth-sandbox");
         String runtimeClass = properties.getSandbox().getRuntimeClass();
         if (runtimeClass != null && !runtimeClass.isBlank()) {
             podSpec.put("runtimeClassName", runtimeClass);
@@ -278,9 +289,10 @@ public class SandboxRuntimeLauncher {
         // NanoCpus = 核数 × 1e9；cpuMilli=1000 → 1 核
         hostConfig.put("NanoCpus", (long) entity.getCpuMilli() * 1_000_000L);
         hostConfig.put("AutoRemove", false);
-        hostConfig.put("NetworkMode", "bridge");
-        if (workspacePath != null && !workspacePath.isBlank()) {
-            hostConfig.put("Binds", List.of(workspacePath + ":/workspace"));
+        hostConfig.put("NetworkMode", resolveNetworkMode());
+        String hostPath = hostWorkspacePath(workspacePath);
+        if (hostPath != null) {
+            hostConfig.put("Binds", List.of(hostPath + ":/workspace"));
         }
 
         Map<String, Object> config = new LinkedHashMap<>();
@@ -338,8 +350,7 @@ public class SandboxRuntimeLauncher {
         if (env != null && !env.isBlank()) {
             return normalizeDockerHost(env);
         }
-        // Linux 默认 unix socket；Windows 走 npipe。JDK HttpClient 不支持 unix socket，
-        // 因此 Linux 需要显式配置 TCP 端点（OMNI_SANDBOX_DOCKER_HOST=tcp://host:2376）
+        // Linux 默认 unix socket（走 UnixDomainSocket 通道）；Windows 走 npipe（不支持，需配 TCP 端点）
         return isWindows() ? "npipe://./pipe/docker_engine" : "unix:///var/run/docker.sock";
     }
 
@@ -350,12 +361,56 @@ public class SandboxRuntimeLauncher {
         return host;
     }
 
+    /**
+     * 沙箱容器网络模式。
+     *
+     * <p>默认 {@code bridge} 为独立出网，无法访问平台内部服务名；开启共享网络后
+     * 沿用平台容器的 NetworkMode（{@code container:<id>}），使沙箱内代码可直接
+     * 连接 mysql/redis，但网络隔离随之下放给平台网络边界。</p>
+     */
+    private String resolveNetworkMode() {
+        if (!properties.getSandbox().isShareBackendNetwork()) {
+            return "bridge";
+        }
+        String mode = properties.getSandbox().getBackendNetworkMode();
+        if (mode == null || mode.isBlank()) {
+            throw new IllegalStateException("已开启沙箱共享网络但未配置平台容器网络模式（backend-network-mode）");
+        }
+        return mode;
+    }
+
+    /**
+     * 工作空间目录的宿主路径。
+     *
+     * <p>容器内解析出的工作空间路径对宿主 Docker 无意义，必须经
+     * {@code host-workspace-root} 映射；未配置时返回 null（不挂载，避免挂到宿主同名的无关目录）。</p>
+     */
+    private String hostWorkspacePath(String workspacePath) {
+        if (workspacePath == null || workspacePath.isBlank()) {
+            return null;
+        }
+        Path resolved = Paths.get(workspacePath).toAbsolutePath().normalize();
+        String root = properties.getSandbox().getHostWorkspaceRoot();
+        String localRoot = properties.getWorkspace().getLocalRoot();
+        if (root == null || root.isBlank()) {
+            log.warn("未配置 sandbox.host-workspace-root，沙箱容器不挂载工作空间目录：{}", resolved);
+            return null;
+        }
+        Path local = Paths.get(localRoot == null || localRoot.isBlank() ? "data/workspace" : localRoot)
+                .toAbsolutePath().normalize();
+        Path relative = resolved.startsWith(local) ? local.relativize(resolved) : resolved.getFileName();
+        return Paths.get(root).resolve(relative).toString().replace('\\', '/');
+    }
+
     private HttpResponse<String> dockerSend(String url, String method, Object body) throws LaunchException {
+        // JDK HttpClient 不支持 unix socket，挂载 docker.sock 的部署必须走 UnixDomainSocket 通道
+        if (url.startsWith("unix://")) {
+            return dockerSendUnix(url, method, body);
+        }
         URI uri;
         try {
             uri = URI.create(url);
         } catch (IllegalArgumentException e) {
-            // unix socket / npipe 无法被 JDK HttpClient 直接使用，明确提示改用 TCP 端点
             throw new LaunchException("当前 Docker 端点 " + url
                     + " 不支持 HTTP 直连，请配置 omnisynth.sandbox.docker-host=tcp://host:2375");
         }
@@ -378,6 +433,159 @@ public class SandboxRuntimeLauncher {
             Thread.currentThread().interrupt();
             throw new LaunchException("Docker API 调用被中断");
         }
+    }
+
+    /**
+     * 通过 unix socket 调用 Docker Engine API（Java 16+ 的 UnixDomainSocketAddress）。
+     *
+     * <p>手写最小 HTTP/1.1 报文：请求自带 Content-Length，响应兼容
+     * {@code Content-Length} 与 {@code Transfer-Encoding: chunked} 两种形式，
+     * 并跳过 {@code 100-continue} 之类的中间响应。仅服务于本类的 create/start/delete 动作。</p>
+     *
+     * @param url    形如 {@code unix:///var/run/docker.sock} 的端点 + 请求路径
+     * @param method POST / DELETE / GET
+     * @param body   请求体，POST 时序列化为 JSON
+     */
+    private HttpResponse<String> dockerSendUnix(String url, String method, Object body) throws LaunchException {
+        int separator = url.indexOf("/v1.");
+        int socketEnd = separator > 0 ? separator : url.indexOf('/', "unix://".length());
+        if (socketEnd <= "unix://".length()) {
+            throw new LaunchException("Docker unix 端点格式不正确：" + url);
+        }
+        String socketPath = url.substring("unix://".length(), socketEnd);
+        String path = url.substring(socketEnd);
+        java.nio.file.Path socket = Paths.get(socketPath);
+        if (!Files.exists(socket)) {
+            throw new LaunchException("Docker socket 不存在：" + socketPath);
+        }
+        byte[] payload = body == null ? new byte[0]
+                : (("POST".equals(method) ? toJson(body) : String.valueOf(body)))
+                .getBytes(StandardCharsets.UTF_8);
+        StringBuilder head = new StringBuilder();
+        head.append(method).append(' ').append(path).append(" HTTP/1.1\r\n");
+        head.append("Host: docker\r\n");
+        head.append("Connection: close\r\n");
+        head.append("Content-Length: ").append(payload.length).append("\r\n");
+        if ("POST".equals(method)) {
+            head.append("Content-Type: application/json\r\n");
+        }
+        head.append("\r\n");
+        int timeout = Math.max(1000, properties.getSandbox().getLaunchTimeoutMs());
+        try (java.nio.channels.SocketChannel channel = java.nio.channels.SocketChannel
+                .open(java.net.UnixDomainSocketAddress.of(socket))) {
+            channel.configureBlocking(true);
+            ByteBuffer buffer = ByteBuffer.allocate(Math.max(8192, payload.length + head.length()));
+            buffer.put(head.toString().getBytes(StandardCharsets.US_ASCII));
+            buffer.put(payload);
+            buffer.flip();
+            long deadline = System.currentTimeMillis() + timeout;
+            while (buffer.hasRemaining()) {
+                if (System.currentTimeMillis() > deadline) {
+                    throw new LaunchException("Docker API 请求超时（" + timeout + "ms）");
+                }
+                channel.write(buffer);
+            }
+            ByteArrayOutputStream raw = new ByteArrayOutputStream();
+            ByteBuffer chunk = ByteBuffer.allocate(8192);
+            while (true) {
+                if (System.currentTimeMillis() > deadline) {
+                    throw new LaunchException("Docker API 响应超时（" + timeout + "ms）");
+                }
+                chunk.clear();
+                int read = channel.read(chunk);
+                if (read < 0) {
+                    break;
+                }
+                raw.write(chunk.array(), 0, read);
+            }
+            return parseUnixResponse(raw.toByteArray());
+        } catch (IOException e) {
+            throw new LaunchException("Docker API 调用失败：" + e.getMessage());
+        }
+    }
+
+    /** 解析 unix socket 上读到的原始 HTTP 响应（状态码 + body，解 chunked） */
+    private HttpResponse<String> parseUnixResponse(byte[] raw) throws LaunchException {
+        String text = new String(raw, StandardCharsets.UTF_8);
+        int split = text.indexOf("\r\n\r\n");
+        if (split < 0) {
+            throw new LaunchException("Docker API 响应格式不正确：" + brief(text));
+        }
+        String[] headerLines = text.substring(0, split).split("\r\n");
+        int status = 0;
+        try {
+            status = Integer.parseInt(headerLines[0].split(" ")[1]);
+        } catch (RuntimeException e) {
+            throw new LaunchException("Docker API 状态行无法解析：" + headerLines[0]);
+        }
+        String bodyText = text.substring(split + 4);
+        boolean chunked = false;
+        for (int i = 1; i < headerLines.length; i++) {
+            if (headerLines[i].toLowerCase(java.util.Locale.ROOT).startsWith("transfer-encoding:")
+                    && headerLines[i].toLowerCase(java.util.Locale.ROOT).contains("chunked")) {
+                chunked = true;
+            }
+        }
+        if (chunked) {
+            StringBuilder decoded = new StringBuilder();
+            int cursor = 0;
+            while (cursor < bodyText.length()) {
+                int lineEnd = bodyText.indexOf("\r\n", cursor);
+                if (lineEnd < 0) {
+                    break;
+                }
+                int size = Integer.parseInt(bodyText.substring(cursor, lineEnd).trim(), 16);
+                if (size == 0) {
+                    break;
+                }
+                decoded.append(bodyText, lineEnd + 2, Math.min(lineEnd + 2 + size, bodyText.length()));
+                cursor = lineEnd + 2 + size + 2;
+            }
+            bodyText = decoded.toString();
+        }
+        final int statusCode = status;
+        final String finalBody = bodyText;
+        return new HttpResponse<>() {
+            @Override
+            public int statusCode() {
+                return statusCode;
+            }
+
+            @Override
+            public HttpRequest request() {
+                return null;
+            }
+
+            @Override
+            public Optional<HttpResponse<String>> previousResponse() {
+                return Optional.empty();
+            }
+
+            @Override
+            public java.net.http.HttpHeaders headers() {
+                return java.net.http.HttpHeaders.of(Map.of(), (a, b) -> true);
+            }
+
+            @Override
+            public String body() {
+                return finalBody;
+            }
+
+            @Override
+            public Optional<javax.net.ssl.SSLSession> sslSession() {
+                return Optional.empty();
+            }
+
+            @Override
+            public URI uri() {
+                return URI.create("unix:///var/run/docker.sock");
+            }
+
+            @Override
+            public HttpClient.Version version() {
+                return HttpClient.Version.HTTP_1_1;
+            }
+        };
     }
 
     // ============================ LOCAL 兜底 ============================

@@ -1406,6 +1406,12 @@ public class OmniProperties {
         private String k8sTokenFile = "/var/run/secrets/kubernetes.io/serviceaccount/token";
         /** Docker 守护进程地址；为空时按平台默认（Linux/Windows 命名管道） */
         private String dockerHost = "";
+        /** 沙箱容器挂载工作空间时使用的宿主根路径（真实 Docker 部署必填，容器内路径不能直接 bind） */
+        private String hostWorkspaceRoot = "";
+        /** 沙箱容器是否与平台容器共享网络命名空间（为 true 时机器可直接访问 MySQL/Redis） */
+        private boolean shareBackendNetwork = false;
+        /** 共享网络时平台容器的网络模式（docker inspect 结果），host 网络下无需指定网关 */
+        private String backendNetworkMode = "";
         /** 真实创建运行载体的超时（毫秒），超时按降级或失败处理 */
         private int launchTimeoutMs = 15000;
         /** 沙箱内待执行脚本文件名（工作空间目录下的固定落点） */
@@ -1441,6 +1447,30 @@ public class OmniProperties {
 
         public void setDockerHost(String dockerHost) {
             this.dockerHost = dockerHost;
+        }
+
+        public String getHostWorkspaceRoot() {
+            return hostWorkspaceRoot;
+        }
+
+        public void setHostWorkspaceRoot(String hostWorkspaceRoot) {
+            this.hostWorkspaceRoot = hostWorkspaceRoot;
+        }
+
+        public boolean isShareBackendNetwork() {
+            return shareBackendNetwork;
+        }
+
+        public void setShareBackendNetwork(boolean shareBackendNetwork) {
+            this.shareBackendNetwork = shareBackendNetwork;
+        }
+
+        public String getBackendNetworkMode() {
+            return backendNetworkMode;
+        }
+
+        public void setBackendNetworkMode(String backendNetworkMode) {
+            this.backendNetworkMode = backendNetworkMode;
         }
 
         public int getLaunchTimeoutMs() {

@@ -1,0 +1,68 @@
+# =============================================================================
+# 万象智合 OmniSynth · K8s 沙箱运行载体清单
+# -----------------------------------------------------------------------------
+# 用途：让 omnisynth-server 以 K8S 形态创建真实沙箱 Job（batch/v1），
+# 每个沙箱一个 Pod，带 gVisor 用户态内核隔离、资源上限与网络策略。
+#
+# 应用顺序：
+#   kubectl apply -f deploy/k8s/sandbox-rbac.yaml
+#   kubectl apply -f deploy/k8s/sandbox-networkpolicy.yaml
+# 前置条件（集群侧，需管理员操作）：
+#   - RuntimeClass gvisor 已安装（containerd + runsc），否则把
+#     OMNI_SANDBOX_RUNTIME_CLASS 置空，退化为 runc 隔离；
+#   - 沙箱镜像 omnisynth/sandbox-base:1.0 已推送至集群可访问的仓库。
+# =============================================================================
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: omnisynth-sandbox
+  labels:
+    app.kubernetes.io/part-of: omnisynth
+    pod-security.kubernetes.io/enforce: restricted
+---
+# 平台后端使用的 ServiceAccount：Job 的创建/删除与 Pod 的 exec 都靠它
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: omnisynth-sandbox-runner
+  namespace: omnisynth
+---
+# 沙箱 Pod 自身使用的 ServiceAccount：不挂载任何令牌，杜绝 Pod 内访问 K8s API
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: omnisynth-sandbox
+  namespace: omnisynth-sandbox
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: omnisynth-sandbox-runner
+  namespace: omnisynth-sandbox
+rules:
+  # 载体生命周期：创建 Job、查询 Pod、回收时删除
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods", "pods/log"]
+    verbs: ["get", "list", "watch"]
+  # CodeRunTool 通过 kubectl exec 进入沙箱执行脚本
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create", "get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: omnisynth-sandbox-runner
+  namespace: omnisynth-sandbox
+subjects:
+  - kind: ServiceAccount
+    name: omnisynth-sandbox-runner
+    namespace: omnisynth
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: omnisynth-sandbox-runner
