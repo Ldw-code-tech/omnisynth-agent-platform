@@ -32,24 +32,24 @@
       </div>
     </div>
 
-    <!-- 上部分：左侧分类目录、右侧榜单排行 -->
-    <div class="square-top">
-      <!-- 分类目录：业务域可展开场景组，点击写入 filter 联动下方列表 -->
+    <!-- 左侧分类目录 + 右侧搜索与智能体展示 -->
+    <div class="square-body">
+      <!-- 分类目录：业务域可展开场景组，再次点击同一业务域即收起 -->
       <div class="panel cat-panel">
         <div class="panel-h">
           <b>分类目录</b>
-          <a-link v-if="filter.domain" @click="filter.domain = ''">清除</a-link>
+          <a-link v-if="filter.domain" @click="clearDomain">清除</a-link>
         </div>
         <div class="panel-b tight tree">
-          <div class="tree-all" :class="{ active: !filter.domain }" @click="filter.domain = ''">
+          <div class="tree-all" :class="{ active: !filter.domain }" @click="clearDomain">
             <icon-apps /> 全部业务域
             <span class="count">{{ assetType === 'agent' ? agents.length : workflowCards.length }}</span>
           </div>
           <div v-for="d in domains" :key="d.name" class="tree-domain">
-            <div class="tree-row" :class="{ active: filter.domain === d.name }" @click="filter.domain = d.name">
+            <div class="tree-row" :class="{ active: filter.domain === d.name }" @click="toggleDomain(d.name)">
               <icon-down v-if="filter.domain === d.name" />
               <icon-right v-else />
-              <span>{{ d.name }}</span>
+              <span class="tree-name">{{ d.name }}</span>
               <span class="count">{{ d.count }}</span>
             </div>
             <div v-if="filter.domain === d.name" class="tree-groups">
@@ -67,30 +67,8 @@
         </div>
       </div>
 
-      <!-- 榜单（T-M12-03）：热度 / 新品 / 好评三榜切换，覆盖智能体、工作流与技能 -->
-      <div class="panel rank-panel">
-        <div class="panel-h">
-          <b>榜单排行 TOP5</b>
-          <a-radio-group v-model="rankType" type="button" size="mini" @change="loadRankings">
-            <a-radio value="hot">热度</a-radio>
-            <a-radio value="new">新品</a-radio>
-            <a-radio value="rating">好评</a-radio>
-          </a-radio-group>
-        </div>
-        <div class="panel-b tight">
-          <div v-if="!rankTop.length" class="small muted rank-empty">暂无排行数据</div>
-          <div v-for="item in rankTop" :key="item.subjectType + item.subjectId" class="rank-row" @click="openRanking(item)">
-            <span class="rank-no" :class="item.rank <= 3 ? 'hot' : ''">{{ item.rank }}</span>
-            <span class="rank-name">{{ item.name }}</span>
-            <span class="rank-val mono">{{ rankValue(item) }}</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- 下部分：搜索筛选 + 智能体信息展示 -->
-    <div class="square-bottom">
-      <div>
+      <!-- 右侧：搜索筛选 + 智能体信息展示 -->
+      <div class="square-main">
         <!-- 筛选区：关键词/形态/订阅范围组合过滤，右侧显示命中数量 -->
         <div class="panel">
           <div class="panel-b filter-bar">
@@ -312,7 +290,7 @@ import {
   IconApps, IconBranch, IconDown, IconInfoCircle, IconPlus, IconRight, IconRobot,
   IconSearch, IconStar, IconStarFill
 } from '@arco-design/web-vue/es/icon'
-import type { Agent, AgentForm, RatingSummary, ScenePackageView, SquareRankItem, SquareRankType, WorkflowCard } from '@/types'
+import type { Agent, AgentForm, RatingSummary, ScenePackageView, WorkflowCard } from '@/types'
 import { api } from '@/api'
 import { runtime, runtimeAvailable } from '@/api/runtime'
 import { useUserStore } from '@/stores/user'
@@ -333,9 +311,6 @@ const viewMode = ref<'card' | 'list'>('card')
 const assetType = ref<'agent' | 'workflow'>('agent')
 /** 工作流广场数据：来自后端 /api/v1/workflow-square */
 const workflowCards = ref<WorkflowCard[]>([])
-/** 广场榜单（T-M12-03）：热度 / 新品 / 好评，覆盖智能体、工作流与技能 */
-const rankType = ref<SquareRankType>('hot')
-const rankTop = ref<SquareRankItem[]>([])
 /** 智能体评分汇总：按资产 id 索引，卡片直接展示星级 */
 const ratingMap = ref<Record<string, RatingSummary>>({})
 /** 场景包列表（T-M12-04） */
@@ -434,11 +409,21 @@ function ratingOf(id: string) {
   return ratingMap.value[id] || null
 }
 
-/** 榜单数值列：按当前榜单类型展示调用量 / 评分 / 安装量 */
-function rankValue(item: SquareRankItem) {
-  if (rankType.value === 'rating') return `${item.rating.toFixed(1)} 分`
-  if (rankType.value === 'new') return (item.updatedAt || '').slice(0, 10)
-  return item.calls.toLocaleString()
+/** 点击业务域：切换选中，再次点击同一业务域则收起（同时清空场景组选中） */
+function toggleDomain(name: string) {
+  if (filter.domain === name) {
+    filter.domain = ''
+    filter.group = ''
+    return
+  }
+  filter.domain = name
+  filter.group = ''
+}
+
+/** 点击「清除」或「全部业务域」：清空业务域与场景组筛选 */
+function clearDomain() {
+  filter.domain = ''
+  filter.group = ''
 }
 
 /** 任一筛选条件变化都回到第一页，避免停留在越界页码 */
@@ -526,13 +511,6 @@ async function toggleWorkflowFav(id: string, subscribed: boolean) {
   }
 }
 
-/** 点击榜单条目跳转到对应资产：技能暂无详情页，仅提示 */
-function openRanking(item: SquareRankItem) {
-  if (item.subjectType === 'WORKFLOW') goWorkflow(item.subjectId)
-  else if (item.subjectType === 'AGENT') goDetail(item.subjectId)
-  else Message.info(`技能「${item.name}」请在技能广场查看`)
-}
-
 /** 复制智能体为草稿（T-M12-05）：成功后进入工作台继续编排 */
 async function cloneAgent(id: string) {
   if (!(await runtimeAvailable())) {
@@ -582,16 +560,6 @@ async function cloneWorkflow(id: string) {
   }
 }
 
-/** 加载榜单：切换榜单类型时重新拉取 */
-async function loadRankings() {
-  if (!(await runtimeAvailable())) return
-  try {
-    rankTop.value = await runtime.squareRankings(rankType.value, 5)
-  } catch {
-    rankTop.value = []
-  }
-}
-
 /** 加载场景包与智能体评分：失败时静默降级，不影响主列表 */
 async function loadSquareExtras() {
   if (!(await runtimeAvailable())) return
@@ -617,20 +585,20 @@ async function install(id: string) {
   }
 }
 
-/** 首屏加载：并行拉取智能体、订阅、榜单、场景包与评分 */
+/** 首屏加载：并行拉取智能体、订阅、场景包与评分 */
 onMounted(async () => {
   agents.value = await api.listAgents()
   favorites.value = await api.favorites()
-  void loadRankings()
   void loadSquareExtras()
 })
 </script>
 
 <style scoped>
-/* 上部分：分类目录与榜单排行并排；下部分：搜索与信息展示独占整行 */
-.square-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: stretch; }
-.square-bottom { margin-top: 16px; }
-.cat-panel { align-self: start; }
+/* 左侧固定宽度分类目录 + 右侧自适应搜索与展示区 */
+.square-body { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 16px; align-items: start; }
+.square-main { min-width: 0; }
+.cat-panel { position: sticky; top: 0; align-self: start; max-height: calc(100vh - 140px); display: flex; flex-direction: column; }
+.cat-panel .panel-b.tree { overflow-y: auto; }
 .tree { padding: 8px; }
 .tree-all, .tree-row {
   display: flex; align-items: center; gap: 6px; padding: 7px 8px;
@@ -640,7 +608,8 @@ onMounted(async () => {
 .tree-all.active, .tree-row.active { background: var(--brand-bg); color: var(--brand); font-weight: 600; }
 .tree-all { margin-bottom: 4px; }
 .tree-row svg { width: 12px; height: 12px; flex: 0 0 12px; color: var(--ink-3); }
-.count { margin-left: auto; font-size: 10.5px; color: var(--ink-3); }
+.tree-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.count { margin-left: auto; font-size: 10.5px; color: var(--ink-3); flex: none; }
 .tree-groups { padding-left: 24px; }
 .tree-group { font-size: 11.5px; color: var(--ink-3); padding: 5px 8px; border-radius: 5px; cursor: pointer; }
 .tree-group:hover { background: var(--fill-1); }
@@ -668,23 +637,6 @@ onMounted(async () => {
 .pager { display: flex; justify-content: flex-end; margin-top: 14px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
 
-/* 榜单排行：右上独立面板，与左侧分类目录同高 */
-.rank-panel { padding: 0; overflow: hidden; }
-.rank-empty { padding: 6px 2px; }
-.rank-row {
-  display: flex; align-items: center; gap: 8px;
-  padding: 8px 6px; border-radius: 6px; cursor: pointer; font-size: 12.5px;
-}
-.rank-row:hover { background: var(--fill-1); }
-.rank-no {
-  width: 18px; height: 18px; flex: 0 0 18px; border-radius: 5px;
-  display: flex; align-items: center; justify-content: center;
-  font-size: 10.5px; color: var(--ink-3); background: var(--fill-2);
-}
-.rank-no.hot { background: var(--brand-bg); color: var(--brand); font-weight: 600; }
-.rank-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rank-val { color: var(--ink-3); font-size: 11px; white-space: nowrap; }
-
 /* 场景包专区（T-M12-04）：卡片左侧色条区分场景，网格自适应 */
 .scene-zone { overflow: hidden; }
 .scene-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
@@ -709,7 +661,8 @@ onMounted(async () => {
 @media (max-width: 1100px) {
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .scene-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .square-top { grid-template-columns: 1fr; }
+  .square-body { grid-template-columns: 1fr; }
+  .cat-panel { position: static; max-height: none; }
 }
 @media (max-width: 760px) {
   .cards { grid-template-columns: 1fr; }
