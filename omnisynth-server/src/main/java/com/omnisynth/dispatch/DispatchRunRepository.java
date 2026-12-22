@@ -15,4 +15,6 @@ public interface DispatchRunRepository extends JpaRepository<DispatchRunEntity, 
     List<DispatchRunEntity> findByTaskIdAndTenantIdOrderByCreatedAtDesc(String taskId, String tenantId);
 
     List<DispatchRunEntity> findByTenantIdAndStatusOrderByUpdatedAtDesc(String tenantId, String status);
+
+    List<DispatchRunEntity> findByProjectIdAndTenantId(String projectId, String tenantId);
 }

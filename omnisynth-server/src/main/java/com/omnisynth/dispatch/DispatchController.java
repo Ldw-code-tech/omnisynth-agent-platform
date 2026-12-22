@@ -71,6 +71,12 @@ public class DispatchController {
         return ApiResult.ok(dispatchService.updateProject(projectId, request));
     }
 
+    @DeleteMapping("/projects/{projectId}")
+    public ApiResult<Void> deleteProject(@PathVariable String projectId) {
+        dispatchService.deleteProject(projectId);
+        return ApiResult.ok(null);
+    }
+
     @GetMapping("/projects/{projectId}/members")
     public ApiResult<List<DispatchDtos.MemberView>> members(@PathVariable String projectId) {
         return ApiResult.ok(dispatchService.listMembers(projectId));

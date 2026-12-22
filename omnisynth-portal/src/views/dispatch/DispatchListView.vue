@@ -8,14 +8,16 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
-import { IconRefresh, IconPlus, IconRight } from '@arco-design/web-vue/es/icon'
+import { IconRefresh, IconPlus, IconRight, IconDelete } from '@arco-design/web-vue/es/icon'
 import { dispatchApi } from '@/api'
+import { useUserStore } from '@/stores/user'
 import AgentAvatar from '@/components/avatar/AgentAvatar.vue'
 import type {
   DispatchAgentOption, DispatchGoalStage, DispatchProjectView
 } from '@/types'
 
 const router = useRouter()
+const userStore = useUserStore()
 const projects = ref<DispatchProjectView[]>([])
 const squareAgents = ref<DispatchAgentOption[]>([])
 const loading = ref(false)
@@ -146,6 +148,40 @@ function resetDraft() {
   keyword.value = ''
 }
 
+/** 是否为项目创建人：后端按 ownerId 与成员表 owner 角色双重判定，前端同步展示 */
+function isOwner(p: DispatchProjectView): boolean {
+  return Boolean(userStore.name) && p.ownerId === userStore.name
+}
+
+/** 删除确认弹窗状态 */
+const deleteVisible = ref(false)
+const deleteTarget = ref<DispatchProjectView | null>(null)
+const deleting = ref(false)
+
+/** 打开删除确认：点击卡片内的删除按钮不触发进入项目台 */
+function openDelete(p: DispatchProjectView) {
+  deleteTarget.value = p
+  deleteVisible.value = true
+}
+
+/** 执行删除：成功后就地移除卡片，避免整页重载闪烁 */
+async function confirmDelete() {
+  const target = deleteTarget.value
+  if (!target) return
+  deleting.value = true
+  try {
+    await dispatchApi.deleteProject(target.id)
+    projects.value = projects.value.filter(p => p.id !== target.id)
+    Message.success(`项目「${target.name}」已删除`)
+    deleteVisible.value = false
+    deleteTarget.value = null
+  } catch (error) {
+    Message.error(`删除项目失败：${errorText(error)}`)
+  } finally {
+    deleting.value = false
+  }
+}
+
 onMounted(loadPage)
 </script>
 
@@ -172,7 +208,15 @@ onMounted(loadPage)
             <article v-for="p in projects" :key="p.id" class="project-card" @click="router.push(`/dispatch/${p.id}`)">
               <div class="pc-top">
                 <b>{{ p.name }}</b>
-                <a-tag size="small" color="blue">{{ p.myRole || '成员' }}</a-tag>
+                <div class="pc-tags">
+                  <a-tag size="small" color="blue">{{ p.myRole || '成员' }}</a-tag>
+                  <a-tooltip v-if="isOwner(p)" content="删除项目（仅创建人可操作）">
+                    <a-button
+                      size="mini" type="text" status="danger" class="pc-del"
+                      @click.stop="openDelete(p)"
+                    ><template #icon><IconDelete /></template></a-button>
+                  </a-tooltip>
+                </div>
               </div>
               <p class="pc-desc muted">{{ p.description || '暂无项目描述' }}</p>
               <div class="pc-stats">
@@ -269,6 +313,17 @@ onMounted(loadPage)
         </div>
       </div>
     </a-modal>
+    <!-- 删除项目确认：不可撤销，需明确告知连带清理范围 -->
+    <a-modal
+      v-model:visible="deleteVisible" title="删除调度项目" :width="460"
+      :confirm-loading="deleting" ok-text="确认删除" cancel-text="取消" @ok="confirmDelete"
+    >
+      <a-alert type="warning" class="del-alert">
+        删除后不可恢复：项目「{{ deleteTarget?.name }}」下的任务、沟通事件、智能体池、
+        成员关系与多智能体运行记录将被一并清理。
+      </a-alert>
+      <p class="muted small">若项目下仍有运行中的多智能体运行，请先取消后再删除。</p>
+    </a-modal>
   </div>
 </template>
 
@@ -287,6 +342,9 @@ onMounted(loadPage)
 .project-card { border: 1px solid #e8edf4; border-radius: 10px; padding: 14px; cursor: pointer; transition: border-color .2s, box-shadow .2s; }
 .project-card:hover { border-color: #94b8ff; box-shadow: 0 4px 14px rgba(31, 56, 88, .08); }
 .pc-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.pc-tags { display: flex; align-items: center; gap: 4px; flex: none; }
+.pc-del { padding: 0 4px; }
+.del-alert { margin-bottom: 10px; line-height: 1.7; }
 .pc-desc { margin: 8px 0 12px; font-size: 12px; line-height: 1.6; min-height: 38px; }
 .pc-stats { display: flex; gap: 12px; font-size: 12px; color: #4e5969; }
 .pc-stats b { color: #1d2129; }

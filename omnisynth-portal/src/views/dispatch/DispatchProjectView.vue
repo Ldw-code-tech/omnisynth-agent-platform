@@ -62,6 +62,9 @@ const taskForm = reactive({
   title: '', taskDesc: '', modelId: '', mode: 'ROLE' as 'ROLE' | 'DAG',
   assigneeType: 'USER' as 'USER' | 'AGENT', assigneeId: '', roleCode: '',
   dependsOn: [] as string[], workflowId: '', nodeId: '', autoRun: true,
+  /** 多智能体运行：创建后直接以群聊/主控模式启动，根智能体默认取所选负责人 */
+  runGroup: false,
+  groupMode: 'GROUP' as 'GROUP' | 'SUPERVISOR',
   /** T-M7-09：不配置调度时为空，表示纯手动任务 */
   scheduleType: '' as '' | 'CRON' | 'INTERVAL' | 'ONCE',
   cronExpression: '0 0 9 * * ?',
@@ -420,6 +423,9 @@ function openTaskModal() {
   taskForm.workflowId = ''
   taskForm.nodeId = ''
   taskForm.autoRun = true
+  // 项目池里有两个及以上智能体时，默认建议开启多智能体运行
+  taskForm.runGroup = projectAgents.value.length >= 2
+  taskForm.groupMode = 'GROUP'
   taskForm.scheduleType = ''
   taskForm.cronExpression = '0 0 9 * * ?'
   taskForm.intervalSeconds = 3600
@@ -491,6 +497,21 @@ async function submitTask() {
     }
     if (taskForm.scheduleType) {
       Message.success(`任务「${created.title}」已创建并启用定时调度，下次执行：${created.nextFireAt || '待计算'}`)
+      await reloadCore()
+      return
+    }
+    // 多智能体运行：以所选负责人为根智能体启动一次运行，由其在项目智能体池内自主分工
+    if (taskForm.runGroup) {
+      try {
+        // 根智能体必须是项目池成员：负责人为同事时回退到池内首个智能体
+        const rootAgentId = taskForm.assigneeType === 'AGENT' && taskForm.assigneeId
+          ? taskForm.assigneeId
+          : projectAgents.value[0]?.agentId
+        await dispatchApi.runGroup(created.id, { mode: taskForm.groupMode, rootAgentId })
+        Message.success(`任务「${created.title}」已创建并启动多智能体运行，可在任务详情查看委派台账`)
+      } catch (error) {
+        Message.warning(`任务已创建，但多智能体运行启动失败：${errorText(error)}`)
+      }
       await reloadCore()
       return
     }
@@ -601,6 +622,38 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
       </section>
 
       <div class="project-grid">
+        <!-- 任务列表：项目下全部任务明细，可直接执行或进入任务详情 -->
+        <section class="panel span-2">
+          <div class="section-h">
+            <b>任务列表（{{ tasks.length }}）</b>
+            <a-button size="small" type="primary" @click="openTaskModal"><template #icon><IconPlus /></template>新建任务</a-button>
+          </div>
+          <div v-if="tasks.length" class="task-table">
+            <div class="tt-row tt-head">
+              <span>任务</span><span>执行者</span><span>模式</span><span>状态</span>
+              <span>依赖</span><span>更新时间</span><span>操作</span>
+            </div>
+            <div v-for="t in tasks" :key="t.id" class="tt-row" @click="openTask(t.id)">
+              <span class="tt-title" :title="t.title">{{ t.title }}</span>
+              <span class="muted small">
+                {{ t.assigneeName || t.assigneeId || '-' }}
+                <a-tag size="small">{{ t.assigneeType === 'AGENT' ? '智能体' : '同事' }}</a-tag>
+              </span>
+              <span class="muted small">{{ t.mode }}</span>
+              <span><a-tag size="small" :color="statusColor(t.status)">{{ t.status }}</a-tag></span>
+              <span class="muted small">{{ t.dependsOn?.length || 0 }}</span>
+              <span class="muted small">{{ t.updatedAt }}</span>
+              <span class="task-actions" @click.stop>
+                <a-button v-if="canRunTask(t)" size="mini" type="primary" :loading="runningTaskId === t.id" @click="runDrawerTask(t)">执行</a-button>
+                <a-button size="mini" @click="openTask(t.id)">详情</a-button>
+              </span>
+            </div>
+          </div>
+          <a-empty v-else description="暂无任务，点击右上角新建任务">
+            <a-button type="primary" size="small" @click="openTaskModal">新建任务</a-button>
+          </a-empty>
+        </section>
+
         <!-- 目标阶段：验收必须提交证据 -->
         <section class="panel">
           <div class="section-h"><b>目标阶段</b><span class="muted small">验收后自动升级目标版本</span></div>
@@ -816,7 +869,21 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
             <a-option v-for="mo in models" :key="mo.id" :value="mo.id">{{ mo.name }}</a-option>
           </a-select>
         </a-form-item>
-        <a-form-item v-if="!taskForm.scheduleType">
+        <a-form-item label="执行方式">
+          <a-checkbox v-model="taskForm.runGroup" :disabled="Boolean(taskForm.scheduleType)">
+            启用多智能体运行（项目智能体池内自主分工、互相派活并汇总）
+          </a-checkbox>
+          <p v-if="taskForm.runGroup" class="muted small auto-hint">
+            以当前负责人作为根智能体启动；若负责人为同事，则自动改由项目内首个智能体担任主控。
+          </p>
+        </a-form-item>
+        <a-form-item v-if="taskForm.runGroup" label="运行模式">
+          <a-radio-group v-model="taskForm.groupMode">
+            <a-radio value="GROUP">群聊协作 · 根智能体按成员池自主派活</a-radio>
+            <a-radio value="SUPERVISOR">主控模式 · 逐轮动态选择下属</a-radio>
+          </a-radio-group>
+        </a-form-item>
+        <a-form-item v-if="!taskForm.scheduleType && !taskForm.runGroup">
           <a-checkbox v-model="taskForm.autoRun">创建后立即派发执行（智能体任务将真实执行并回写结果）</a-checkbox>
         </a-form-item>
       </a-form>
@@ -892,6 +959,14 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
 .drawer-tasks .task-row { padding: 10px 6px; border-radius: 8px; }
 .task-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .task-guide { margin-bottom: 14px; line-height: 1.7; }
+/* 任务列表：七列等宽，任务名可省略 */
+.task-table { width: 100%; }
+.tt-row { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.4fr) 72px 88px 56px 148px 132px; align-items: center; gap: 8px; padding: 10px 8px; border-bottom: 1px dashed #eef1f6; cursor: pointer; }
+.tt-row:last-child { border-bottom: none; }
+.tt-row:hover { background: #fafcff; border-radius: 8px; }
+.tt-head { cursor: default; font-size: 12px; color: #7a869a; background: #f7f9fc; border-radius: 8px; }
+.tt-head:hover { background: #f7f9fc; }
+.tt-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .section-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
 .muted { color: #7a869a; }
 .small { font-size: 12px; }

@@ -2844,6 +2844,10 @@ export const dispatchApi = {
   getProject(id: string) {
     return request<DispatchProjectView>(`/v1/dispatch/projects/${encodeURIComponent(id)}`)
   },
+  /** 删除调度项目：仅创建人可操作，项目下任务、事件与运行台账一并清理 */
+  deleteProject(id: string) {
+    return request<void>(`/v1/dispatch/projects/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  },
 
   /** 项目组成员（后端以用户姓名作为 userId，整体替换） */
   listMembers(projectId: string) {

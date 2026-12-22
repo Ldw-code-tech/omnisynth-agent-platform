@@ -68,6 +68,10 @@ class DispatchServiceTest {
     @Mock
     private DispatchNodeBindingRepository bindingRepository;
     @Mock
+    private DispatchRunRepository runRepository;
+    @Mock
+    private DispatchDelegationRepository delegationRepository;
+    @Mock
     private DispatchEventPublisher eventPublisher;
     @Mock
     private DispatchPermissionService permission;
@@ -95,7 +99,8 @@ class DispatchServiceTest {
     @BeforeEach
     void setUp() {
         service = new DispatchService(projectRepository, memberRepository, projectAgentRepository,
-                taskRepository, eventRepository, bindingRepository, eventPublisher, permission,
+                taskRepository, eventRepository, bindingRepository, runRepository, delegationRepository,
+                eventPublisher, permission,
                 agentRepository, userRepository, workflowRepository, dslService, tenantScope,
                 auditService, notificationService, modelRouterService, new ObjectMapper(),
                 new TriggerFactory(), scheduleServiceProvider);
@@ -124,6 +129,47 @@ class DispatchServiceTest {
         verify(memberRepository).save(org.mockito.ArgumentMatchers.argThat(member ->
                 "owner".equals(member.getRole()) && "刘董".equals(member.getUserId())
                         && "t-1".equals(member.getTenantId())));
+    }
+
+    @Test
+    void deleteProjectAllowedForOwnerAndCleansChildren() {
+        when(permission.requireProject("dsp-1")).thenReturn(project());
+        when(runRepository.findByProjectIdAndTenantId("dsp-1", "t-1")).thenReturn(List.of());
+        when(taskRepository.findByProjectIdAndTenantIdOrderByUpdatedAtDesc("dsp-1", "t-1")).thenReturn(List.of());
+
+        service.deleteProject("dsp-1");
+
+        verify(memberRepository).deleteAll(anyList());
+        verify(projectAgentRepository).deleteAll(anyList());
+        verify(taskRepository).deleteAll(anyList());
+        verify(eventRepository).deleteAll(anyList());
+        verify(projectRepository).delete(org.mockito.ArgumentMatchers.argThat(p -> "dsp-1".equals(p.getId())));
+        verify(auditService).success(eq("删除调度项目"), anyString(), eq("调度项目"), eq("dsp-1"));
+    }
+
+    @Test
+    void deleteProjectRejectedForNonOwner() {
+        when(permission.requireProject("dsp-1")).thenReturn(project());
+        ActorContext.set("路人甲");
+
+        BizException error = assertThrows(BizException.class, () -> service.deleteProject("dsp-1"));
+
+        assertEquals(403, error.getCode());
+        verify(projectRepository, never()).delete(any(DispatchProjectEntity.class));
+    }
+
+    @Test
+    void deleteProjectRejectedWhileRunActive() {
+        when(permission.requireProject("dsp-1")).thenReturn(project());
+        DispatchRunEntity run = new DispatchRunEntity();
+        run.setId("run-1");
+        run.setStatus("RUNNING");
+        when(runRepository.findByProjectIdAndTenantId("dsp-1", "t-1")).thenReturn(List.of(run));
+
+        BizException error = assertThrows(BizException.class, () -> service.deleteProject("dsp-1"));
+
+        assertEquals(409, error.getCode());
+        verify(projectRepository, never()).delete(any(DispatchProjectEntity.class));
     }
 
     @Test

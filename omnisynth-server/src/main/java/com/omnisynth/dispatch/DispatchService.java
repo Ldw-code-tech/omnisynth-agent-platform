@@ -58,6 +58,8 @@ public class DispatchService {
     private final DispatchTaskRepository taskRepository;
     private final DispatchTaskEventRepository eventRepository;
     private final DispatchNodeBindingRepository bindingRepository;
+    private final DispatchRunRepository runRepository;
+    private final DispatchDelegationRepository delegationRepository;
     private final DispatchEventPublisher eventPublisher;
     private final DispatchPermissionService permission;
     private final AgentRepository agentRepository;
@@ -79,6 +81,8 @@ public class DispatchService {
                            DispatchTaskRepository taskRepository,
                            DispatchTaskEventRepository eventRepository,
                            DispatchNodeBindingRepository bindingRepository,
+                           DispatchRunRepository runRepository,
+                           DispatchDelegationRepository delegationRepository,
                            DispatchEventPublisher eventPublisher,
                            DispatchPermissionService permission,
                            AgentRepository agentRepository,
@@ -98,6 +102,8 @@ public class DispatchService {
         this.taskRepository = taskRepository;
         this.eventRepository = eventRepository;
         this.bindingRepository = bindingRepository;
+        this.runRepository = runRepository;
+        this.delegationRepository = delegationRepository;
         this.eventPublisher = eventPublisher;
         this.permission = permission;
         this.agentRepository = agentRepository;
@@ -233,6 +239,57 @@ public class DispatchService {
         projectRepository.save(project);
         auditService.success("更新调度项目", project.getName(), "调度项目", project.getId());
         return toProjectView(project);
+    }
+
+    /**
+     * 删除调度项目：仅创建人（或租户管理员）可删除。
+     *
+     * <p>项目内任务、事件、智能体池、成员关系、节点绑定与多智能体运行台账一并清理，
+     * 避免残留数据在「最近沟通」等聚合视图里继续出现。仍在运行中的多智能体运行
+     * 会被拒绝删除，必须先取消，防止后台线程继续写已删除的台账。</p>
+     */
+    @Transactional
+    public void deleteProject(String projectId) {
+        DispatchProjectEntity project = permission.requireProject(projectId);
+        String actor = ActorContext.get();
+        if (!isProjectOwner(project, actor)) {
+            throw new BizException(403, "仅项目创建人可删除该项目");
+        }
+        String tenant = project.getTenantId();
+        for (DispatchRunEntity run : runRepository.findByProjectIdAndTenantId(projectId, tenant)) {
+            if ("RUNNING".equals(run.getStatus()) || "SETTLING".equals(run.getStatus())) {
+                throw new BizException(409, "项目下仍有运行中的多智能体运行，请先取消后再删除");
+            }
+        }
+        for (DispatchRunEntity run : runRepository.findByProjectIdAndTenantId(projectId, tenant)) {
+            delegationRepository.deleteAll(
+                    delegationRepository.findByRunIdAndTenantId(run.getId(), tenant));
+        }
+        runRepository.deleteAll(runRepository.findByProjectIdAndTenantId(projectId, tenant));
+        eventRepository.deleteAll(
+                eventRepository.findByProjectIdAndTenantIdOrderByCreatedAtDesc(projectId, tenant));
+        taskRepository.deleteAll(
+                taskRepository.findByProjectIdAndTenantIdOrderByUpdatedAtDesc(projectId, tenant));
+        projectAgentRepository.deleteAll(projectAgentRepository.findByProjectIdAndTenantId(projectId, tenant));
+        memberRepository.deleteAll(memberRepository.findByProjectIdAndTenantId(projectId, tenant));
+        bindingRepository.deleteAll(
+                bindingRepository.findByProjectIdAndTenantIdOrderByOrderNoAsc(projectId, tenant));
+        projectRepository.delete(project);
+        auditService.success("删除调度项目", project.getName(), "调度项目", project.getId());
+    }
+
+    /** 创建人判定：项目 ownerId 或成员表里的 owner 角色，租户管理员同样视为可删除 */
+    private boolean isProjectOwner(DispatchProjectEntity project, String actor) {
+        if (actor == null) {
+            return false;
+        }
+        if (actor.equals(project.getOwnerId())) {
+            return true;
+        }
+        return memberRepository
+                .findByProjectIdAndUserIdAndTenantId(project.getId(), actor, project.getTenantId())
+                .map(member -> "owner".equals(member.getRole()))
+                .orElse(false);
     }
 
     private DispatchDtos.ProjectView toProjectView(DispatchProjectEntity project) {
