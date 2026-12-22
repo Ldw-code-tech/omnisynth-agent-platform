@@ -246,26 +246,69 @@
           <div class="panel">
             <div class="panel-h"><b>MCP 工具接入</b><span class="chip">JSON-RPC</span></div>
             <div class="panel-b">
-              <div v-for="s in MCP_STEPS" :key="s.title" class="spec-block">
-                <b>{{ s.title }}</b>
+              <div v-for="(s, i) in MCP_STEPS" :key="s.title" class="spec-step">
+                <div class="spec-head">
+                  <span class="step-no">{{ i + 1 }}</span>
+                  <b>{{ s.title }}</b>
+                  <span class="chip spec-done">{{ s.where }}</span>
+                </div>
+                <div class="spec-desc">{{ s.desc }}</div>
+                <div v-for="a in s.apis" :key="a" class="spec-api"><code>{{ a }}</code></div>
+                <div v-if="s.tip" class="spec-tip">{{ s.tip }}</div>
               </div>
             </div>
           </div>
           <div class="panel">
             <div class="panel-h"><b>智能体接入</b><span class="chip">Agent Card</span></div>
             <div class="panel-b">
-              <div v-for="s in AGENT_STEPS" :key="s.title" class="spec-block">
-                <b>{{ s.title }}</b>
+              <div v-for="(s, i) in AGENT_STEPS" :key="s.title" class="spec-step">
+                <div class="spec-head">
+                  <span class="step-no">{{ i + 1 }}</span>
+                  <b>{{ s.title }}</b>
+                  <span class="chip spec-done">{{ s.where }}</span>
+                </div>
+                <div class="spec-desc">{{ s.desc }}</div>
+                <div v-for="a in s.apis" :key="a" class="spec-api"><code>{{ a }}</code></div>
+                <div v-if="s.tip" class="spec-tip">{{ s.tip }}</div>
               </div>
             </div>
           </div>
         </div>
+
         <div class="panel mt16">
-          <div class="panel-h"><b>调用约定</b><span class="small muted">对外接口</span></div>
+          <div class="panel-h"><b>调用约定</b><span class="small muted">对外接口，需携带 AppKey 鉴权</span></div>
           <div class="panel-b code-list">
-            <div class="code-row"><span class="chip primary">MCP</span><code>POST /api/v1/mcp/services/{id}/invoke</code><span class="small muted">tools/call，参数经 Schema 校验</span></div>
-            <div class="code-row"><span class="chip primary">Agent</span><code>POST /api/v1/chat/sessions</code><span class="small muted">创建会话后发送消息，支持 SSE 流式</span></div>
+            <div class="code-row"><span class="chip primary">MCP</span><code>POST /api/v1/mcp/services/{id}/invoke</code><span class="small muted">tools/call，参数经工具 Schema 校验</span></div>
+            <div class="code-row"><span class="chip primary">MCP</span><code>POST /api/v1/mcp/services/{id}/health</code><span class="small muted">健康体检，返回可用性与耗时</span></div>
+            <div class="code-row"><span class="chip primary">Agent</span><code>POST /api/v1/chat/sessions</code><span class="small muted">创建会话，随后 POST /sessions/{id}/messages 发消息</span></div>
+            <div class="code-row"><span class="chip primary">Agent</span><code>POST /api/v1/chat/stream</code><span class="small muted">SSE 流式对话，逐段返回增量内容</span></div>
             <div class="code-row"><span class="chip primary">Agent</span><code>GET /api/v1/agents/{id}</code><span class="small muted">读取 Agent Card 与运行指标</span></div>
+          </div>
+        </div>
+
+        <div class="panel mt16">
+          <div class="panel-h"><b>鉴权与请求示例</b><span class="small muted">AppKey</span></div>
+          <div class="panel-b">
+            <div class="spec-note">在「应用与密钥」中创建应用并生成 AppKey，secret 仅在创建时返回一次，请立即保存。所有对外接口在请求头携带：</div>
+            <pre class="spec-code">Authorization: Bearer {app_secret}
+Content-Type: application/json</pre>
+            <div class="spec-note">调用 MCP 工具示例：</div>
+            <pre class="spec-code">curl -X POST https://{host}/api/v1/mcp/services/{id}/invoke \
+  -H "Authorization: Bearer {app_secret}" \
+  -H "Content-Type: application/json" \
+  -d '{"tool":"query_contract","arguments":{"no":"HT-2026-001"}}'</pre>
+            <div class="spec-note">发起一次智能体对话示例：</div>
+            <pre class="spec-code"># 1) 创建会话
+curl -X POST https://{host}/api/v1/chat/sessions \
+  -H "Authorization: Bearer {app_secret}" \
+  -H "Content-Type: application/json" \
+  -d '{"agentId":"{agent_id}","title":"合同审查"}'
+
+# 2) 发送消息
+curl -X POST https://{host}/api/v1/chat/sessions/{sessionId}/messages \
+  -H "Authorization: Bearer {app_secret}" \
+  -H "Content-Type: application/json" \
+  -d '{"content":"帮我审查这份合同的付款条款"}'</pre>
           </div>
         </div>
       </a-tab-pane>
@@ -775,19 +818,69 @@ const pendingAgents = computed(() => agents.value.filter(a => a.status === '待�
 
 const SYSTEMS = ['企业微信', '会议系统', 'OA', '文档系统', 'CRM', '合同系统', '其他']
 const AGENT_FORMS: AgentForm[] = ['监测预警型', '流程执行型', '内容生成型', '检索问答型', '审核校验型', '交互服务型']
-const MCP_STEPS = [
-  { title: '注册服务' },
-  { title: '准备工具' },
-  { title: '调试调用' },
-  { title: '健康体检' },
-  { title: '发布上架' }
+interface SpecStep { title: string; where: string; desc: string; apis: string[]; tip?: string }
+
+const MCP_STEPS: SpecStep[] = [
+  {
+    title: '注册服务', where: '本页 · 注册 MCP 服务',
+    desc: '填写服务名称、所属系统、传输协议与真实端点地址，凭证以 env: 或 prop: 引用方式配置，不直接存明文。',
+    apis: ['POST /api/v1/mcp/services'],
+    tip: '端点需通过主机白名单校验，私网地址默认拒绝。'
+  },
+  {
+    title: '准备工具', where: '本页 · 工具列表',
+    desc: '在服务下声明可被调用的工具，逐个定义入参 Schema。也可从端点自动同步已有工具定义。',
+    apis: ['POST /api/v1/mcp/services/{id}/tools', 'POST /api/v1/mcp/services/{id}/tools/sync'],
+    tip: 'Schema 会作为调用时的入参校验依据，必填项与类型需准确。'
+  },
+  {
+    title: '调试调用', where: '本页 · 调试',
+    desc: '用真实参数发起一次 tools/call，确认返回结构与业务预期一致，再进入下一步。',
+    apis: ['POST /api/v1/mcp/services/{id}/invoke'],
+    tip: '调试期建议使用测试系统凭证，避免污染生产数据。'
+  },
+  {
+    title: '健康体检', where: '本页 · 健康体检',
+    desc: '触发一次连通性与可用性探测，记录响应耗时；连续失败会进入熔断，需排查后重新体检。',
+    apis: ['POST /api/v1/mcp/services/{id}/health'],
+  },
+  {
+    title: '发布上架', where: '本页 · 服务状态',
+    desc: '将服务状态切换为发布态，此后可被平台内智能体与工作流引用；下线走同一接口回退。',
+    apis: ['POST /api/v1/mcp/services/{id}/status'],
+    tip: '发布、下架与每次调用都会写入审计日志。'
+  }
 ]
-const AGENT_STEPS = [
-  { title: '创建草稿' },
-  { title: '提交审核' },
-  { title: '灰度发布' },
-  { title: '全量上线' },
-  { title: '下线治理' }
+
+const AGENT_STEPS: SpecStep[] = [
+  {
+    title: '创建草稿', where: '本页 · 接入智能体',
+    desc: '选择接入方式：平台创建填写提示词与模型；链接接入填写外部落地页地址；API 接入填写协议、地址、模型与密钥。保存后为草稿态。',
+    apis: ['POST /api/v1/agents', 'PUT /api/v1/agents/{id}'],
+    tip: 'API 接入密钥加密落库，接口只返回是否已配置。'
+  },
+  {
+    title: '提交审核', where: '本页 · 提交审核',
+    desc: '草稿信息补全后提交审核，平台校验名称唯一性、必填字段与接入配置完整性。',
+    apis: ['POST /api/v1/agents/{id}/submit'],
+    tip: '审核驳回会退回草稿态，修改后可再次提交。'
+  },
+  {
+    title: '灰度发布', where: '本页 · 发布',
+    desc: '通过审核后先小范围可见，验证真实调用链路的成功率与满意度，确认无异常再放开全量。',
+    apis: ['POST /api/v1/agents/{id}/publish'],
+  },
+  {
+    title: '全量上线', where: '智能体广场',
+    desc: '全量发布后出现在智能体广场，按可见范围与调用作用域对使用方开放，运行指标开始累计。',
+    apis: ['GET /api/v1/agents/{id}'],
+    tip: '上线前请确认 Agent Card 与输入参数说明准确。'
+  },
+  {
+    title: '下线治理', where: '本页 · 下线',
+    desc: '出现故障或业务调整时可下线停用，已产生的会话与指标保留；需要恢复时重新发布即可。',
+    apis: ['POST /api/v1/agents/{id}/offline'],
+  }
 ]
 const MCP_SECURITY = [
   '凭证仅保存 env: / prop: 引用，响应中不回显明文。',
@@ -1564,9 +1657,20 @@ function prettyJson(value: unknown): string {
 .step-no { width: 22px; height: 22px; flex-shrink: 0; border-radius: 50%; background: var(--brand-bg); color: var(--brand); font-size: 12px; font-weight: 700; display: grid; place-items: center; }
 .sec-item { display: flex; gap: 8px; align-items: flex-start; padding: 7px 0; color: var(--ink-2); font-size: 12.5px; }
 .sec-ic { color: #00b42a; margin-top: 2px; }
-.spec-block { padding: 10px 0; border-bottom: 1px dashed var(--line-2); text-align: center; }
-.spec-block:last-child { border-bottom: 0; }
-.spec-block b { font-size: 15px; font-weight: 600; }
+.spec-step { padding: 14px 0; border-bottom: 1px dashed var(--line-2); }
+.spec-step:first-child { padding-top: 0; }
+.spec-step:last-child { border-bottom: 0; padding-bottom: 0; }
+.spec-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.spec-head b { font-size: 14px; font-weight: 600; }
+.spec-done { margin-left: auto; font-weight: 400; }
+.spec-desc { color: var(--ink-2); font-size: 12.5px; line-height: 1.7; padding-left: 32px; }
+.spec-api { padding-left: 32px; margin-top: 5px; }
+.spec-api code { background: var(--fill-1); border-radius: 5px; padding: 2px 7px; font-size: 11.5px; color: var(--brand); }
+.spec-tip { padding-left: 32px; margin-top: 6px; font-size: 11.5px; color: var(--ink-3); }
+.spec-tip::before { content: '提示：'; color: var(--brand); }
+.spec-note { font-size: 12.5px; color: var(--ink-2); line-height: 1.7; margin: 10px 0 6px; }
+.spec-note:first-child { margin-top: 0; }
+.spec-code { background: var(--fill-1); border: 1px solid var(--line-2); border-radius: 8px; padding: 12px 14px; font-size: 12px; line-height: 1.65; overflow-x: auto; white-space: pre; margin: 0 0 4px; }
 .code-list { display: flex; flex-direction: column; gap: 12px; }
 .code-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .code-row code { background: var(--fill-1); border-radius: 6px; padding: 3px 8px; font-size: 12px; }
