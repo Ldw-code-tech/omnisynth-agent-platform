@@ -626,7 +626,6 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
         <section class="panel span-2">
           <div class="section-h">
             <b>任务列表（{{ tasks.length }}）</b>
-            <a-button size="small" type="primary" @click="openTaskModal"><template #icon><IconPlus /></template>新建任务</a-button>
           </div>
           <div v-if="tasks.length" class="task-table">
             <div class="tt-row tt-head">
@@ -649,9 +648,7 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
               </span>
             </div>
           </div>
-          <a-empty v-else description="暂无任务，点击右上角新建任务">
-            <a-button type="primary" size="small" @click="openTaskModal">新建任务</a-button>
-          </a-empty>
+          <a-empty v-else description="暂无任务" />
         </section>
 
         <!-- 目标阶段：验收必须提交证据 -->
