@@ -389,10 +389,12 @@ public class SandboxRuntimeLauncher {
      * 不得用于不可信代码，生产环境应配置 K8s 或 Docker。</p>
      */
     private LaunchOutcome launchLocalDir(SandboxEntity entity, String workspacePath) throws LaunchException {
-        if (workspacePath == null || workspacePath.isBlank()) {
-            throw new LaunchException("本地沙箱需要工作空间落地路径，当前任务未分配工作空间");
-        }
-        Path root = Paths.get(workspacePath).resolve(properties.getSandbox().getWorkDirName())
+        // 未分配工作空间时退到本地根目录下的临时执行目录，保证兜底形态始终可用
+        Path base = (workspacePath == null || workspacePath.isBlank())
+                ? Paths.get(properties.getWorkspace().getLocalRoot()).toAbsolutePath().normalize()
+                    .resolve("_sandbox-tmp")
+                : Paths.get(workspacePath);
+        Path root = base.resolve(properties.getSandbox().getWorkDirName())
                 .resolve(sanitize(entity.getId()));
         try {
             Files.createDirectories(root);

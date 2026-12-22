@@ -152,7 +152,9 @@ public class SandboxEntity {
         }
         return switch (status) {
             case "QUEUING" -> "CONNECTING".equals(target) || "FAILED".equals(target);
-            case "CONNECTING" -> "RUNNING".equals(target) || "FAILED".equals(target);
+            // 载体创建失败时直接从连接中转回收（记录保留，便于审计与重建）
+            case "CONNECTING" -> "RUNNING".equals(target) || "FAILED".equals(target)
+                    || "RECYCLED".equals(target);
             case "RUNNING" -> "RECYCLED".equals(target) || "FAILED".equals(target)
                     || "CONNECTING".equals(target); // 重建场景回到连接中
             default -> false;
