@@ -27,7 +27,7 @@
     </a-result>
 
     <template v-else-if="agent">
-      <!-- 头部：身份信息 + 一键动作 -->
+      <!-- 头部：头像 / 标题 / 状态同一行左对齐 + 一键动作 -->
       <div class="page-head">
         <div class="head-left">
           <div v-if="agent.avatar" class="agent-logo agent-logo-img">
@@ -36,13 +36,9 @@
           <div v-else class="agent-logo" :style="iconStyle(agent.form)">
             <icon-robot :size="26" />
           </div>
-          <div class="head-info">
-            <h1>{{ agent.name }}</h1>
-            <div class="row gap8 wrap head-chips">
-              <span class="chip" :class="statusClass(agent.status)"><span class="dot"></span>{{ agent.status }}</span>
-              <span v-if="agent.hitl" class="chip danger">人工确认</span>
-            </div>
-          </div>
+          <h1>{{ agent.name }}</h1>
+          <span class="chip" :class="statusClass(agent.status)"><span class="dot"></span>{{ agent.status }}</span>
+          <span v-if="agent.hitl" class="chip danger">人工确认</span>
         </div>
         <!-- 一键动作：返回广场 / 订阅 / 进入工作台 / 在线试用 -->
         <div class="acts">
@@ -509,10 +505,15 @@ onMounted(load)
 
 <style scoped>
 .loading-box { display: flex; align-items: center; justify-content: center; padding: 80px 0; }
-.head-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.head-info { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.head-info h1 { font-size: 20px; font-weight: 700; margin: 0; line-height: 1.3; }
-.head-chips { margin: 0; }
+.head-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.head-left h1 { font-size: 20px; font-weight: 700; margin: 0; line-height: 1.3; }
+.head-left .chip { flex: none; }
 .agent-logo {
   width: 52px; height: 52px; border-radius: 12px; flex: 0 0 52px;
   display: flex; align-items: center; justify-content: center;
