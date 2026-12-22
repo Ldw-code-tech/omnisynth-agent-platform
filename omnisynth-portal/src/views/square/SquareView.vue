@@ -332,8 +332,8 @@ const filter = reactive({
 })
 /** 当前页码：筛选条件变化时会重置为 1 */
 const page = ref(1)
-/** 每页条数：前端分页固定 8 条 */
-const pageSize = 8
+/** 每页条数：前端分页固定 16 条（四列 × 四行） */
+const pageSize = 16
 
 /** 创建表单的默认值工厂：每次重置都返回新对象，避免引用共享 */
 const createDefault = () => ({

@@ -313,8 +313,8 @@ const loading = ref(false)
 const viewMode = ref<'card' | 'table'>('card')
 // 当前页码：与分页器双向绑定，筛选条件变化时重置
 const page = ref(1)
-// 卡片每页 8 条，两列布局下约四行，兼顾首屏信息量与滚动成本
-const pageSize = 8
+// 卡片每页 16 条，四列布局下为四行，避免分页过多与大块留白
+const pageSize = 16
 
 // 筛选条件集中管理，空字符串表示不限制该维度
 const filter = reactive<{ kw: string; domain: string; form: AgentForm | ''; type: AgentType | ''; status: LifecycleStatus | '' }>({
