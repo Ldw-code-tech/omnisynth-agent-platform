@@ -185,17 +185,18 @@ const greeting = computed(() => {
   return '晚上好'
 })
 
-/** 快捷入口：无创建中心权限时仅保留广场与会话，避免点开被路由守卫拦截 */
+/** 快捷入口：按所属模块逐一校验权限，无权限的入口不展示，避免点开被路由守卫拦回首页 */
 const quickLinks = computed(() => {
   const list = [
-    { label: '智能体广场', path: '/square', icon: IconApps, bg: '#e8f3ff', color: '#165dff' },
-    { label: '我的会话', path: '/work', icon: IconCheckCircle, bg: '#e8ffea', color: '#00b42a' },
-    { label: '知识库', path: '/knowledge', icon: IconBook, bg: '#fff7e8', color: '#ff7d00' },
-    { label: '模型管理', path: '/system/models', icon: IconCloud, bg: '#f5e8ff', color: '#722ed1' },
-    { label: 'MCP 服务', path: '/developer/mcp', icon: IconLink, bg: '#e8fffb', color: '#13c2c2' },
-    { label: '工作流', path: '/create/workflows', icon: IconBranch, bg: '#e8f3ff', color: '#165dff' }
+    { label: '智能体广场', path: '/square', icon: IconApps, bg: '#e8f3ff', color: '#165dff', module: 'square' },
+    { label: '我的会话', path: '/work', icon: IconCheckCircle, bg: '#e8ffea', color: '#00b42a', module: 'work' },
+    { label: '知识库', path: '/knowledge', icon: IconBook, bg: '#fff7e8', color: '#ff7d00', module: 'knowledge' },
+    // 模型管理已迁入系统管理，仅超级管理员可访问
+    { label: '模型管理', path: '/system/models', icon: IconCloud, bg: '#f5e8ff', color: '#722ed1', module: 'system' },
+    { label: 'MCP 服务', path: '/developer/mcp', icon: IconLink, bg: '#e8fffb', color: '#13c2c2', module: 'developer' },
+    { label: '工作流', path: '/create/workflows', icon: IconBranch, bg: '#e8f3ff', color: '#165dff', module: 'create' }
   ]
-  return user.canAccess('create') ? list : list.slice(0, 2)
+  return list.filter(q => user.canAccess(q.module))
 })
 
 /** 统计轮询句柄：与门户共用 /v1/agents/stats，保证上线数量同步 */
