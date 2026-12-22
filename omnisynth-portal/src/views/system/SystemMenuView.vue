@@ -23,7 +23,7 @@
       <a-table :columns="columns" :data="tableRows" :pagination="false" row-key="key" :expandable="{ expandedRowKeys }"
         @expanded-rows-change="onExpand">
         <template #title="{ record }">
-          <div class="menu-title-cell">
+          <div class="menu-title-cell" :class="{ child: record.parentKey }">
             <component :is="iconOf(record.icon)" class="menu-title-ic" />
             <span>{{ record.title }}</span>
             <span v-if="record.custom" class="chip purple">自定义</span>
@@ -361,6 +361,8 @@ onMounted(load)
 
 <style scoped>
 .menu-title-cell { display: flex; align-items: center; gap: 6px; }
-.menu-title-ic { width: 15px; height: 15px; color: var(--brand); }
+/* 二级菜单名称整体右移并与一级菜单图标对齐，层级一眼可辨 */
+.menu-title-cell.child { padding-left: 26px; }
+.menu-title-ic { width: 15px; height: 15px; color: var(--brand); flex: none; }
 .row.gap4 { gap: 2px; }
 </style>
