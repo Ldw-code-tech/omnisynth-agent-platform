@@ -293,6 +293,7 @@ public class SandboxRuntimeLauncher {
         String hostPath = hostWorkspacePath(workspacePath);
         if (hostPath != null) {
             hostConfig.put("Binds", List.of(hostPath + ":/workspace"));
+            grantWorkspacePermission(hostPath);
         }
 
         Map<String, Object> config = new LinkedHashMap<>();
@@ -359,6 +360,27 @@ public class SandboxRuntimeLauncher {
             return "http://" + host.substring("tcp://".length());
         }
         return host;
+    }
+
+    /**
+     * 沙箱工作空间目录授权。
+     *
+     * <p>沙箱容器以 uid 10001 运行，而工作空间目录由后端进程（容器内 root）创建，
+     * 默认属主不可写。这里在宿主侧补 0777 权限，使沙箱内的 sandbox 用户可读写；
+     * 目录只挂给单用户的沙箱，跨租户不共享，权限放大风险局限在沙箱数据本身。</p>
+     */
+    private void grantWorkspacePermission(String hostPath) {
+        try {
+            Path dir = Paths.get(hostPath);
+            if (!Files.exists(dir)) {
+                Files.createDirectories(dir);
+            }
+            Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString("rwxrwxrwx"));
+        } catch (UnsupportedOperationException e) {
+            // Windows 等非 POSIX 文件系统：权限模型不同，交由 Docker Desktop 处理
+        } catch (IOException e) {
+            log.warn("沙箱工作空间目录授权失败，容器内可能无写权限：{} 原因={}", hostPath, e.getMessage());
+        }
     }
 
     /**
