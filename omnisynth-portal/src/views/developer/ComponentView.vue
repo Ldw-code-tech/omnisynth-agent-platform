@@ -140,20 +140,18 @@
     <div v-if="!filtered.length" class="panel empty-box">该条件下暂无组件</div>
     <div v-else class="comp-grid">
       <div v-for="c in filtered" :key="c.key" class="panel comp-card">
-        <div class="row between">
-          <div class="row gap6 wrap">
-            <span class="chip" :class="c.kind === '原子能力' ? 'purple' : categoryClass(c.category)">{{
-              c.category
-            }}</span>
-            <span class="chip kind-chip" :class="c.kind === '原子能力' ? 'cyan' : ''">{{ c.kind }}</span>
-            <span v-if="c.skillMeta" class="chip primary kind-chip">技能</span>
-          </div>
-          <span class="chip" :class="statusClass(c.status)"><span class="dot"></span>{{ c.status }}</span>
-        </div>
-        <div class="comp-name">
-          {{ c.name }}
+        <div class="comp-title">
+          <b class="comp-name">{{ c.name }}</b>
           <span class="mono small muted">{{ c.version }}</span>
           <span v-if="c.skillMeta" class="chip primary skill-chip">@{{ c.skillMeta.alias }}</span>
+          <span class="chip" :class="statusClass(c.status)"><span class="dot"></span>{{ c.status }}</span>
+        </div>
+        <div class="comp-tags">
+          <span class="chip" :class="c.kind === '原子能力' ? 'purple' : categoryClass(c.category)">{{
+            c.category
+          }}</span>
+          <span class="chip kind-chip" :class="c.kind === '原子能力' ? 'cyan' : ''">{{ c.kind }}</span>
+          <span v-if="c.skillMeta" class="chip primary kind-chip">技能</span>
         </div>
         <p class="comp-desc">{{ c.description }}</p>
         <div v-if="c.kind === '原子能力'" class="engine-row">
@@ -1228,21 +1226,40 @@ onMounted(() => {
   box-shadow: 0 8px 22px rgba(20, 32, 57, 0.09);
   border-color: var(--primary-3, #94bfff);
 }
-.comp-name {
+.comp-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.comp-title .comp-name {
   font-size: 15px;
   font-weight: 600;
-  margin-top: 10px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.comp-title > .chip {
+  margin-left: auto;
+  flex: none;
+}
+.comp-tags {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 8px;
 }
 .comp-name .mono {
   font-weight: 400;
-  margin-left: 4px;
+  flex: none;
 }
 .comp-desc {
   font-size: 12px;
   color: var(--ink-2);
   line-height: 1.65;
   margin: 8px 0 10px;
-  min-height: 39px;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;

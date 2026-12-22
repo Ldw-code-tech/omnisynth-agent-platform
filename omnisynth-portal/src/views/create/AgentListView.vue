@@ -75,9 +75,7 @@
         <div class="tags">
           <span class="chip primary">{{ a.form }}</span>
           <span class="chip success">{{ a.agentType }}</span>
-          <span class="chip" :class="a.priority === 'P0' ? 'danger' : ''">{{ a.priority }}</span>
           <span v-if="a.hitl" class="chip danger">强制人工确认</span>
-          <span class="chip">{{ a.version }}</span>
         </div>
         <div class="card-foot">
           <span>调用 <b class="mono">{{ a.calls.toLocaleString() }}</b></span>
