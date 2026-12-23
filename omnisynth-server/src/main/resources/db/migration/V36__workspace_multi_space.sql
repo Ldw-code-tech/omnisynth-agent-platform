@@ -11,7 +11,8 @@
 --      已软删除的历史记录不再阻塞新建。
 --   3. 项目空间（PROJECT）仍需一个对象一个空间，由 WorkspaceService.createSpace 校验，
 --      数据库层统一放开，避免 scope 维度再分叉出多套索引。
---   V11 已同步改为新键，全新库不会走到这条 DROP。
+--   V11 保持原样不改：已执行过 V11 的库改动其内容会触发 Flyway 校验和失败，
+--   全新库与存量库统一走这条 V36。
 -- =============================================================================
 
 ALTER TABLE os_workspace DROP INDEX uk_workspace_tenant_scope_owner;
