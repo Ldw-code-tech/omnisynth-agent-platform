@@ -44,31 +44,7 @@ public final class WorkspaceDtos {
     ) {
     }
 
-    /** 鏂板缓銆屾垜鐨勫伐浣滅┖闂淬�嶈姹傦細鍙粰鍚嶇О锛屽綊灞炲綋鍓嶇敤鎴� */
-    public record CreateMySpaceRequest(
-            String name
-    ) {
-    }
-
-    /** 鏂板缓銆屾垜鐨勫伐浣滅┖闂淬�嶈姹傦細鍙粰鍚嶇О锛屽綊灞炲綋鍓嶇敤鎴� */
-    public record CreateMySpaceRequest(
-            String name
-    ) {
-    }
-
-    /** 鏂板缓銆屾垜鐨勫伐浣滅┖闂淬�嶈姹傦細鍙粰鍚嶇О锛屽綊灞炲綋鍓嶇敤鎴� */
-    public record CreateMySpaceRequest(
-            String name
-    ) {
-    }
-
-    /** 鏂板缓銆屾垜鐨勫伐浣滅┖闂淬�嶈姹傦細鍙粰鍚嶇О锛屽綊灞炲綋鍓嶇敤鎴� */
-    public record CreateMySpaceRequest(
-            String name
-    ) {
-    }
-
-    /** 鏂板缓銆屾垜鐨勫伐浣滅┖闂淬�嶈姹傦細鍙粰鍚嶇О锛屽綊灞炲綋鍓嶇敤鎴� */
+    /** 新建个人工作空间请求：只给名称，归属当前用户 */
     public record CreateMySpaceRequest(
             String name
     ) {
