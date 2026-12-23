@@ -71,6 +71,18 @@ public class SandboxController {
     }
 
     /**
+     * 在沙箱内执行命令：用于验证隔离环境可用，也是任务工具调用的统一入口。
+     *
+     * <p>命中 {@link CommandGuard} 的策略时返回 {@code blocked=true} 与拦截原因，
+     * 不抛异常，便于前端直接展示；超时按 {@code timeoutSeconds}（默认 60，上限 600）终止。</p>
+     */
+    @PostMapping("/{id}/exec")
+    public ApiResult<SandboxDtos.ExecResult> exec(@PathVariable String id,
+                                                  @RequestBody(required = false) SandboxDtos.ExecRequest request) {
+        return ApiResult.ok(sandboxService.exec(id, request));
+    }
+
+    /**
      * 沙箱状态事件流（SSE，T-M1-04）。
      *
      * <p>建立连接先收到 {@code snapshot} 事件，随后每次状态流转推送
