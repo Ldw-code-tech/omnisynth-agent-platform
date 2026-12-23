@@ -93,39 +93,16 @@
               <div class="field">
                 <div class="field-h">
                   <b>系统提示词</b>
-                  <span class="small muted">支持双花括号变量，如 biz_context</span>
+                  <span class="small muted">它就是智能体的工作说明书，写清角色、要做的事和不能做的事</span>
                 </div>
-                <a-textarea v-model="systemPrompt" :rows="9" placeholder="描述角色、任务、约束与输出格式" />
+                <a-textarea v-model="systemPrompt" :rows="14" placeholder="描述角色、任务、约束与输出格式" />
                 <div class="acts-row">
-                  <a-button size="small" @click="insertVariable">
-                    <template #icon><icon-code /></template>插入变量
-                  </a-button>
                   <a-button size="small" :disabled="!canEdit" @click="saveVersion">
                     <template #icon><icon-save /></template>保存配置
                   </a-button>
                   <a-button size="small" @click="compareVersion">
                     <template #icon><icon-swap /></template>版本对比
                   </a-button>
-                </div>
-              </div>
-
-              <div class="field">
-                <div class="field-h">
-                  <b>Few-shot 示例</b>
-                  <span class="small muted">用于稳定输出格式与业务口径</span>
-                </div>
-                <div class="shot-list">
-                  <div v-for="(s, i) in fewShots" :key="i" class="shot-card">
-                    <span class="chip primary">示例 {{ i + 1 }}</span>
-                    <div class="mt8">
-                      <span class="small muted">输入</span>
-                      <p class="shot-text">{{ s.input }}</p>
-                    </div>
-                    <div class="mt8">
-                      <span class="small muted">期望输出</span>
-                      <p class="shot-text">{{ s.output }}</p>
-                    </div>
-                  </div>
                 </div>
               </div>
             </template>
@@ -418,7 +395,6 @@ const activeRequired = computed(() => !!SECTIONS.find(s => s.key === activeSecti
 
 /* ---------------- Prompt 配置 ---------------- */
 const systemPrompt = ref('')
-const fewShots = ref<{ input: string; output: string }[]>([])
 
 /** 默认提示词：把智能体名称注入角色设定，保持一期演示可读性 */
 function buildPrompt(name: string) {
@@ -427,11 +403,6 @@ function buildPrompt(name: string) {
 1. 只输出与任务相关的内容，不编造事实；
 2. 优先引用已绑定知识库的检索结果，并标注引用来源；
 3. 涉及对外发送、名单生成等高风险动作时，等待人工确认后再执行。`
-}
-
-function insertVariable() {
-  systemPrompt.value += '\n{{biz_context}}'
-  Message.success('已插入变量 {{biz_context}}，运行时可注入业务上下文')
 }
 
 async function saveVersion() {
@@ -650,7 +621,7 @@ function statusClass(s: Agent['status']) {
 /** 左侧配置项完成状态：给开发者明确的编排进度感知 */
 function sectionState(key: SectionKey) {
   switch (key) {
-    case 'prompt': return `已配置 ${fewShots.value.length} 条 Few-shot`
+    case 'prompt': return systemPrompt.value.trim() ? '已填写提示词' : '待填写'
     case 'model': return currentModel.value?.name || '未选择'
     case 'tools': return `${mountedCount.value} 个服务已挂载`
     case 'knowledge': return `${knowledgeIds.value.length} 个知识库`
@@ -675,7 +646,6 @@ onMounted(async () => {
     agent.value = detail
     version.value = detail.version
     systemPrompt.value = detail.prompt || buildPrompt(detail.name)
-    fewShots.value = []
 
     models.value = modelList
     // 优先使用后端已保存的模型；未配置时不擅自替用户选择
@@ -729,9 +699,6 @@ onMounted(async () => {
 .field-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .field-h b { font-size: 13px; }
 .acts-row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
-.shot-list { display: grid; gap: 10px; }
-.shot-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--fill-1); }
-.shot-text { font-size: 12px; color: var(--ink-2); line-height: 1.65; margin-top: 3px; }
 
 /* 模型卡片 */
 .model-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }

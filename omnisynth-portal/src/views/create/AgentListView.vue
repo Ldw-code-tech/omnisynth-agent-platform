@@ -166,14 +166,14 @@
       />
     </div>
 
-    <!-- 新建智能体：支持表单填写与对话创建两种方式，对话创建使用平台已接入模型 -->
+    <!-- 新建智能体：只填名称与简述，提示词由模型自动生成，用户可在此基础上修改 -->
     <a-modal
       v-model:visible="createVisible"
       title="新建智能体"
       :width="720"
       :ok-loading="submitting"
       :mask-closable="false"
-      :ok-text="mode === 'dialog' ? '创建草稿' : '创建'"
+      ok-text="创建"
       @ok="onModalOk"
     >
       <a-tabs v-model:active-key="mode" type="rounded" size="small">
@@ -215,51 +215,55 @@
           </a-form>
         </a-tab-pane>
 
-        <a-tab-pane key="dialog" title="对话创建">
+        <a-tab-pane key="dialog" title="描述创建（推荐）">
           <div class="dialog-create">
             <div class="dialog-model">
-              <span class="dialog-model-label">需求理解模型</span>
+              <span class="dialog-model-label">生成用的模型</span>
               <a-select v-model="dialogueModel" placeholder="选择平台已接入的模型" :loading="modelsLoading" style="width: 280px">
                 <a-option v-for="m in chatModels" :key="m.id" :value="m.id">
                   {{ m.name }} · {{ m.provider }}
                 </a-option>
               </a-select>
-              <span class="small muted">对话内容仅用于生成配置草稿，草稿需你确认后才会创建</span>
+              <span class="small muted">只需填写名称和简述，提示词由模型自动写好，你可以再改</span>
             </div>
 
-            <!-- 对话创建：复用 AI 对话组件层，需求澄清与草稿生成走同一套交互 -->
-            <div class="dialog-chat">
-              <AgentChatPanel
-                :agent="null"
-                :history="chatMessages"
-                :send-handler="handleCreateDialogue"
-                :show-sessions="false"
-                :show-head="true"
-                :user-name="user.name"
-                welcome-title="描述你要创建的智能体"
-                welcome-desc="我会先澄清关键信息，再生成可直接落地的配置；生成草稿后可一键创建。"
-              />
+            <!-- 只需两项输入：名称 + 简述；点击生成后模型直接给出提示词 -->
+            <div class="brief-form">
+              <a-form :model="form" layout="vertical">
+                <a-form-item label="智能体名称" required>
+                  <a-input v-model="form.name" placeholder="例如：会议通知与回执催办" :max-length="40" show-word-limit />
+                </a-form-item>
+                <a-form-item label="这个智能体要做什么" required>
+                  <a-textarea
+                    v-model="form.description"
+                    :rows="3"
+                    :max-length="300"
+                    show-word-limit
+                    placeholder="用一句话说清它帮谁解决什么问题，例如：帮行政把会议通知发给参会人，并催办未回复的人"
+                  />
+                </a-form-item>
+              </a-form>
+              <a-button
+                type="primary"
+                :loading="generating"
+                :disabled="!form.name.trim() || !form.description.trim()"
+                @click="generatePrompt"
+              >
+                <template #icon><icon-thunderbolt /></template>
+                {{ generated ? '重新生成' : '生成提示词' }}
+              </a-button>
             </div>
 
-            <div v-if="draft" class="draft-card">
-              <div class="row gap8" style="margin-bottom: 10px">
-                <b>模型生成的草稿</b>
-                <span class="chip success">可创建</span>
-                <span class="chip primary">{{ draft.form }}</span>
-                <span class="chip">{{ draft.priority }}</span>
+            <!-- 模型写好的提示词：可直接改，创建时一并保存 -->
+            <div v-if="generated" class="prompt-result">
+              <div class="field-h mb8">
+                <b>写好的提示词</b>
+                <span class="small muted">可以直接修改，改成你习惯的说法就行</span>
               </div>
-              <div class="draft-grid">
-                <div><span class="muted">名称</span><b>{{ draft.name }}</b></div>
-                <div><span class="muted">业务域 / 场景组</span><b>{{ draft.domain }} · {{ draft.group }}</b></div>
-                <div><span class="muted">人工确认</span><b>{{ draft.hitl ? '强制人工确认' : '无需强制' }}</b></div>
-                <div><span class="muted">能力</span><b>{{ draft.capabilities.join('、') || '—' }}</b></div>
-              </div>
-              <p v-if="draft.description" class="draft-desc">{{ draft.description }}</p>
-              <div class="row gap8">
-                <a-button size="small" @click="applyDraft">应用到表单</a-button>
-                <span class="small muted">应用后可调整名称、业务域与优先级，再点「创建」</span>
-              </div>
+              <a-textarea v-model="generatedPrompt" :rows="12" placeholder="模型生成的提示词会出现在这里" />
             </div>
+
+            <a-spin v-else-if="generating" class="gen-loading" tip="模型正在写提示词，请稍候…" />
           </div>
         </a-tab-pane>
       </a-tabs>
@@ -284,13 +288,11 @@ import { useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import {
   IconCheckCircle, IconEdit, IconExperiment, IconPlus,
-  IconRobot, IconSearch, IconSend
+  IconRobot, IconSearch, IconSend, IconThunderbolt
 } from '@arco-design/web-vue/es/icon'
-import type { Agent, AgentForm, AgentType, ChatMessage, LifecycleStatus, ModelItem, Priority } from '@/types'
+import type { Agent, AgentForm, AgentType, LifecycleStatus, ModelItem, Priority } from '@/types'
 import { api, type AgentDialogueDraft } from '@/api'
 import { runtime } from '@/api/runtime'
-import { openStream } from '@/api/http'
-import AgentChatPanel, { type ChatStreamEvent } from '@/components/ai-chat/AgentChatPanel.vue'
 import { useUserStore } from '@/stores/user'
 
 const router = useRouter()
@@ -379,33 +381,32 @@ const createDefault = (): CreateForm => ({
 })
 const form = reactive<CreateForm>(createDefault())
 
-/* ---------------- 对话创建 ---------------- */
-// 创建方式：'form' 表单填写 / 'dialog' 对话创建
+/* ---------------- 描述创建：名称 + 简述 → 模型直接写出提示词 ---------------- */
+// 创建方式：'form' 表单填写 / 'dialog' 描述创建
 const mode = ref('form')
-// 平台已接入模型：仅启用且支持文本生成的模型可用于需求理解
+// 平台已接入模型：仅启用且支持文本生成的模型可用于写提示词
 const models = ref<ModelItem[]>([])
 const modelsLoading = ref(false)
 const dialogueModel = ref('')
 const chatModels = computed(() => models.value.filter(m =>
   m.status === '启用' && m.capabilities.some(c => ['文本生成', '推理', '代码'].includes(c))
 ))
-const chatMessages = ref<ChatMessage[]>([])
-const chatting = ref(false)
-/** 本轮待送模型的附件材料（由对话组件抽取为文本后放入） */
-const pendingAttachments: { name: string; text: string }[] = []
-// 模型最新生成的草稿
+// 生成中标记
+const generating = ref(false)
+// 是否已生成过：控制结果区展示与「重新生成」文案
+const generated = ref(false)
+// 模型写好的提示词，用户可自由修改，创建时随智能体一并保存
+const generatedPrompt = ref('')
+// 模型顺带给出的场景组等分类建议，只有用户未填时才采用
 const draft = ref<AgentDialogueDraft | null>(null)
-// 已采用的草稿：创建时把 Prompt、能力与工具一并提交
-const appliedDraft = ref<AgentDialogueDraft | null>(null)
 
 /** 打开新建弹窗：重置两种创建方式的状态，并加载平台已接入模型 */
 async function openCreate() {
   Object.assign(form, createDefault())
   mode.value = 'form'
-  chatMessages.value.splice(0, chatMessages.value.length)
-  pendingAttachments.length = 0
   draft.value = null
-  appliedDraft.value = null
+  generated.value = false
+  generatedPrompt.value = ''
   createVisible.value = true
   if (!models.value.length) {
     modelsLoading.value = true
@@ -423,92 +424,54 @@ async function openCreate() {
 }
 
 /**
- * 一轮需求澄清（流式）：由选定模型理解意图，思考过程与正文增量实时回推给对话组件，
- * 达到条件时在 done 帧返回草稿；返回值作为本轮完整答复写入气泡。
+ * 生成提示词：把名称与简述交给模型，直接产出可用的系统提示词。
  *
- * <p>附件已在前端抽取为文本，作为本轮参考材料随请求发送，
- * 模型据此理解用户上传的制度、表格或语音内容。</p>
+ * <p>只做一次调用、不做多轮追问，避免业务人员被专业术语和对话流程绕住；
+ * 生成的文本落在可编辑文本框里，用户可自行修改后再创建。</p>
  */
-async function handleCreateDialogue(
-  text: string,
-  onEvent?: (e: ChatStreamEvent) => void
-): Promise<string> {
-  if (!dialogueModel.value) throw new Error('请先选择需求理解模型')
-  chatting.value = true
+async function generatePrompt() {
+  if (!form.name.trim()) { Message.warning('请先填写智能体名称'); return }
+  if (!form.description.trim()) { Message.warning('请先用一句话说明它要做什么'); return }
+  if (!dialogueModel.value) { Message.warning('请先选择生成用的模型'); return }
+  generating.value = true
   try {
-    // 历史只取已完成的消息；attachments 由调用方在事件回调里合并
-    const history = chatMessages.value
-      .filter(m => m.role === 'user' || m.content)
-      .map(m => ({ role: m.role, content: m.content }))
-    history.push({ role: 'user', content: text })
-    const attachments = pendingAttachments.splice(0, pendingAttachments.length)
-    let reply = ''
-    let failed = ''
-    await openStream('/v1/agents/dialogue/stream', {
+    const result = await api.agentDialogue({
       modelId: dialogueModel.value,
-      messages: history,
-      attachments
-    }, (event, data) => {
-      if (event === 'thinking' && data.text) {
-        onEvent?.({ type: 'thinking', text: String(data.text) })
-      } else if (event === 'done') {
-        reply = String(data.reply ?? '')
-        onEvent?.({
-          type: 'done',
-          reply,
-          tokens: Number(data.tokens ?? 0),
-          latencyMs: Number(data.latencyMs ?? 0)
-        })
-        if (data.draft) {
-          draft.value = data.draft as AgentDialogueDraft
-          Message.success('已生成智能体草稿，可直接创建或应用到表单')
-        }
-      } else if (event === 'error') {
-        failed = String(data.message ?? '回复失败')
-        onEvent?.({ type: 'error', message: failed })
-      }
+      messages: [{
+        role: 'user',
+        content: `智能体名称：${form.name.trim()}\n简介：${form.description.trim()}\n请直接写出这个智能体的提示词。`
+      }]
     })
-    if (failed) throw new Error(failed)
-    if (!reply) throw new Error('模型未返回内容，请补充需求后重试')
-    chatMessages.value.push({ role: 'assistant', content: reply, time: new Date().toISOString() })
-    return reply
+    draft.value = result.draft
+    const prompt = result.draft?.prompt?.trim()
+    generatedPrompt.value = prompt || ''
+    generated.value = true
+    if (!prompt) {
+      Message.warning('模型没有给出提示词，可以再点一次「重新生成」或自己补充')
+    } else {
+      Message.success('提示词已写好，可以直接用，也可以修改')
+    }
+  } catch (e) {
+    Message.error((e as Error).message || '生成失败，请稍后重试')
   } finally {
-    chatting.value = false
+    generating.value = false
   }
 }
 
-/** 把模型草稿写入表单；枚举做白名单兜底，避免脏值写进下拉框 */
-function fillFromDraft(value: AgentDialogueDraft) {
-  Object.assign(form, {
-    name: value.name || form.name,
-    domain: value.domain || form.domain,
-    group: value.group || form.group,
-    form: (FORMS.includes(value.form as AgentForm) ? value.form : form.form) as AgentForm,
-    agentType: (AGENT_TYPES.includes(value.agentType as AgentType) ? value.agentType : form.agentType) as AgentType,
-    priority: (['P0', 'P1', 'P2'].includes(value.priority) ? value.priority : form.priority) as Priority,
-    description: value.description || form.description,
-    hitl: Boolean(value.hitl)
-  })
-}
-
-/** 采用草稿并回到表单，便于人工确认后创建 */
-function applyDraft() {
-  if (!draft.value) return
-  fillFromDraft(draft.value)
-  appliedDraft.value = draft.value
-  mode.value = 'form'
-  Message.success('已填入表单，请确认后创建')
-}
-
-/** 弹窗确认：对话模式下直接用最新草稿创建 */
 function onModalOk() {
   if (mode.value === 'dialog') {
-    if (!draft.value) {
-      Message.warning('请先完成对话并等待模型生成草稿')
+    if (!generated.value || !generatedPrompt.value.trim()) {
+      Message.warning('请先点「生成提示词」')
       return
     }
-    fillFromDraft(draft.value)
-    appliedDraft.value = draft.value
+    // 名称与简述以用户填写为准，模型给的其他分类只补空缺，不覆盖用户输入
+    if (draft.value) {
+      const value = draft.value
+      form.group = form.group.trim() || value.group || form.group
+      if (value.domain && domainOptions.value.includes(value.domain)) form.domain = value.domain
+      if (FORMS.includes(value.form as AgentForm)) form.form = value.form as AgentForm
+      if (AGENT_TYPES.includes(value.agentType as AgentType)) form.agentType = value.agentType as AgentType
+    }
   }
   submitCreate()
 }
@@ -520,14 +483,12 @@ async function submitCreate() {
   submitting.value = true
   try {
     // 责任人取当前登录人；后端会补齐 id、版本号、初始状态等字段
-    // 对话草稿额外带入 Prompt、能力、工具与所选模型，表单创建时这些字段为空不传
+    // 描述创建额外带入模型写好的提示词与所选模型，表单创建时这些字段为空不传
     const created = await api.createAgent({
       ...form,
       owner: user.name || '当前用户',
-      prompt: appliedDraft.value?.prompt || undefined,
-      capabilities: appliedDraft.value?.capabilities?.length ? appliedDraft.value.capabilities : undefined,
-      tools: appliedDraft.value?.tools?.length ? appliedDraft.value.tools : undefined,
-      modelId: appliedDraft.value ? dialogueModel.value : undefined
+      prompt: mode.value === 'dialog' ? generatedPrompt.value.trim() || undefined : undefined,
+      modelId: mode.value === 'dialog' ? dialogueModel.value : undefined
     })
     agents.value.unshift(created)
     createVisible.value = false
@@ -620,29 +581,14 @@ onMounted(async () => {
   padding: 8px 12px; background: var(--fill-1); border: 1px solid var(--line); border-radius: 10px;
 }
 .dialog-model-label { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
-/* 对话区固定高度，内部滚动，避免弹窗被长对话撑开 */
-.dialog-chat { display: flex; height: 460px; min-height: 0; }
-.chat-box {
-  height: 260px; overflow-y: auto; padding: 12px;
-  background: var(--fill-1); border-radius: 10px;
-  display: flex; flex-direction: column; gap: 10px;
+.brief-form {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+  padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px;
 }
-.chat-row { display: flex; }
-.chat-row.user { justify-content: flex-end; }
-.bubble {
-  max-width: 82%; padding: 9px 12px; border-radius: 10px;
-  background: var(--panel-bg); border: 1px solid var(--line-2);
-  font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; word-break: break-word;
-}
-.chat-row.user .bubble { background: var(--brand-bg); border-color: var(--primary-3, #94bfff); }
-.bubble.typing { color: var(--ink-3); }
-.chat-input { display: flex; gap: 10px; align-items: flex-end; }
-.chat-input .arco-textarea-wrapper { flex: 1; }
-.draft-card { padding: 12px 14px; border: 1px solid var(--primary-3, #94bfff); background: var(--brand-bg); border-radius: 10px; }
-.draft-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
-.draft-grid > div { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
-.draft-grid .muted { font-size: 11px; }
-.draft-desc { margin: 8px 0 10px; font-size: 12px; color: var(--ink-2); line-height: 1.6; }
+.brief-form :deep(.arco-form-item) { margin-bottom: 12px; }
+.brief-form :deep(.arco-form) { width: 100%; }
+.prompt-result :deep(.arco-textarea-wrapper) { border-radius: 10px; }
+.gen-loading { display: flex; justify-content: center; padding: 28px 0; }
 @media (max-width: 1500px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 1100px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 760px) { .cards { grid-template-columns: 1fr; } }
