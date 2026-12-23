@@ -158,7 +158,11 @@ public class AgentService {
         entity.setName(name);
         apply(entity, request);
         agentRepository.save(entity);
-        recordVersion(entity, "保存工作台配置");
+        // 用户可自填版本号（受控）：留空则按规则自动递增
+        String customVersion = (request.version() == null || request.version().isBlank())
+                ? null : normalizeCustomVersion(entity, request.version());
+        recordVersion(entity, customVersion == null ? nextVersion(entity.getVersion()) : customVersion,
+                "保存工作台配置");
         auditService.success("更新智能体", entity.getName(), "智能体", "保存工作台配置");
         return toView(entity, favoriteRepository.existsByOwnerAndAgentId(ActorContext.get(), id));
     }
@@ -217,7 +221,9 @@ public class AgentService {
         entity.setStatus("已上线");
         entity.setUpdatedAt(LocalDateTime.now());
         agentRepository.save(entity);
-        auditService.success("正式上线", entity.getName(), "智能体", "状态变更为 已上线");
+        // 正式发布升主版本（v0.9 → v1.0），并把上线这一刻的配置固化为该版本快照
+        recordVersion(entity, nextReleaseVersion(entity.getVersion()), "正式上线");
+        auditService.success("正式上线", entity.getName(), "智能体", "版本 " + entity.getVersion() + " 已上线");
         // 订阅推送（T-M12-06）：上架后主动通知订阅者，开发者本人跳过
         subscriptionService.notifySubscribers(com.omnisynth.square.SubscriptionService.TYPE_AGENT, id,
                 "你订阅的智能体已上线", "「" + entity.getName() + "」已正式上线，可直接使用");
@@ -318,14 +324,22 @@ public class AgentService {
     }
 
     private void recordVersion(AgentEntity entity, String note) {
-        String next = nextVersion(entity.getVersion());
+        recordVersion(entity, nextVersion(entity.getVersion()), note);
+    }
+
+    /**
+     * 记录版本快照。
+     *
+     * <p>调用方必须先把最新配置写入 entity 再调用本方法，否则快照抓到的会是上一次的配置。</p>
+     */
+    private void recordVersion(AgentEntity entity, String version, String note) {
         String savedAt = LocalDateTime.now().format(TIME_FMT);
-        entity.setVersion(next);
+        entity.setVersion(version);
         List<AgentDtos.VersionItem> versions = new ArrayList<>(readVersions(entity));
-        versions.add(0, new AgentDtos.VersionItem(next, savedAt, ActorContext.get(), note));
+        versions.add(0, new AgentDtos.VersionItem(version, savedAt, ActorContext.get(), note));
         entity.setVersionsJson(write(versions));
         Map<String, Snapshot> snapshots = readSnapshots(entity);
-        snapshots.put(next, new Snapshot(next, savedAt, ActorContext.get(), note, captureConfig(entity)));
+        snapshots.put(version, new Snapshot(version, savedAt, ActorContext.get(), note, captureConfig(entity)));
         entity.setVersionsSnapshotJson(writeSnapshots(snapshots));
         agentRepository.save(entity);
     }
@@ -420,18 +434,59 @@ public class AgentService {
         return value == null || String.valueOf(value).isBlank() ? fallback : String.valueOf(value);
     }
 
+    /**
+     * 生成下一个版本号。
+     *
+     * <p>日常保存只递增次版本（v0.1 → v0.2）；正式发布时调用 {@link #nextReleaseVersion}
+     * 升主版本并把次版本归零（v0.9 → v1.0），符合常见的语义化版本习惯。</p>
+     */
     private String nextVersion(String version) {
-        if (version == null || !version.startsWith("v")) {
+        int[] parsed = parseVersion(version);
+        if (parsed == null) {
             return "v0.2";
+        }
+        return "v" + parsed[0] + "." + (parsed[1] + 1);
+    }
+
+    /** 发布版本号：主版本 +1，次版本归零（v0.9 → v1.0） */
+    private String nextReleaseVersion(String version) {
+        int[] parsed = parseVersion(version);
+        if (parsed == null) {
+            return "v1.0";
+        }
+        return "v" + (parsed[0] + 1) + ".0";
+    }
+
+    /** 解析 v主.次；格式非法返回 null */
+    private int[] parseVersion(String version) {
+        if (version == null || !version.startsWith("v")) {
+            return null;
         }
         String[] parts = version.substring(1).split("\\.");
         try {
             int major = Integer.parseInt(parts[0]);
             int minor = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
-            return "v" + major + "." + (minor + 1);
+            return new int[] { major, minor };
         } catch (NumberFormatException e) {
-            return "v0.2";
+            return null;
         }
+    }
+
+    /**
+     * 校验用户自填的版本号：必须是 v主.次 形式，且不与历史版本重复。
+     * 允许用户通过这种受控方式自行指定版本，但不能绕过格式与唯一性约束。
+     */
+    private String normalizeCustomVersion(AgentEntity entity, String raw) {
+        String version = raw == null ? "" : raw.trim();
+        if (!version.matches("^v\\d{1,3}\\.\\d{1,3}$")) {
+            throw BizException.badRequest("版本号格式应为 v主.次，例如 v1.0 或 v0.3");
+        }
+        boolean duplicated = readVersions(entity).stream()
+                .anyMatch(item -> version.equals(item.version()));
+        if (duplicated) {
+            throw BizException.conflict("版本号已存在：" + version);
+        }
+        return version;
     }
 
     /** 版本快照载体 */

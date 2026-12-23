@@ -749,6 +749,8 @@ function toAgentRequest(payload: Partial<Agent> & {
   knowledgeIds?: string[]
   /** 外部接入密钥明文：不传表示不修改，传空串表示清除 */
   apiKey?: string
+  /** 本次保存要使用的版本号（v主.次）：留空则由后端自动递增 */
+  version?: string
 }) {
   return {
     name: payload.name,
@@ -778,7 +780,9 @@ function toAgentRequest(payload: Partial<Agent> & {
     apiProtocol: payload.apiProtocol,
     apiModel: payload.apiModel,
     apiHeaders: payload.apiHeaders,
-    apiKey: payload.apiKey
+    apiKey: payload.apiKey,
+    // 保存时指定版本号（受控）：留空则由后端按规则自动递增
+    version: payload.version
   }
 }
 
@@ -1690,11 +1694,11 @@ export const api = {
 
   /** 更新智能体：先读取现有数据再合并，避免未传字段被后端默认值覆盖 */
   async updateAgent(id: string, patch: Partial<Agent> & {
-    prompt?: string; modelId?: string; tools?: string[]; knowledgeIds?: string[]
+    prompt?: string; modelId?: string; tools?: string[]; knowledgeIds?: string[]; version?: string
   }): Promise<Agent> {
     const current = await request<BackendAgent>(`/v1/agents/${encodeURIComponent(id)}`)
     const merged = { ...current, ...patch } as unknown as Partial<Agent> & {
-      prompt?: string; modelId?: string; tools?: string[]; knowledgeIds?: string[]
+      prompt?: string; modelId?: string; tools?: string[]; knowledgeIds?: string[]; version?: string
     }
     const row = await request<BackendAgent>(`/v1/agents/${encodeURIComponent(id)}`, {
       method: 'PUT',

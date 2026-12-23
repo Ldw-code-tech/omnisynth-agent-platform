@@ -100,7 +100,9 @@ public final class AgentDtos {
             /** API 接入：自定义请求头 JSON（不含密钥） */
             String apiHeaders,
             /** API 接入：密钥明文；null 表示不修改，空串表示清除 */
-            @Size(max = 500) String apiKey
+            @Size(max = 500) String apiKey,
+            /** 保存时指定的版本号（受控，v主.次）；留空则由后端自动递增 */
+            @Size(max = 16) String version
     ) {
     }
 

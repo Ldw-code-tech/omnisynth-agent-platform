@@ -16,8 +16,17 @@
         </div>
         <div class="acts">
           <span class="chip" :class="statusClass(agent.status)"><span class="dot"></span>{{ agent.status }}</span>
-          <a-select v-model="version" size="small" style="width: 96px">
-            <a-option v-for="v in VERSIONS" :key="v" :value="v">{{ v }}</a-option>
+          <a-select
+            v-model="version"
+            size="small"
+            style="width: 116px"
+            :loading="versionsLoading"
+            :trigger-props="{ autoFitPopupMinWidth: true }"
+            @change="onVersionChange"
+          >
+            <a-option v-for="item in versionOptions" :key="item.version" :value="item.version">
+              {{ item.version }}{{ item.version === agent.version ? '（当前）' : '' }}
+            </a-option>
           </a-select>
           <a-button v-if="canEdit" @click="saveDraft"><template #icon><icon-save /></template>保存草稿</a-button>
           <a-button v-if="canEdit" @click="submitReview"><template #icon><icon-send /></template>提交审核</a-button>
@@ -88,6 +97,33 @@
             <span class="small muted">配置保存在草稿版本，发布后生效</span>
           </div>
           <div class="panel-b">
+            <!-- 查看历史版本：只读展示该版本保存时的配置，恢复需显式点「回滚到该版本」 -->
+            <div v-if="viewingHistory" class="version-view">
+              <div class="notice info">
+                <icon-history />
+                <div>
+                  正在查看历史版本 <b>{{ version }}</b>，保存于 {{ historySnapshot?.savedAt }}
+                  （{{ historySnapshot?.operator }} · {{ historySnapshot?.note }}）。此处为只读内容，不会影响当前配置。
+                </div>
+              </div>
+              <div class="acts-row">
+                <a-button size="small" @click="exitHistoryView">返回当前版本</a-button>
+                <a-button size="small" type="primary" :disabled="!canEdit" @click="rollbackToViewed">
+                  <template #icon><icon-undo /></template>回滚到该版本
+                </a-button>
+              </div>
+              <div class="field">
+                <div class="field-h"><b>系统提示词</b><span class="small muted">该版本保存时的内容</span></div>
+                <a-textarea :model-value="String(historySnapshot?.config?.prompt || '')" :rows="14" readonly />
+              </div>
+              <div class="row gap8 wrap">
+                <span class="chip">模型 {{ historySnapshot?.config?.modelId || '未配置' }}</span>
+                <span class="chip">知识库 {{ (historySnapshot?.config?.knowledgeIds as string[])?.length || 0 }} 个</span>
+                <span class="chip">工具 {{ (historySnapshot?.config?.tools as string[])?.length || 0 }} 个</span>
+              </div>
+            </div>
+
+            <template v-else>
             <!-- Prompt 编排 -->
             <template v-if="activeSection === 'prompt'">
               <div class="field">
@@ -100,7 +136,7 @@
                   <a-button size="small" :disabled="!canEdit" @click="saveVersion">
                     <template #icon><icon-save /></template>保存配置
                   </a-button>
-                  <a-button size="small" @click="compareVersion">
+                  <a-button size="small" :disabled="versionOptions.length < 2" @click="compareVersion">
                     <template #icon><icon-swap /></template>版本对比
                   </a-button>
                 </div>
@@ -287,6 +323,7 @@
                 </div>
               </template>
             </template>
+            </template>
           </div>
         </div>
 
@@ -354,9 +391,9 @@ import type { Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Message, Modal } from '@arco-design/web-vue'
 import {
-  IconBook, IconBranch, IconCode, IconInfoCircle, IconLeft, IconPlayArrow,
+  IconBook, IconBranch, IconCode, IconHistory, IconInfoCircle, IconLeft, IconPlayArrow,
   IconPlus, IconSafe, IconSave, IconSend, IconSettings, IconSwap,
-  IconThunderbolt, IconTool
+  IconThunderbolt, IconTool, IconUndo
 } from '@arco-design/web-vue/es/icon'
 import type { Agent, KnowledgeBase, McpService, ModelItem, Workflow } from '@/types'
 import { api } from '@/api'
@@ -367,8 +404,106 @@ const agentId = String(route.params.id || '')
 
 const loading = ref(true)
 const agent = ref<Agent | null>(null)
-const version = ref('v1.4')
-const VERSIONS = ['v1.4', 'v1.3', 'v1.2']
+/** 当前在下拉框里选中的版本；等于 agent.version 时表示正在看当前版本 */
+const version = ref('')
+
+/* ---------------- 版本链 ---------------- */
+interface VersionItemView { version: string; savedAt: string; operator: string; note: string }
+
+const versionList = ref<VersionItemView[]>([])
+const versionsLoading = ref(false)
+/** 选中的历史版本快照（只读），为空表示正在看当前版本 */
+const historySnapshot = ref<{ version: string; savedAt: string; operator: string; note: string; config: Record<string, unknown> } | null>(null)
+
+/** 下拉选项：按版本号从新到旧排列，避免字符串排序把 v0.10 排到 v0.9 前面 */
+const versionOptions = computed(() => {
+  const seen = new Set<string>()
+  const list: VersionItemView[] = []
+  const push = (v: VersionItemView) => {
+    if (!v?.version || seen.has(v.version)) return
+    seen.add(v.version)
+    list.push(v)
+  }
+  // 当前版本必须出现在列表首位，即使历史 JSON 缺失
+  if (agent.value?.version) {
+    push({ version: agent.value.version, savedAt: '', operator: '', note: '当前版本' })
+  }
+  versionList.value.forEach(push)
+  return list.sort((a, b) => compareVersionDesc(a.version, b.version))
+})
+
+function parseVersionNum(v: string): number[] {
+  const m = /^v(\d+)\.(\d+)$/.exec(v || '')
+  return m ? [Number(m[1]), Number(m[2])] : [-1, -1]
+}
+
+function compareVersionDesc(a: string, b: string): number {
+  const [a1, a2] = parseVersionNum(a)
+  const [b1, b2] = parseVersionNum(b)
+  return b1 - a1 || b2 - a2
+}
+
+/** 是否正在只读查看历史版本 */
+const viewingHistory = computed(() => !!historySnapshot.value)
+
+async function loadVersions() {
+  if (!agentId) return
+  versionsLoading.value = true
+  try {
+    versionList.value = await api.agentVersions(agentId)
+  } catch {
+    // 版本链读取失败不阻塞工作台主流程，仅退化为只显示当前版本
+    versionList.value = []
+  } finally {
+    versionsLoading.value = false
+  }
+}
+
+/** 切换版本：看当前版本则退出只读态，否则拉取该版本快照做只读展示 */
+async function onVersionChange(value: unknown) {
+  const target = String(value || '')
+  if (!agent.value || !target || target === agent.value.version) {
+    historySnapshot.value = null
+    return
+  }
+  try {
+    const snapshot = await api.agentVersion(agentId, target)
+    historySnapshot.value = snapshot
+    Message.info(`正在查看历史版本 ${target}（只读）`)
+  } catch (error) {
+    Message.error((error as Error).message || '该版本快照读取失败')
+    version.value = agent.value.version
+    historySnapshot.value = null
+  }
+}
+
+function exitHistoryView() {
+  historySnapshot.value = null
+  version.value = agent.value?.version || ''
+}
+
+/** 回滚：把历史版本配置恢复为新的当前版本，保留完整追溯链 */
+async function rollbackToViewed() {
+  if (!historySnapshot.value || !agent.value) return
+  const target = historySnapshot.value.version
+  Modal.warning({
+    title: '回滚版本',
+    content: `将把「${agent.value.name}」恢复为 ${target} 的配置，并生成一个新版本记录。确定继续？`,
+    hideCancel: false,
+    okText: '确定回滚',
+    onOk: async () => {
+      try {
+        const updated = await api.rollbackAgentVersion(agentId, target)
+        Message.success(`已回滚到 ${target}，当前版本 ${updated.version}`)
+        await refreshAgent(updated.id)
+        await loadVersions()
+        exitHistoryView()
+      } catch (error) {
+        Message.error((error as Error).message || '回滚失败')
+      }
+    }
+  })
+}
 
 /* ---------------- 左侧配置项 ---------------- */
 type SectionKey = 'prompt' | 'model' | 'tools' | 'knowledge' | 'workflow' | 'hitl'
@@ -405,17 +540,130 @@ function buildPrompt(name: string) {
 3. 涉及对外发送、名单生成等高风险动作时，等待人工确认后再执行。`
 }
 
+/** 本次保存要指定的版本号：留空则后端自动递增 */
+const customVersion = ref('')
+
+/**
+ * 保存配置并生成新版本。
+ * 版本号默认自动递增；用户也可在弹窗里手动指定 v主.次 形式，由后端做格式与重复校验。
+ */
 async function saveVersion() {
-  const saved = await persistAgent()
-  if (saved) Message.success(`配置已保存（${saved.version}）`)
+  if (!agent.value) return
+  const nextAuto = nextAutoVersion(agent.value.version)
+  let input = ''
+  const confirmed = await new Promise<boolean>((resolve) => {
+    Modal.open({
+      title: '保存配置',
+      okText: '保存',
+      hideCancel: false,
+      onOk: () => { input = (customVersion.value || '').trim(); resolve(true); return true },
+      onCancel: () => resolve(false),
+      content: () => h('div', { class: 'save-version' }, [
+        h('p', { style: { margin: '0 0 10px', color: 'var(--color-text-3)' } },
+          '保存后会生成一个新版本，可随时回滚。'),
+        h('label', { style: { display: 'block', marginBottom: '6px' } }, '版本号'),
+        h('input', {
+          class: 'arco-input arco-input-size-default',
+          style: { width: '100%' },
+          value: customVersion.value,
+          placeholder: `留空自动递增为 ${nextAuto}`,
+          onInput: (e: Event) => { customVersion.value = (e.target as HTMLInputElement).value }
+        }),
+        h('div', { style: { marginTop: '6px', fontSize: '12px', color: 'var(--color-text-3)' } },
+          '格式为 v主.次，例如 v1.0；留空则自动递增。')
+      ])
+    })
+  })
+  if (!confirmed) return
+  if (input && !/^v\d{1,3}\.\d{1,3}$/.test(input)) {
+    Message.warning('版本号格式应为 v主.次，例如 v1.0')
+    return
+  }
+  const saved = await persistAgent(input || undefined)
+  if (saved) {
+    Message.success(`配置已保存（${saved.version}）`)
+    customVersion.value = ''
+    await loadVersions()
+    version.value = saved.version
+    historySnapshot.value = null
+  }
 }
 
-function compareVersion() {
-  Message.info('版本链对比接口尚未提供，当前仅保留生效版本')
+/** 预演后端自动递增结果，仅用于输入框提示 */
+function nextAutoVersion(current: string): string {
+  const m = /^v(\d+)\.(\d+)$/.exec(current || '')
+  if (!m) return 'v0.2'
+  return `v${m[1]}.${Number(m[2]) + 1}`
 }
 
-/** 把工作台配置写回后端智能体 */
-async function persistAgent(): Promise<Agent | null> {
+/** 版本对比：选两个真实存在的版本，展示后端算出的变更字段与配置差异 */
+async function compareVersion() {
+  const options = versionOptions.value
+  if (options.length < 2) {
+    Message.info('至少需要两个版本才能对比')
+    return
+  }
+  const [left, right] = await new Promise<string[]>((resolve) => {
+    let picked = [options[0].version, options[1].version]
+    Modal.open({
+      title: '选择要对比的两个版本',
+      okText: '开始对比',
+      hideCancel: false,
+      onOk: () => { resolve(picked); return true },
+      onCancel: () => resolve([]),
+      content: () => h('div', { class: 'compare-picker' }, options.map((item, index) => h('div', {
+        style: { marginBottom: '8px' }
+      }, [
+        h('label', { style: { display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' } }, [
+          h('input', {
+            type: 'checkbox',
+            checked: index < 2,
+            onChange: (e: Event) => {
+              const checked = (e.target as HTMLInputElement).checked
+              const next = new Set(picked)
+              if (checked) next.add(item.version)
+              else next.delete(item.version)
+              if (next.size > 2) {
+                Message.warning('最多选择两个版本')
+                ;(e.target as HTMLInputElement).checked = false
+                return
+              }
+              picked = [...next]
+            }
+          }),
+          h('span', null, `${item.version}${item.note ? ' · ' + item.note : ''}`),
+          h('span', { style: { color: 'var(--color-text-3)', marginLeft: 'auto' } }, item.savedAt)
+        ])
+      ])))
+    })
+  })
+  if (left.length !== 2) return
+  try {
+    const diff = await api.compareAgentVersions(agentId, left[0], left[1])
+    const changed = diff.changedFields || []
+    Modal.info({
+      title: `版本对比 ${diff.left} ↔ ${diff.right}`,
+      content: () => h('div', null, [
+        h('div', { style: { marginBottom: '10px' } }, changed.length
+          ? `变更字段 ${changed.length} 个：${changed.join('、')}`
+          : '两个版本的配置完全一致'),
+        changed.map(key => h('div', { class: 'diff-row', style: { marginBottom: '10px' } }, [
+          h('b', null, key),
+          h('div', { class: 'small', style: { color: 'var(--color-text-3)' } }, diff.left),
+          h('pre', { class: 'diff-box' }, String((diff.leftConfig as Record<string, unknown>)?.[key] ?? '（空）')),
+          h('div', { class: 'small', style: { color: 'var(--color-text-3)' } }, diff.right),
+          h('pre', { class: 'diff-box' }, String((diff.rightConfig as Record<string, unknown>)?.[key] ?? '（空）'))
+        ]))
+      ]),
+      okText: '关闭'
+    })
+  } catch (error) {
+    Message.error((error as Error).message || '版本对比失败')
+  }
+}
+
+/** 把工作台配置写回后端智能体；customVersion 非空时按用户指定的版本号保存 */
+async function persistAgent(customVersionValue?: string): Promise<Agent | null> {
   if (!agent.value) return null
   try {
     const updated = await api.updateAgent(agent.value.id, {
@@ -424,7 +672,8 @@ async function persistAgent(): Promise<Agent | null> {
       tools: mcpMounts.value.filter(m => m.mounted).map(m => m.service.id),
       knowledgeIds: knowledgeIds.value,
       workflowId: workflowId.value || undefined,
-      hitl: hitlEnabled.value
+      hitl: hitlEnabled.value,
+      version: customVersionValue || undefined
     })
     agent.value = updated
     return updated
@@ -630,6 +879,30 @@ function sectionState(key: SectionKey) {
   }
 }
 
+/** 把智能体详情回填到工作台各配置项（首次加载与回滚后刷新共用） */
+function applyAgentDetail(detail: Agent) {
+  agent.value = detail
+  version.value = detail.version
+  systemPrompt.value = detail.prompt || buildPrompt(detail.name)
+  // 优先使用后端已保存的模型；未配置时不擅自替用户选择
+  selectedModelId.value = detail.modelId || ''
+  mcpMounts.value = mcpMounts.value.map(row => ({
+    ...row,
+    mounted: (detail.tools || []).includes(row.service.id)
+  }))
+  knowledgeIds.value = [...(detail.knowledgeIds || [])]
+  workflowId.value = detail.workflowId && workflows.value.some(w => w.id === detail.workflowId && w.status === '已上线')
+    ? detail.workflowId
+    : ''
+  hitlEnabled.value = detail.hitl
+}
+
+/** 回滚后按 id 重新拉取并回填，保证界面展示的是回滚后的真实配置 */
+async function refreshAgent(id: string) {
+  const detail = await api.getAgent(id)
+  if (detail) applyAgentDetail(detail)
+}
+
 onMounted(async () => {
   loading.value = true
   try {
@@ -643,27 +916,16 @@ onMounted(async () => {
     ])
     if (!detail) { agent.value = null; return }
 
-    agent.value = detail
-    version.value = detail.version
-    systemPrompt.value = detail.prompt || buildPrompt(detail.name)
-
     models.value = modelList
-    // 优先使用后端已保存的模型；未配置时不擅自替用户选择
-    selectedModelId.value = detail.modelId || ''
-
     mcpMounts.value = mcpList
       .filter(s => s.status !== '已下架')
       .map(s => ({ service: s, mounted: (detail.tools || []).includes(s.id) }))
-
     knowledge.value = kbList
-    knowledgeIds.value = [...(detail.knowledgeIds || [])]
-
     workflows.value = wfList
-    workflowId.value = detail.workflowId && wfList.some(w => w.id === detail.workflowId && w.status === '已上线')
-      ? detail.workflowId
-      : ''
 
-    hitlEnabled.value = detail.hitl
+    applyAgentDetail(detail)
+    // 版本链单独加载：失败不影响工作台主体，下拉框至少保留当前版本
+    void loadVersions()
   } finally {
     loading.value = false
   }
@@ -691,6 +953,16 @@ onMounted(async () => {
 .nav-t { font-size: 12.5px; font-weight: 600; display: flex; align-items: center; gap: 5px; }
 .nav-s { font-size: 10.5px; color: var(--ink-3); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .req { font-size: 10px; color: var(--danger); background: var(--danger-bg); border-radius: 4px; padding: 0 4px; font-weight: 400; }
+
+/* 历史版本只读视图 */
+.version-view .acts-row { margin: 10px 0 14px; }
+.version-view .chip { margin-right: 6px; }
+.diff-box {
+  margin: 4px 0 10px; padding: 8px 10px; border-radius: 6px;
+  background: var(--fill-1); border: 1px solid var(--line-1);
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px; white-space: pre-wrap; word-break: break-word; max-height: 180px; overflow: auto;
+}
 
 /* 中间表单 */
 .main { min-height: 560px; }
