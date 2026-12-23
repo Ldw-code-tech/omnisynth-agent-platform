@@ -3,8 +3,9 @@
     智能体广场
     页面职责：统一门户与分类检索，支持卡片/列表两种视图浏览智能体，并可订阅或进入详情。
     用户场景：业务人员按分类目录与榜单发现资产，再通过搜索与形态筛选定位具体智能体。
-    数据来源：src/api 的 api.listAgents、api.favorites（读），api.toggleFavorite、api.createAgent（写）。
-    权限与路由：路由 /square，meta.module = 'square'；「创建智能体」按钮受 user.canAccess('create') 控制。
+    数据来源：src/api 的 api.listAgents、api.favorites（读），api.toggleFavorite（写）。
+    权限与路由：路由 /square，meta.module = 'square'；「新建工作流」按钮受 user.canAccess('create') 控制。
+    新建归口：新建智能体统一在创建中心发起，本页不再提供创建入口。
     一期边界：分类目录由后端智能体数据聚合；分页为前端切片，非服务端分页。
   -->
   <div class="square">
@@ -23,9 +24,6 @@
           <a-radio value="card">卡片</a-radio>
           <a-radio value="list">列表</a-radio>
         </a-radio-group>
-        <a-button v-if="user.canAccess('create') && assetType === 'agent'" type="primary" @click="createVisible = true">
-          <template #icon><icon-plus /></template>创建智能体
-        </a-button>
         <a-button v-if="user.canAccess('create') && assetType === 'workflow'" type="primary" @click="router.push('/create/workflows')">
           <template #icon><icon-plus /></template>新建工作流
         </a-button>
@@ -264,41 +262,6 @@
         </div>
       </div>
     </div>
-
-    <!-- 创建智能体：一期仅录入元数据并生成草稿，创建后跳转工作台继续编排 -->
-    <a-modal v-model:visible="createVisible" title="创建智能体" :width="560" @ok="submitCreate">
-      <a-form :model="form" layout="vertical">
-        <a-form-item label="名称" required>
-          <a-input v-model="form.name" placeholder="例如：会议通知提醒与回执催办" />
-        </a-form-item>
-        <a-form-item label="智能体类型" required>
-          <a-select v-model="form.agentType">
-            <a-option value="通用智能体">通用智能体（职能类 / 日常辅助）</a-option>
-            <a-option value="专业智能体">专业智能体（细分行业领域）</a-option>
-          </a-select>
-          <div class="small muted">合同 / 会议 / 财务 / 人力资源等职能场景选通用；医疗、教育、制造等行业场景选专业</div>
-        </a-form-item>
-        <div class="grid2">
-          <a-form-item label="业务域">
-            <a-select v-model="form.domain">
-              <a-option v-for="d in domains" :key="d.name" :value="d.name">{{ d.name }}</a-option>
-            </a-select>
-          </a-form-item>
-          <a-form-item label="场景组">
-            <a-input v-model="form.group" placeholder="例如：会议管理" />
-          </a-form-item>
-          <a-form-item label="形态标签">
-            <a-select v-model="form.form">
-              <a-option v-for="f in FORMS" :key="f" :value="f">{{ f }}</a-option>
-            </a-select>
-          </a-form-item>
-        </div>
-        <a-form-item label="简介">
-          <a-textarea v-model="form.description" :rows="3" placeholder="一句话说明智能体解决什么问题" />
-        </a-form-item>
-        <a-checkbox v-model="form.hitl">包含高风险动作，强制插入人工确认节点</a-checkbox>
-      </a-form>
-    </a-modal>
   </div>
 </template>
 
@@ -344,8 +307,6 @@ const scenes = ref<ScenePackageView[]>([])
 const installing = ref('')
 /** 工作流广场是否已加载，避免切换 tab 时重复请求 */
 const workflowLoaded = ref(false)
-/** 创建智能体弹窗可见性 */
-const createVisible = ref(false)
 
 /** 筛选状态：分类目录与筛选区共享同一份；kw 支持从路由 query 带入 */
 const filter = reactive({
@@ -359,16 +320,6 @@ const filter = reactive({
 const page = ref(1)
 /** 每页条数：前端分页固定 12 条（三列 × 四行） */
 const pageSize = 12
-
-/** 创建表单的默认值工厂：每次重置都返回新对象，避免引用共享 */
-const createDefault = () => ({
-  name: '', domain: '会议全流程智能保障', group: '会议管理',
-  form: '内容生成型' as AgentForm, agentType: '通用智能体' as Agent['agentType'],
-  priority: 'P1' as Agent['priority'],
-  description: '', hitl: false
-})
-/** 创建智能体表单草稿，提交成功后重置 */
-const form = reactive(createDefault())
 
 /** 监听路由关键词：从首页/搜索结果跳入时同步到筛选，并回到第一页 */
 watch(() => route.query.kw, (v) => { filter.kw = (v as string) || ''; page.value = 1 })
@@ -486,18 +437,6 @@ function goDetail(id: string) { router.push(`/square/${id}`) }
 async function toggleFav(id: string) {
   favorites.value = await api.toggleFavorite(id)
   Message.success(favorites.value.includes(id) ? '已订阅，动态将推送提醒' : '已取消订阅')
-}
-
-/** 创建智能体：名称必填，接口生成草稿后插入列表首行并跳转工作台编排 */
-async function submitCreate() {
-  if (!form.name.trim()) { Message.warning('请填写智能体名称'); return }
-  const created = await api.createAgent({ ...form, owner: user.name })
-  // 新草稿置顶，便于用户立即看到创建结果
-  agents.value.unshift(created)
-  createVisible.value = false
-  Object.assign(form, createDefault())
-  Message.success('已创建草稿，前往工作台继续编排')
-  router.push(`/create/workbench/${created.id}`)
 }
 
 /** 切换资产类型：重置分页与场景组，首次切到工作流时按需加载 */
