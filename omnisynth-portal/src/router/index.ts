@@ -41,6 +41,8 @@ const routes: RouteRecordRaw[] = [
       { path: 'square/workflows/:id', name: 'workflow-detail', component: () => import('@/views/square/WorkflowSquareDetailView.vue'), meta: { title: '工作流详情', module: 'square' } },
       { path: 'work', name: 'work', component: () => import('@/views/work/MyWorkView.vue'), meta: { title: '我的工作', module: 'work' } },
 
+      // 工作空间：运行目录列表，新建空间并为其分配沙箱（M1 多沙箱并行）
+      { path: 'workspace/list', name: 'workspace-list', component: () => import('@/views/workspace/WorkspaceListView.vue'), meta: { title: '工作空间', module: 'work' } },
       // 文件中心：工作空间目录浏览、上传下载、预览（M1 二期），归属「我的工作」
       { path: 'workspace/files', name: 'file-center', component: () => import('@/views/workspace/FileCenterView.vue'), meta: { title: '文件中心', module: 'work' } },
       // 记忆系统（M4）：个人长期记忆的维护、待确认、遗忘与版本管理

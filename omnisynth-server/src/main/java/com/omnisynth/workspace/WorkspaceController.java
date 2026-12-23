@@ -57,6 +57,13 @@ public class WorkspaceController {
         return ApiResult.ok(workspaceService.createSpace(request));
     }
 
+    /** 新建「我的工作空间」：用户自建的运行目录，可与项目空间并行持有沙箱 */
+    @PostMapping("/mine")
+    public ApiResult<WorkspaceDtos.WorkspaceView> createMySpace(
+            @RequestBody WorkspaceDtos.CreateMySpaceRequest request) {
+        return ApiResult.ok(workspaceService.createMySpace(request));
+    }
+
     @GetMapping("/{workspaceId}")
     public ApiResult<WorkspaceDtos.WorkspaceView> detail(@PathVariable String workspaceId) {
         return ApiResult.ok(workspaceService.detail(workspaceId));

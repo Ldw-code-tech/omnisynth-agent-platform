@@ -226,9 +226,10 @@
  * 4. 删除一律走 a-modal 二次确认，避免误删。
  */
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { Message, Modal } from '@arco-design/web-vue'
 import {
-  getDefaultWorkspace, listFiles, uploadFiles, mkdir, rename, move,
+  getDefaultWorkspace, getWorkspace, listFiles, uploadFiles, mkdir, rename, move,
   deleteFile, searchFiles, contentUrl,
   type WorkspaceView, type FileView, type DirectoryView
 } from '@/api/workspace'
@@ -237,6 +238,7 @@ import type { KnowledgeBase } from '@/types'
 
 /** 当前工作空间（默认空间，登录即有） */
 const space = ref<WorkspaceView | null>(null)
+const route = useRoute()
 /** 当前目录路径（根目录为 /） */
 const currentPath = ref('/')
 /** 目录内容 */
@@ -298,7 +300,9 @@ const previewSrc = computed(() => {
 })
 
 onMounted(async () => {
-  space.value = await getDefaultWorkspace()
+  // 工作空间页跳转过来时带 ?ws=<id>，直接打开该空间；否则落到默认空间
+  const target = typeof route.query.ws === 'string' ? route.query.ws : ''
+  space.value = target ? await getWorkspace(target) : await getDefaultWorkspace()
   await refresh()
 })
 

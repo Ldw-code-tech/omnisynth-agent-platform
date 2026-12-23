@@ -2,6 +2,7 @@ package com.omnisynth.sandbox;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.omnisynth.config.OmniProperties;
+import com.omnisynth.workspace.WorkspacePathResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -51,15 +52,22 @@ public class SandboxRuntimeLauncher {
     private static final String LABEL_APP = "omnisynth-sandbox";
     private static final String LABEL_SANDBOX_ID = "omnisynth.io/sandbox-id";
 
+    /** 单次执行输出保留上限，避免超大日志撑爆响应与内存 */
+    private static final int MAX_OUTPUT_CHARS = 8_000;
+
     private final OmniProperties properties;
     private final ObjectMapper mapper;
+    /** 工作空间落地路径解析：本地形态执行时需要定位工作空间目录 */
+    private final WorkspacePathResolver workspacePathResolver;
     /** HTTP 客户端按需构建：K8s 走 HTTPS（跳过集群内自签证书校验），Docker 走 http/unix 代理 */
     private volatile HttpClient k8sClient;
     private volatile HttpClient dockerClient;
 
-    public SandboxRuntimeLauncher(OmniProperties properties, ObjectMapper mapper) {
+    public SandboxRuntimeLauncher(OmniProperties properties, ObjectMapper mapper,
+                                  WorkspacePathResolver workspacePathResolver) {
         this.properties = properties;
         this.mapper = mapper;
+        this.workspacePathResolver = workspacePathResolver;
     }
 
     /**
@@ -640,6 +648,313 @@ public class SandboxRuntimeLauncher {
         log.debug("本地沙箱执行目录随工作空间保留，不单独删除：{}", handle);
     }
 
+    // ============================ 载体内执行 ============================
+
+    /**
+     * 在沙箱载体里执行一条命令（沙箱页面即时验证用）。
+     *
+     * <p>三种形态各走真实通道：K8s 用 {@code kubectl exec} 进 Pod、
+     * Docker 用 Engine API 的 exec 两段式调用、本地形态在工作空间执行目录内起受限进程。
+     * 调用方必须已完成危险命令拦截与运行态校验，本方法不再重复判定。</p>
+     *
+     * @param entity         运行中的沙箱
+     * @param command        命令原文（由 {@code sh -c} 解释）
+     * @param timeoutSeconds 墙钟超时
+     * @return 退出码、是否超时与合并输出
+     */
+    public ExecOutcome exec(SandboxEntity entity, String command, int timeoutSeconds) {
+        return switch (entity.getRuntime()) {
+            case "K8S" -> execInK8s(entity, command, timeoutSeconds);
+            case "DOCKER" -> execInDocker(entity, command, timeoutSeconds);
+            default -> execInLocal(entity, command, timeoutSeconds);
+        };
+    }
+
+    /** K8s：按标签选择器定位沙箱 Pod（Job 名不等于 Pod 名） */
+    private ExecOutcome execInK8s(SandboxEntity entity, String command, int timeoutSeconds) {
+        List<String> argv = List.of("kubectl", "exec", "-n", entity.getNamespace(),
+                "-l", LABEL_SANDBOX_ID + "=" + entity.getId(),
+                "-c", "sandbox", "--", "sh", "-c", command);
+        try {
+            return runProcess(argv, timeoutSeconds, null);
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            return new ExecOutcome(-1, false, "kubectl 执行失败：" + e.getMessage());
+        }
+    }
+
+    /** Docker：创建 exec → 启动 exec（附加输出）→ 回读退出码 */
+    private ExecOutcome execInDocker(SandboxEntity entity, String command, int timeoutSeconds) {
+        String handle = entity.getRuntimeHandle();
+        if (handle == null || handle.isBlank()) {
+            return new ExecOutcome(-1, false, "沙箱未创建 Docker 容器，无法执行");
+        }
+        try {
+            String base = dockerBase();
+            Map<String, Object> create = new LinkedHashMap<>();
+            create.put("AttachStdout", true);
+            create.put("AttachStderr", true);
+            create.put("Tty", false);
+            create.put("Cmd", List.of("sh", "-c", command));
+            HttpResponse<String> created = dockerSend(base + "/containers/" + handle + "/exec",
+                    "POST", create);
+            String execId = jsonField(created.body(), "Id");
+            if (created.statusCode() >= 300 || execId == null || execId.isBlank()) {
+                return new ExecOutcome(-1, false, "Docker exec 创建失败：HTTP "
+                        + created.statusCode() + " " + brief(created.body()));
+            }
+            Map<String, Object> start = Map.of("Detach", false, "Tty", false);
+            RawBody output = dockerSendRaw(base + "/exec/" + execId + "/start",
+                    start, Math.max(1000L, timeoutSeconds * 1000L));
+            String text = dockerDemux(output.bytes());
+            HttpResponse<String> inspect = dockerSend(base + "/exec/" + execId + "/json",
+                    "GET", null);
+            int exitCode = intField(inspect.body(), "ExitCode", output.timeout() ? -1 : 0);
+            return new ExecOutcome(output.timeout() ? -1 : exitCode, output.timeout(), text);
+        } catch (LaunchException e) {
+            return new ExecOutcome(-1, false, e.getMessage());
+        }
+    }
+
+    /** 本地：在工作空间执行目录内起受限进程 */
+    private ExecOutcome execInLocal(SandboxEntity entity, String command, int timeoutSeconds) {
+        Path dir;
+        try {
+            dir = localExecDir(entity);
+        } catch (LaunchException e) {
+            return new ExecOutcome(-1, false, e.getMessage());
+        }
+        List<String> argv = isWindows()
+                ? List.of("cmd.exe", "/c", command)
+                : List.of("sh", "-c", command);
+        try {
+            return runProcess(argv, timeoutSeconds, dir);
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            return new ExecOutcome(-1, false, "执行进程启动失败：" + e.getMessage());
+        }
+    }
+
+    /** 本地沙箱执行目录：与载体创建时的落点保持一致，不存在则创建 */
+    private Path localExecDir(SandboxEntity entity) throws LaunchException {
+        Path base = null;
+        if (entity.getWorkspaceId() != null) {
+            try {
+                String workspacePath = workspacePathResolver.resolve(entity.getWorkspaceId());
+                if (workspacePath != null && !workspacePath.isBlank()) {
+                    base = Paths.get(workspacePath);
+                }
+            } catch (RuntimeException e) {
+                log.warn("工作空间路径解析失败，本地沙箱退回临时目录：{}", e.getMessage());
+            }
+        }
+        if (base == null) {
+            base = Paths.get(properties.getWorkspace().getLocalRoot()).toAbsolutePath().normalize()
+                    .resolve("_sandbox-tmp");
+        }
+        Path dir = base.resolve(properties.getSandbox().getWorkDirName()).resolve(sanitize(entity.getId()));
+        try {
+            Files.createDirectories(dir);
+        } catch (IOException e) {
+            throw new LaunchException("本地沙箱执行目录创建失败：" + e.getMessage());
+        }
+        return dir;
+    }
+
+    /** 受控执行：合并 stderr，超时强杀，输出独立线程读取避免管道满溢死锁 */
+    private ExecOutcome runProcess(List<String> argv, int timeoutSeconds, Path workDir)
+            throws IOException, InterruptedException {
+        ProcessBuilder builder = new ProcessBuilder(new java.util.ArrayList<>(argv));
+        if (workDir != null) {
+            builder.directory(workDir.toFile());
+        }
+        builder.redirectErrorStream(true);
+        Process process = builder.start();
+        StringBuilder buffer = new StringBuilder();
+        Thread reader = new Thread(() -> {
+            try (java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    if (buffer.length() < MAX_OUTPUT_CHARS * 2) {
+                        buffer.append(line).append('\n');
+                    }
+                }
+            } catch (IOException e) {
+                log.debug("读取沙箱执行输出异常：{}", e.getMessage());
+            }
+        }, "sandbox-exec-reader");
+        reader.setDaemon(true);
+        reader.start();
+        boolean finished = process.waitFor(Math.max(1, timeoutSeconds), java.util.concurrent.TimeUnit.SECONDS);
+        if (!finished) {
+            process.destroyForcibly();
+            reader.join(1000);
+            return new ExecOutcome(-1, true, truncate(buffer.toString()));
+        }
+        reader.join(2000);
+        return new ExecOutcome(process.exitValue(), false, truncate(buffer.toString()));
+    }
+
+    /** 去掉 Docker 多路复用帧头（8 字节：流类型 + 3 保留 + 4 长度） */
+    private String dockerDemux(byte[] raw) {
+        if (raw == null || raw.length == 0) {
+            return "";
+        }
+        StringBuilder text = new StringBuilder();
+        int index = 0;
+        while (index + 8 <= raw.length) {
+            int length = ((raw[index + 4] & 0xFF) << 24) | ((raw[index + 5] & 0xFF) << 16)
+                    | ((raw[index + 6] & 0xFF) << 8) | (raw[index + 7] & 0xFF);
+            int start = index + 8;
+            int end = Math.min(start + Math.max(length, 0), raw.length);
+            if (end <= start) {
+                break;
+            }
+            text.append(new String(raw, start, end - start, StandardCharsets.UTF_8));
+            index = end;
+        }
+        return text.length() == 0 ? new String(raw, StandardCharsets.UTF_8) : text.toString();
+    }
+
+    /**
+     * Docker 请求（可指定超时并保留原始字节）：exec start 是流式响应，
+     * 需要按字节解多路复用帧，普通字符串响应无法区分 stdout/stderr 帧。
+     */
+    private RawBody dockerSendRaw(String url, Object body, long timeoutMs) throws LaunchException {
+        if (!url.startsWith("unix://")) {
+            HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(Duration.ofMillis(timeoutMs))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(toJson(body), StandardCharsets.UTF_8));
+            try {
+                HttpResponse<byte[]> response = client(false)
+                        .send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
+                if (response.statusCode() >= 400) {
+                    throw new LaunchException("Docker API 返回 " + response.statusCode() + "："
+                            + brief(new String(response.body(), StandardCharsets.UTF_8)));
+                }
+                return new RawBody(response.body(), false);
+            } catch (java.net.http.HttpTimeoutException e) {
+                return new RawBody(new byte[0], true);
+            } catch (IOException e) {
+                throw new LaunchException("Docker API 调用失败：" + e.getMessage());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new LaunchException("Docker API 调用被中断");
+            }
+        }
+        int separator = url.indexOf("/v1.");
+        if (separator <= "unix://".length()) {
+            throw new LaunchException("Docker unix 端点格式不正确：" + url);
+        }
+        String socketPath = url.substring("unix://".length(), separator);
+        String path = url.substring(separator);
+        Path socket = Paths.get(socketPath);
+        if (!Files.exists(socket)) {
+            throw new LaunchException("Docker socket 不存在：" + socketPath);
+        }
+        byte[] payload = toJson(body).getBytes(StandardCharsets.UTF_8);
+        StringBuilder head = new StringBuilder();
+        head.append("POST ").append(path).append(" HTTP/1.1\r\n")
+                .append("Host: docker\r\nConnection: close\r\n")
+                .append("Content-Type: application/json\r\n")
+                .append("Content-Length: ").append(payload.length).append("\r\n\r\n");
+        long timeout = Math.max(1000, timeoutMs);
+        try (java.nio.channels.SocketChannel channel = java.nio.channels.SocketChannel
+                .open(java.net.UnixDomainSocketAddress.of(socket))) {
+            channel.configureBlocking(true);
+            ByteBuffer out = ByteBuffer.allocate(head.length() + payload.length);
+            out.put(head.toString().getBytes(StandardCharsets.US_ASCII)).put(payload).flip();
+            long deadline = System.currentTimeMillis() + timeout;
+            while (out.hasRemaining()) {
+                if (System.currentTimeMillis() > deadline) {
+                    throw new LaunchException("Docker API 请求超时（" + timeout + "ms）");
+                }
+                channel.write(out);
+            }
+            ByteArrayOutputStream raw = new ByteArrayOutputStream();
+            ByteBuffer chunk = ByteBuffer.allocate(8192);
+            while (true) {
+                if (System.currentTimeMillis() > deadline) {
+                    return new RawBody(raw.toByteArray(), true);
+                }
+                chunk.clear();
+                int read = channel.read(chunk);
+                if (read < 0) {
+                    break;
+                }
+                raw.write(chunk.array(), 0, read);
+            }
+            return new RawBody(unixRawBody(raw.toByteArray()), false);
+        } catch (IOException e) {
+            throw new LaunchException("Docker API 调用失败：" + e.getMessage());
+        }
+    }
+
+    /** 从原始 HTTP 响应中取 body 字节：4xx 抛错，chunked 按块拼接（保留原始字节供解帧） */
+    private byte[] unixRawBody(byte[] raw) throws LaunchException {
+        String text = new String(raw, StandardCharsets.UTF_8);
+        int split = text.indexOf("\r\n\r\n");
+        if (split < 0) {
+            return raw;
+        }
+        String[] lines = text.substring(0, split).split("\r\n");
+        int status;
+        try {
+            status = Integer.parseInt(lines[0].split(" ")[1]);
+        } catch (RuntimeException e) {
+            throw new LaunchException("Docker API 状态行无法解析：" + brief(lines[0]));
+        }
+        byte[] body = java.util.Arrays.copyOfRange(raw, split + 4, raw.length);
+        boolean chunked = false;
+        for (int i = 1; i < lines.length; i++) {
+            String lower = lines[i].toLowerCase(java.util.Locale.ROOT);
+            if (lower.startsWith("transfer-encoding:") && lower.contains("chunked")) {
+                chunked = true;
+            }
+        }
+        if (chunked) {
+            ByteArrayOutputStream decoded = new ByteArrayOutputStream();
+            int cursor = 0;
+            while (cursor < body.length) {
+                int lineEnd = -1;
+                for (int i = cursor; i + 1 < body.length; i++) {
+                    if (body[i] == '\r' && body[i + 1] == '\n') {
+                        lineEnd = i;
+                        break;
+                    }
+                }
+                if (lineEnd < 0) {
+                    break;
+                }
+                int size;
+                try {
+                    size = Integer.parseInt(new String(body, cursor, lineEnd - cursor,
+                            StandardCharsets.US_ASCII).trim(), 16);
+                } catch (RuntimeException e) {
+                    break;
+                }
+                if (size == 0) {
+                    break;
+                }
+                int start = lineEnd + 2;
+                decoded.write(body, start, Math.min(size, body.length - start));
+                cursor = start + size + 2;
+            }
+            body = decoded.toByteArray();
+        }
+        if (status >= 400) {
+            throw new LaunchException("Docker API 返回 " + status + "："
+                    + brief(new String(body, StandardCharsets.UTF_8)));
+        }
+        return body;
+    }
+
     // ============================ 公共辅助 ============================
 
     /** 毫核 → K8s CPU 字符串：1000 → "1"，500 → "500m" */
@@ -685,6 +1000,26 @@ public class SandboxRuntimeLauncher {
         }
         String single = body.replaceAll("\\s+", " ");
         return single.length() > 300 ? single.substring(0, 300) + "…" : single;
+    }
+
+    /** 读取响应体里的整数字段（如 exec inspect 的 ExitCode），缺失或解析失败取兜底值 */
+    private int intField(String json, String field, int fallback) {
+        if (json == null || json.isBlank()) {
+            return fallback;
+        }
+        try {
+            return mapper.readTree(json).path(field).asInt(fallback);
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    /** 输出截断：保留头部，明确标注已截断 */
+    private String truncate(String text) {
+        if (text == null) {
+            return "";
+        }
+        return text.length() > MAX_OUTPUT_CHARS ? text.substring(0, MAX_OUTPUT_CHARS) + "\n…（输出已截断）" : text;
     }
 
     /**
@@ -747,6 +1082,14 @@ public class SandboxRuntimeLauncher {
 
     /** 载体创建结果：名称 + 落点 */
     public record LaunchOutcome(String handle, String endpoint) {
+    }
+
+    /** 载体内执行结果：退出码、是否超时、合并输出 */
+    public record ExecOutcome(int exitCode, boolean timeout, String output) {
+    }
+
+    /** Docker 原始响应体：exec start 是流式多路复用帧，需保留字节 */
+    private record RawBody(byte[] bytes, boolean timeout) {
     }
 
     /** 载体创建失败：带可读原因，由服务层决定降级或置失败 */

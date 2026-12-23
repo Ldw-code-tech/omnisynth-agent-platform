@@ -41,6 +41,8 @@ public class WorkspaceService {
     private static final String DEFAULT_NAME = "我的工作空间";
     /** 任务产物归档根目录（T-M1-10 命名规范） */
     private static final String OUTPUT_ROOT = "/产物";
+    /** 单用户自建工作空间上限：沙箱按工作空间多开，需要防滥用 */
+    private static final int MAX_MY_SPACES = 20;
 
     private final WorkspaceRepository workspaceRepository;
     private final WorkspaceFileRepository fileRepository;
@@ -93,6 +95,34 @@ public class WorkspaceService {
                 .findByTenantIdAndUserIdAndDeletedFalseOrderByCreatedAtDesc(
                         tenantScope.currentTenantId(), currentUserId())
                 .stream().map(this::view).toList();
+    }
+
+    /**
+     * 新建工作空间（用户自建的通用运行目录，如「数据分析」「爬虫抓取」）。
+     *
+     * <p>与项目空间不同，它不对应具体业务对象：{@code scope=USER}、归属人为当前用户，
+     * 用于让用户按项目自行拆分运行目录，每个目录可各挂一个沙箱并行运行。</p>
+     */
+    @Transactional
+    public WorkspaceDtos.WorkspaceView createMySpace(WorkspaceDtos.CreateMySpaceRequest request) {
+        String tenantId = tenantScope.currentTenantId();
+        String userId = currentUserId();
+        List<WorkspaceDtos.WorkspaceView> mine = listMine();
+        String name = request == null || request.name() == null || request.name().isBlank()
+                ? "工作空间 " + (mine.size() + 1)
+                : request.name().trim();
+        if (name.length() > 40) {
+            throw BizException.badRequest("工作空间名称不能超过 40 个字符");
+        }
+        if (mine.stream().anyMatch(item -> name.equals(item.name()))) {
+            throw BizException.conflict("已存在同名工作空间：" + name);
+        }
+        if (mine.size() >= MAX_MY_SPACES) {
+            throw BizException.conflict("工作空间数量已达上限 " + MAX_MY_SPACES + " 个");
+        }
+        WorkspaceEntity entity = create(tenantId, userId, "USER", userId, name, false);
+        auditService.success("创建工作空间", entity.getId(), "工作空间", "name=" + name);
+        return view(entity);
     }
 
     /**

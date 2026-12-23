@@ -32,10 +32,25 @@ export interface SandboxView {
   lastActiveAt: string | null
 }
 
+/** 命令执行结果：与后端 SandboxDtos.ExecResult 一一对应 */
+export interface ExecResult {
+  sandboxId: string
+  blocked: boolean
+  reason: string | null
+  exitCode: number
+  stdout: string
+  stderr: string
+}
+
 export const sandboxApi = {
-  /** 分配（或复用）当前用户的沙箱 */
+  /** 分配（或复用）当前用户的沙箱；同一工作空间幂等复用，不同工作空间各自独立 */
   allocate(body: { workspaceId?: string; executionId?: string } = {}) {
     return request<SandboxView>('/v1/sandboxes/allocate', { method: 'POST', body })
+  },
+
+  /** 在沙箱内执行命令：危险命令由后端拦截并返回 blocked=true */
+  exec(id: string, body: { command: string; timeoutSeconds?: number }) {
+    return request<ExecResult>(`/v1/sandboxes/${encodeURIComponent(id)}/exec`, { method: 'POST', body })
   },
 
   /** 我的活跃沙箱列表 */

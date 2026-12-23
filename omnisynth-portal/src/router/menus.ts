@@ -23,6 +23,7 @@ export const MENUS: MenuItem[] = [
     key: 'work', title: '我的工作', path: '/work', icon: 'icon-file', module: 'work',
     children: [
       { key: 'work-home', title: '工作台', path: '/work', icon: 'icon-file', module: 'work' },
+      { key: 'workspace-list', title: '工作空间', path: '/workspace/list', icon: 'icon-desktop', module: 'work' },
       { key: 'file-center', title: '文件中心', path: '/workspace/files', icon: 'icon-folder', module: 'work' },
       { key: 'memory', title: '记忆系统', path: '/memory', icon: 'icon-bookmark', module: 'work' }
     ]

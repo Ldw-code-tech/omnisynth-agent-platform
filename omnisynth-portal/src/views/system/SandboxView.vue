@@ -6,17 +6,30 @@
  *    这里如实提示原因，不伪造「运行中」；
  * 2. 卡片列出我的活跃沙箱（状态、资源配额、已用时长）；
  * 3. 选中一个沙箱后订阅 SSE 状态流，实时刷新状态与告警信息；
- * 4. 支持分配新沙箱、心跳续期、异常恢复、手动回收。
+ * 4. 支持分配新沙箱、心跳续期、异常恢复、手动回收；
+ * 5. 分配时必须选择工作空间：一个工作空间持有一个沙箱，多个工作空间可并行多开；
+ * 6. 选中运行中的沙箱可直接在容器内执行命令，验证隔离环境可用。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Message, Modal } from '@arco-design/web-vue'
 import { IconRefresh } from '@arco-design/web-vue/es/icon'
 import { openSandboxStream, sandboxApi, type SandboxView } from '@/api/sandbox'
+import { getDefaultWorkspace, listWorkspaces, type WorkspaceView } from '@/api/workspace'
 
 const loading = ref(false)
 const items = ref<SandboxView[]>([])
 const active = ref<SandboxView | null>(null)
 const acting = ref('')
+
+/** 工作空间列表：用于分配沙箱时选择挂载目录，以及把 sandbox.workspaceId 反解成名称 */
+const workspaces = ref<WorkspaceView[]>([])
+/** 分配弹窗状态 */
+const allocVisible = ref(false)
+const allocWorkspaceId = ref<string>('')
+
+/** 命令执行面板 */
+const execCommand = ref('pwd && ls -la')
+const execResult = ref<{ ok: boolean; text: string; exitCode: number } | null>(null)
 
 let closeStream: (() => void) | null = null
 
@@ -92,12 +105,69 @@ function select(item: SandboxView) {
 async function allocate() {
   acting.value = 'allocate'
   try {
-    const view = await sandboxApi.allocate({})
+    const view = await sandboxApi.allocate(allocWorkspaceId.value ? { workspaceId: allocWorkspaceId.value } : {})
     applyView(view)
     select(view)
+    allocVisible.value = false
     Message.success(view.degraded ? '沙箱已登记（运行时降级，未启动真实容器）' : '沙箱已分配')
+    await load()
   } catch (e) {
     Message.error(e instanceof Error ? e.message : '分配沙箱失败')
+  } finally {
+    acting.value = ''
+  }
+}
+
+/** 打开分配弹窗：默认选中第一个还没有沙箱的工作空间，避免误复用已有沙箱 */
+async function openAllocate() {
+  await loadWorkspaces()
+  const busy = new Set(items.value.map(item => item.workspaceId).filter(Boolean))
+  const free = workspaces.value.find(ws => !busy.has(ws.id))
+  allocWorkspaceId.value = free?.id || workspaces.value[0]?.id || ''
+  allocVisible.value = true
+}
+
+async function loadWorkspaces() {
+  try {
+    const list = await listWorkspaces()
+    workspaces.value = list
+    // 没有个人空间时兜底拉一次默认空间（后端不存在会自动建）
+    if (!list.length) workspaces.value = [await getDefaultWorkspace()]
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '加载工作空间失败')
+  }
+}
+
+/** 工作空间展示名：列表未加载时退回 ID */
+function workspaceLabel(id: string | null): string {
+  if (!id) return '未绑定'
+  const ws = workspaces.value.find(item => item.id === id)
+  return ws ? `${ws.name}（${id}）` : id
+}
+
+/** 执行命令：后端只回合并输出，这里展示退出码与拦截原因 */
+async function runCommand() {
+  if (!active.value || !execCommand.value.trim()) return
+  acting.value = 'exec'
+  execResult.value = null
+  try {
+    const result = await sandboxApi.exec(active.value.id, {
+      command: execCommand.value,
+      timeoutSeconds: 60
+    })
+    if (result.blocked) {
+      execResult.value = { ok: false, text: `命令被拦截：${result.reason || '命中安全策略'}`, exitCode: -1 }
+    } else {
+      const output = [result.reason, result.stdout, result.stderr].filter(Boolean).join('\n').trim()
+      execResult.value = {
+        ok: result.exitCode === 0,
+        text: output || '（无输出）',
+        exitCode: result.exitCode
+      }
+    }
+    await load()
+  } catch (e) {
+    Message.error(e instanceof Error ? e.message : '执行失败')
   } finally {
     acting.value = ''
   }
@@ -155,7 +225,10 @@ function recycle() {
   })
 }
 
-onMounted(load)
+onMounted(async () => {
+  await loadWorkspaces()
+  await load()
+})
 onBeforeUnmount(stopStream)
 </script>
 
@@ -169,7 +242,7 @@ onBeforeUnmount(stopStream)
         <a-button :loading="loading" @click="load">
           <template #icon><icon-refresh /></template>刷新
         </a-button>
-        <a-button type="primary" :loading="acting === 'allocate'" @click="allocate">分配沙箱</a-button>
+        <a-button type="primary" :loading="acting === 'allocate'" @click="openAllocate">分配沙箱</a-button>
       </div>
     </div>
 
@@ -201,6 +274,9 @@ onBeforeUnmount(stopStream)
             · {{ item.cpuMilli }}m CPU / {{ item.memoryMb }}MB 内存
           </div>
           <div class="row-sub small muted">
+            工作空间 {{ workspaceLabel(item.workspaceId) }}
+          </div>
+          <div class="row-sub small muted">
             空闲计时 {{ humanDuration(item.usedSeconds) }} / 上限 {{ item.maxMinutes }} 分钟
             · 最近活跃 {{ item.lastActiveAt || '-' }}
           </div>
@@ -216,7 +292,7 @@ onBeforeUnmount(stopStream)
             <span class="chip" :class="statusClass(active.status)">{{ active.status }}</span>
           </div>
           <div class="kv"><span>运行实例</span><span class="mono">{{ active.podName || '未启动' }}</span></div>
-          <div class="kv"><span>工作空间</span><span class="mono">{{ active.workspaceId || '未绑定' }}</span></div>
+          <div class="kv"><span>工作空间</span><span class="mono">{{ workspaceLabel(active.workspaceId) }}</span></div>
           <div class="kv"><span>执行 ID</span><span class="mono">{{ active.executionId || '未绑定' }}</span></div>
           <div class="kv"><span>磁盘配额</span><span>{{ active.diskMb }} MB</span></div>
           <div class="kv"><span>创建时间</span><span>{{ active.createdAt || '-' }}</span></div>
@@ -230,9 +306,52 @@ onBeforeUnmount(stopStream)
             <a-button :loading="acting === 'recover'" :disabled="active.status === '已回收'" @click="recover">异常恢复</a-button>
             <a-button status="danger" :loading="acting === 'recycle'" :disabled="active.status === '已回收'" @click="recycle">回收</a-button>
           </div>
+
+          <div class="exec">
+            <div class="panel-h"><b>在沙箱内执行</b>
+              <span class="small muted">危险命令由后端拦截；工作目录 /workspace，即所选工作空间</span>
+            </div>
+            <div class="exec-body">
+              <a-textarea
+                v-model="execCommand"
+                :auto-size="{ minRows: 3, maxRows: 8 }"
+                placeholder="例如：python3 -c &quot;print(1+1)&quot;"
+                :disabled="active.status === '已回收'"
+              />
+              <div class="exec-acts">
+                <a-button
+                  type="primary"
+                  :loading="acting === 'exec'"
+                  :disabled="active.status === '已回收' || !execCommand.trim()"
+                  @click="runCommand"
+                >执行</a-button>
+                <span v-if="execResult" class="chip" :class="execResult.ok ? 'success' : 'danger'">
+                  退出码 {{ execResult.exitCode }}
+                </span>
+              </div>
+              <pre v-if="execResult" class="exec-out" :class="{ bad: !execResult.ok }">{{ execResult.text }}</pre>
+            </div>
+          </div>
         </template>
       </div>
     </div>
+
+    <a-modal v-model:visible="allocVisible" title="分配沙箱" :width="520" @ok="allocate">
+      <a-form :model="{ allocWorkspaceId }" layout="vertical">
+        <a-form-item label="工作空间" required>
+          <a-select v-model="allocWorkspaceId" placeholder="选择要挂载的工作空间" allow-clear>
+            <a-option v-for="ws in workspaces" :key="ws.id" :value="ws.id">
+              {{ ws.name }}（{{ ws.id }}）
+            </a-option>
+          </a-select>
+        </a-form-item>
+      </a-form>
+      <div class="small muted">
+        每个工作空间各持有一个沙箱：同一工作空间重复分配会复用，不同工作空间可同时开多个。
+        不选择则挂载到个人默认空间。
+      </div>
+      <template #okText>分配</template>
+    </a-modal>
   </div>
 </template>
 
@@ -263,5 +382,14 @@ onBeforeUnmount(stopStream)
 .chip.warning { color: rgb(var(--orange-6)); border-color: rgb(var(--orange-3)); }
 .chip.danger { color: rgb(var(--red-6)); border-color: rgb(var(--red-3)); }
 .mono { font-family: var(--mono, monospace); }
+.exec { border-top: 1px solid var(--color-border-2); }
+.exec-body { padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 10px; }
+.exec-acts { display: flex; align-items: center; gap: 10px; }
+.exec-out {
+  margin: 0; padding: 10px 12px; max-height: 260px; overflow: auto;
+  background: var(--color-fill-2); border-radius: 6px;
+  font-family: var(--mono, monospace); font-size: 12px; line-height: 1.55; white-space: pre-wrap;
+}
+.exec-out.bad { color: rgb(var(--red-6)); }
 @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
 </style>

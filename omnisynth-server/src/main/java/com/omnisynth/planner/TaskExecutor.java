@@ -90,6 +90,8 @@ public class TaskExecutor {
     private final ModelRouterService modelRouterService;
     private final KnowledgeService knowledgeService;
     private final SandboxService sandboxService;
+    /** 工作空间服务：任务未指定工作空间时落个人空间，保证沙箱有真实挂载目录 */
+    private final com.omnisynth.workspace.WorkspaceService workspaceService;
     private final AuditService auditService;
     /** 步骤流推送器（T-M2-06）：执行过程中的关键节点实时推给前端 */
     private final TaskEventPublisher eventPublisher;
@@ -127,6 +129,7 @@ public class TaskExecutor {
                         ModelRouterService modelRouterService,
                         KnowledgeService knowledgeService,
                         SandboxService sandboxService,
+                        com.omnisynth.workspace.WorkspaceService workspaceService,
                         AuditService auditService,
                         TaskEventPublisher eventPublisher,
                         TaskArtifactService artifactService,
@@ -142,6 +145,7 @@ public class TaskExecutor {
         this.modelRouterService = modelRouterService;
         this.knowledgeService = knowledgeService;
         this.sandboxService = sandboxService;
+        this.workspaceService = workspaceService;
         this.auditService = auditService;
         this.eventPublisher = eventPublisher;
         this.artifactService = artifactService;
@@ -396,7 +400,11 @@ public class TaskExecutor {
             log.error("任务执行出现未预期异常，taskId={}", taskId, e);
             failReason = "执行异常：" + e.getMessage();
         } finally {
-            releaseSandbox(ctx);
+            // 断点续跑/停止重启时执行线程会退出但任务未结束：此时不能回收沙箱，
+            // 否则接续线程会在同一工作空间上重新创建一个，原容器成孤儿。
+            if (!cancelled(taskId)) {
+                releaseSandbox(ctx);
+            }
         }
         log.info("任务主循环结束：taskId={} failReason={} resumeSeq={}", taskId, failReason, resumeSeq);
 
@@ -1141,6 +1149,11 @@ public class TaskExecutor {
             return;
         }
         try {
+            if (ctx.workspaceId == null || ctx.workspaceId.isBlank()) {
+                // 任务未指定工作空间时，显式落到用户个人空间，保证沙箱数据卷有真实挂载目录，
+                // 而不是匿名沙箱（前端沙箱页会把它显示为「未绑定」，也无法在文件中心找到产物）
+                ctx.workspaceId = workspaceService.ensureDefaultWorkspace().id();
+            }
             SandboxDtos.SandboxView view = sandboxService.allocate(ctx.workspaceId, ctx.taskId);
             ctx.sandboxId = view.id();
         } catch (Exception e) {
@@ -1169,7 +1182,8 @@ public class TaskExecutor {
      */
     private class MutableContext {
         private final String taskId;
-        private final String workspaceId;
+        /** 工作空间 ID：任务未指定时在分配沙箱前回填为个人空间，故不可为 final */
+        private String workspaceId;
         /** 步骤输出簿（执行器维护，按 stepId 存档）；工具运行时取最近一条作为「上一步结果」 */
         private final Map<String, String> outputs;
         /** 沙箱 ID：按需分配后回填 */

@@ -81,6 +81,31 @@ export function getDefaultWorkspace(): Promise<WorkspaceView> {
   return request('/v1/workspaces/default')
 }
 
+/** 我的全部工作空间（个人空间 + 自建空间 + 项目空间） */
+export function listWorkspaces(): Promise<WorkspaceView[]> {
+  return request('/v1/workspaces')
+}
+
+/** 工作空间详情 */
+export function getWorkspace(id: string): Promise<WorkspaceView> {
+  return request(`/v1/workspaces/${encodeURIComponent(id)}`)
+}
+
+/** 新建项目空间：ownerId 为归属对象（项目/任务集）ID */
+export function createWorkspace(body: { scope: string; ownerId: string; name: string }): Promise<WorkspaceView> {
+  return request('/v1/workspaces', { method: 'POST', body })
+}
+
+/** 新建「我的工作空间」：用户自建的运行目录，不带归属业务对象 */
+export function createMySpace(body: { name: string }): Promise<WorkspaceView> {
+  return request('/v1/workspaces/mine', { method: 'POST', body })
+}
+
+/** 删除工作空间（软删除，默认空间不可删） */
+export function deleteWorkspace(id: string): Promise<void> {
+  return request(`/v1/workspaces/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
 /* ================================================================
  * 目录与文件
  * ================================================================ */

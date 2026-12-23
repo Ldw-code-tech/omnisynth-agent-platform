@@ -41,11 +41,17 @@ public class SandboxService {
     /** 可重建的异常态集合：僵尸清理与载体创建失败会置 FAILED，但容器已销毁、数据卷仍在 */
     private static final List<String> RECOVERABLE = List.of("QUEUING", "CONNECTING", "RUNNING", "FAILED");
 
+    /** 沙箱内即时命令的默认与最大超时（秒） */
+    private static final int DEFAULT_EXEC_TIMEOUT_SECONDS = 60;
+    private static final int MAX_EXEC_TIMEOUT_SECONDS = 600;
+
     private final SandboxRepository repository;
     private final TenantScope tenantScope;
     private final OmniProperties properties;
     private final AuditService auditService;
     private final SandboxEventHub eventHub;
+    /** 危险命令拦截：沙箱内每条命令都必须先过硬校验 */
+    private final CommandGuard commandGuard;
     /** 运行载体真实创建/销毁（T-M1-02）：探测只决定形态，真正落地由它执行 */
     private final SandboxRuntimeLauncher launcher;
     /** 工作空间落地路径解析：沙箱需要把数据卷挂到具体目录 */
@@ -61,7 +67,8 @@ public class SandboxService {
                           AuditService auditService,
                           SandboxEventHub eventHub,
                           SandboxRuntimeLauncher launcher,
-                          WorkspacePathResolver workspacePathResolver) {
+                          WorkspacePathResolver workspacePathResolver,
+                          CommandGuard commandGuard) {
         this.repository = repository;
         this.tenantScope = tenantScope;
         this.properties = properties;
@@ -69,13 +76,14 @@ public class SandboxService {
         this.eventHub = eventHub;
         this.launcher = launcher;
         this.workspacePathResolver = workspacePathResolver;
+        this.commandGuard = commandGuard;
     }
 
     /**
-     * 分配沙箱（幂等）：同一用户在同一租户下已有非终态沙箱时直接复用，
-     * 避免重复创建 Pod 与重复占用配额。
+     * 分配沙箱（按工作空间幂等）：同一用户在同一个工作空间上已有非终态沙箱时复用，
+     * 不同工作空间各自独立持有沙箱，因此一个用户可以同时开多个沙箱。
      *
-     * @param workspaceId 工作空间 ID，沙箱数据卷挂载到该目录
+     * @param workspaceId 工作空间 ID，沙箱数据卷挂载到该目录；为空时使用用户个人空间
      * @param executionId 关联执行 ID，可为空
      * @return 沙箱视图（含降级标记）
      */
@@ -83,17 +91,27 @@ public class SandboxService {
     public SandboxDtos.SandboxView allocate(String workspaceId, String executionId) {
         String tenantId = tenantScope.currentTenantId();
         String userId = currentUserId();
+        String scopeKey = workspaceId == null || workspaceId.isBlank() ? null : workspaceId.trim();
 
-        // 单租户并发上限：超出直接拒绝，避免一个租户打满集群（T-M1-03 / M7 配额联动前置）
+        // 同一工作空间已有活跃沙箱则复用，并同步最新的执行 ID；
+        // 不同工作空间各自独立持有沙箱，因此一个用户可以同时开多个沙箱
         List<SandboxEntity> own = repository
                 .findByTenantIdAndUserIdAndStatusInOrderByCreatedAtDesc(tenantId, userId, ACTIVE);
-        if (!own.isEmpty()) {
-            SandboxEntity reused = own.get(0);
+        SandboxEntity reused = own.stream()
+                .filter(e -> scopeKey == null
+                        ? e.getWorkspaceId() == null || e.getWorkspaceId().isBlank()
+                        : scopeKey.equals(e.getWorkspaceId()))
+                .findFirst()
+                .orElse(null);
+        if (reused != null) {
             // 复用前刷新心跳，避免被空闲回收器误判为僵尸
             reused.setLastActiveAt(LocalDateTime.now());
             reused.setUpdatedAt(LocalDateTime.now());
+            if (executionId != null && !executionId.isBlank()) {
+                reused.setExecutionId(executionId);
+            }
             repository.save(reused);
-            return SandboxDtos.SandboxView.of(reused, false, "复用已分配的活跃沙箱");
+            return SandboxDtos.SandboxView.of(reused, false, "复用该工作空间已分配的活跃沙箱");
         }
         // 租户内活跃沙箱总数（按租户维度统计，跨用户累计）
         long active = repository.findByStatus("RUNNING").stream()
@@ -187,12 +205,43 @@ public class SandboxService {
         return SandboxDtos.SandboxView.of(require(id), false, null);
     }
 
-    /** 当前用户全部沙箱（含历史，用于前端沙箱面板） */
+    /** 当前用户全部活跃沙箱（用于前端沙箱面板）；一个工作空间一个，可同时存在多个 */
     public List<SandboxDtos.SandboxView> listMine() {
         return repository
                 .findByTenantIdAndUserIdAndStatusInOrderByCreatedAtDesc(
                         tenantScope.currentTenantId(), currentUserId(), ACTIVE)
                 .stream().map(e -> SandboxDtos.SandboxView.of(e, false, null)).toList();
+    }
+
+    /**
+     * 在沙箱内执行命令（沙箱页面的即时验证入口）。
+     *
+     * <p>与任务链路同一口径的三道闸：危险命令拦截 → 运行态校验 → 载体内执行；
+     * 执行后刷新心跳，避免被判空闲回收。执行通道见
+     * {@link SandboxRuntimeLauncher#exec(SandboxEntity, String, int)}。</p>
+     *
+     * @param id      沙箱 ID
+     * @param request 命令与超时
+     * @return 退出码与合并输出
+     */
+    public SandboxDtos.ExecResult exec(String id, SandboxDtos.ExecRequest request) {
+        SandboxEntity entity = requireRunning(id);
+        String command = request == null ? null : request.command();
+        int timeout = request == null || request.timeoutSeconds() == null
+                ? DEFAULT_EXEC_TIMEOUT_SECONDS
+                : Math.max(1, Math.min(request.timeoutSeconds(), MAX_EXEC_TIMEOUT_SECONDS));
+        CommandGuard.GuardResult guard = commandGuard.check(entity.getId(), command);
+        if (guard.blocked()) {
+            return new SandboxDtos.ExecResult(entity.getId(), true, guard.message(), -1, "", "");
+        }
+        SandboxRuntimeLauncher.ExecOutcome outcome = launcher.exec(entity, command, timeout);
+        heartbeat(entity.getId());
+        auditService.record("沙箱命令执行", entity.getId(), "沙箱",
+                outcome.exitCode() == 0 && !outcome.timeout() ? "成功" : "失败",
+                "exit=" + outcome.exitCode() + (outcome.timeout() ? "（超时）" : "") + " · " + command);
+        String reason = outcome.timeout() ? "执行超时（" + timeout + " 秒），已终止" : null;
+        return new SandboxDtos.ExecResult(entity.getId(), false, reason,
+                outcome.exitCode(), outcome.output(), "");
     }
 
     /** 刷新心跳：沙箱内工具调用 / 文件操作会调用，防止空闲回收（T-M1-05） */
