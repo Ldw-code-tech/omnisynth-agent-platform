@@ -166,7 +166,7 @@
       />
     </div>
 
-    <!-- 新建智能体：只填名称与简述，提示词由模型自动生成，用户可在此基础上修改 -->
+    <!-- 新建智能体：默认走「描述创建」，只填名称与简述，提示词由模型自动生成 -->
     <a-modal
       v-model:visible="createVisible"
       title="新建智能体"
@@ -176,7 +176,66 @@
       ok-text="创建"
       @ok="onModalOk"
     >
-      <a-tabs v-model:active-key="mode" type="rounded" size="small">
+      <a-tabs v-model:active-key="mode" type="line" size="medium">
+        <a-tab-pane key="dialog" title="描述创建（推荐）">
+          <div class="dialog-create">
+            <!-- 只需两项输入：名称 + 简述；模型选择收在生成按钮旁，避免与顶部重复 -->
+            <div class="brief-form">
+              <div class="field-h">
+                <b>告诉模型你要做什么</b>
+                <span class="small muted">一句话说清就行，模型会写好提示词，你也可以再改</span>
+              </div>
+              <a-form :model="form" layout="vertical">
+                <a-form-item label="智能体名称" required>
+                  <a-input v-model="form.name" placeholder="例如：会议通知与回执催办" :max-length="40" show-word-limit />
+                </a-form-item>
+                <a-form-item label="这个智能体要做什么" required>
+                  <a-textarea
+                    v-model="form.description"
+                    :rows="3"
+                    :max-length="300"
+                    show-word-limit
+                    placeholder="用一句话说清它帮谁解决什么问题，例如：帮行政把会议通知发给参会人，并催办未回复的人"
+                  />
+                </a-form-item>
+              </a-form>
+              <div class="gen-bar">
+                <a-select
+                  v-model="dialogueModel"
+                  placeholder="选择生成用的模型"
+                  :loading="modelsLoading"
+                  size="small"
+                  class="gen-model"
+                >
+                  <a-option v-for="m in chatModels" :key="m.id" :value="m.id">
+                    {{ m.name }} · {{ m.provider }}
+                  </a-option>
+                </a-select>
+                <a-button
+                  type="primary"
+                  :loading="generating"
+                  :disabled="!form.name.trim() || !form.description.trim() || !dialogueModel"
+                  @click="generatePrompt"
+                >
+                  <template #icon><icon-thunderbolt /></template>
+                  {{ generated ? '重新生成' : '生成提示词' }}
+                </a-button>
+              </div>
+            </div>
+
+            <!-- 模型写好的提示词：可直接改，创建时一并保存 -->
+            <div v-if="generated" class="prompt-result">
+              <div class="field-h mb8">
+                <b>写好的提示词</b>
+                <span class="small muted">可以直接修改，改成你习惯的说法就行</span>
+              </div>
+              <a-textarea v-model="generatedPrompt" :rows="10" placeholder="模型生成的提示词会出现在这里" />
+            </div>
+
+            <a-spin v-else-if="generating" class="gen-loading" tip="模型正在写提示词，请稍候…" />
+          </div>
+        </a-tab-pane>
+
         <a-tab-pane key="form" title="表单填写">
           <a-form :model="form" layout="vertical">
             <a-form-item label="智能体名称" required>
@@ -213,58 +272,6 @@
               </a-space>
             </a-form-item>
           </a-form>
-        </a-tab-pane>
-
-        <a-tab-pane key="dialog" title="描述创建（推荐）">
-          <div class="dialog-create">
-            <div class="dialog-model">
-              <span class="dialog-model-label">生成用的模型</span>
-              <a-select v-model="dialogueModel" placeholder="选择平台已接入的模型" :loading="modelsLoading" style="width: 280px">
-                <a-option v-for="m in chatModels" :key="m.id" :value="m.id">
-                  {{ m.name }} · {{ m.provider }}
-                </a-option>
-              </a-select>
-              <span class="small muted">只需填写名称和简述，提示词由模型自动写好，你可以再改</span>
-            </div>
-
-            <!-- 只需两项输入：名称 + 简述；点击生成后模型直接给出提示词 -->
-            <div class="brief-form">
-              <a-form :model="form" layout="vertical">
-                <a-form-item label="智能体名称" required>
-                  <a-input v-model="form.name" placeholder="例如：会议通知与回执催办" :max-length="40" show-word-limit />
-                </a-form-item>
-                <a-form-item label="这个智能体要做什么" required>
-                  <a-textarea
-                    v-model="form.description"
-                    :rows="3"
-                    :max-length="300"
-                    show-word-limit
-                    placeholder="用一句话说清它帮谁解决什么问题，例如：帮行政把会议通知发给参会人，并催办未回复的人"
-                  />
-                </a-form-item>
-              </a-form>
-              <a-button
-                type="primary"
-                :loading="generating"
-                :disabled="!form.name.trim() || !form.description.trim()"
-                @click="generatePrompt"
-              >
-                <template #icon><icon-thunderbolt /></template>
-                {{ generated ? '重新生成' : '生成提示词' }}
-              </a-button>
-            </div>
-
-            <!-- 模型写好的提示词：可直接改，创建时一并保存 -->
-            <div v-if="generated" class="prompt-result">
-              <div class="field-h mb8">
-                <b>写好的提示词</b>
-                <span class="small muted">可以直接修改，改成你习惯的说法就行</span>
-              </div>
-              <a-textarea v-model="generatedPrompt" :rows="12" placeholder="模型生成的提示词会出现在这里" />
-            </div>
-
-            <a-spin v-else-if="generating" class="gen-loading" tip="模型正在写提示词，请稍候…" />
-          </div>
         </a-tab-pane>
       </a-tabs>
     </a-modal>
@@ -382,8 +389,8 @@ const createDefault = (): CreateForm => ({
 const form = reactive<CreateForm>(createDefault())
 
 /* ---------------- 描述创建：名称 + 简述 → 模型直接写出提示词 ---------------- */
-// 创建方式：'form' 表单填写 / 'dialog' 描述创建
-const mode = ref('form')
+// 创建方式：'dialog' 描述创建（默认）/ 'form' 表单填写
+const mode = ref('dialog')
 // 平台已接入模型：仅启用且支持文本生成的模型可用于写提示词
 const models = ref<ModelItem[]>([])
 const modelsLoading = ref(false)
@@ -403,7 +410,7 @@ const draft = ref<AgentDialogueDraft | null>(null)
 /** 打开新建弹窗：重置两种创建方式的状态，并加载平台已接入模型 */
 async function openCreate() {
   Object.assign(form, createDefault())
-  mode.value = 'form'
+  mode.value = 'dialog'
   draft.value = null
   generated.value = false
   generatedPrompt.value = ''
@@ -574,19 +581,16 @@ onMounted(async () => {
 .pager { display: flex; justify-content: flex-end; margin-top: 14px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
 /* 对话创建 */
-.dialog-create { display: flex; flex-direction: column; gap: 10px; }
-/* 模型选择行：与下方对话区左对齐，弱化表单感 */
-.dialog-model {
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  padding: 8px 12px; background: var(--fill-1); border: 1px solid var(--line); border-radius: 10px;
-}
-.dialog-model-label { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.dialog-create { display: flex; flex-direction: column; gap: 12px; }
 .brief-form {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
-  padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px;
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 14px 16px 12px; border: 1px solid var(--line); border-radius: 10px;
 }
 .brief-form :deep(.arco-form-item) { margin-bottom: 12px; }
 .brief-form :deep(.arco-form) { width: 100%; }
+/* 生成操作条：模型选择与生成按钮同排右对齐，模型中用于限定只用一处选择 */
+.gen-bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.gen-model { width: 240px; }
 .prompt-result :deep(.arco-textarea-wrapper) { border-radius: 10px; }
 .gen-loading { display: flex; justify-content: center; padding: 28px 0; }
 @media (max-width: 1500px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
