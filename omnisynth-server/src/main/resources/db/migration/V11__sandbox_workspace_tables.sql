@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS os_workspace (
     created_at DATETIME(6) NOT NULL,
     updated_at DATETIME(6) NOT NULL,
     PRIMARY KEY (id),
-    UNIQUE KEY uk_workspace_tenant_scope_owner (tenant_id, scope, owner_id),
+    UNIQUE KEY uk_workspace_tenant_owner_name (tenant_id, owner_id, name, deleted),
     KEY idx_workspace_tenant_user (tenant_id, user_id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
 
