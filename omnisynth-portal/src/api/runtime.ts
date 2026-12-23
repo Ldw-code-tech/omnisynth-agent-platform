@@ -25,19 +25,23 @@ let available: boolean | undefined
  * 探测后端是否可用。
  * - mock：直接返回 false；
  * - server：不探测，直接调用（失败由调用方提示）；
- * - auto：首次探测 /v1/auth/health，带 1.5 秒超时，结果缓存。
+ * - auto：探测 /v1/auth/health，带 3 秒超时。
+ *
+ * <p>只缓存「可用」结果：探测失败往往是页面刚打开时的瞬时抖动（首次建立连接、
+ * 代理预热），若把 false 永久缓存，会让后续所有试运行都退回本地模拟。
+ * 因此失败不落缓存，下次调用会重新探测。</p>
  */
 export async function runtimeAvailable(force = false): Promise<boolean> {
   if (MODE === 'mock') return false
   if (MODE === 'server') return true
-  if (!force && available !== undefined) return available
+  if (!force && available === true) return true
   try {
-    await request('/v1/auth/health', {}, 1500)
+    await request('/v1/auth/health', {}, 3000)
     available = true
   } catch {
-    available = false
+    available = undefined
   }
-  return available
+  return available === true
 }
 
 export const runtime = {

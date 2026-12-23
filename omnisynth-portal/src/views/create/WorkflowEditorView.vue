@@ -1000,15 +1000,18 @@ async function runTrial() {
   appendLog('info', `开始试运行「${wf.value?.name ?? ''}」`)
   running.value = true
 
-  if (backendReady.value === null) backendReady.value = await runtimeAvailable()
+  // 每次试运行都重新探测：页面加载时的探测失败不应让后续运行一直退回本地模拟
+  backendReady.value = await runtimeAvailable(true)
   if (backendReady.value) {
     try {
       await runOnBackend()
       return
     } catch (error) {
       appendLog('error', `运行引擎启动失败：${(error as Error).message}，已回退本地模拟`)
-      Message.warning('后端运行引擎不可用，本次使用本地模拟')
+      Message.warning(`后端运行引擎启动失败：${(error as Error).message}，本次使用本地模拟`)
     }
+  } else {
+    appendLog('warn', '未探测到后端运行引擎，本次使用本地模拟')
   }
   await runSimulated()
 }
