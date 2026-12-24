@@ -283,9 +283,63 @@ public class McpRepoFetcher {
         return null;
     }
 
+    /** 目录下探深度上限：SKILL.md 通常位于 1~4 层，再深多数是源码目录 */
+    private static final int MAX_DIR_DEPTH = 4;
+
+    /**
+     * 用 GitHub Contents API 逐层下探，只收集 SKILL.md 路径。
+     *
+     * <p>相比递归树接口（大仓库 120 秒），单层请求约 1 秒；
+     * 目录数受 {@link #MAX_DIR_DEPTH} 与请求上限约束，不会无限展开。</p>
+     */
+    private List<String> listGithubPathsByContents(String owner, String repo, String branch)
+            throws IOException, InterruptedException {
+        List<String> found = new ArrayList<>();
+        // 待遍历目录队列，元素为 [路径, 深度]
+        java.util.Deque<String[]> queue = new java.util.ArrayDeque<>();
+        queue.add(new String[]{"", "0"});
+        int requests = 0;
+        while (!queue.isEmpty() && requests < 60 && found.size() < MAX_SKILL_FILES) {
+            String[] head = queue.poll();
+            String dir = head[0];
+            int depth = Integer.parseInt(head[1]);
+            String api = dir.isEmpty()
+                    ? "https://api.github.com/repos/" + owner + "/" + repo + "/contents/"
+                    : "https://api.github.com/repos/" + owner + "/" + repo + "/contents/"
+                            + dir + "?ref=" + branch;
+            requests++;
+            JsonNode items;
+            try {
+                items = getJson(api);
+            } catch (IOException e) {
+                log.debug("目录读取失败，跳过：{} {}", dir, e.getMessage());
+                continue;
+            }
+            if (!items.isArray()) {
+                continue;
+            }
+            for (JsonNode item : items) {
+                String type = item.path("type").asText();
+                String path = item.path("path").asText();
+                if ("file".equals(type) && path.toLowerCase(Locale.ROOT).endsWith("skill.md")) {
+                    found.add(path);
+                } else if ("dir".equals(type) && depth < MAX_DIR_DEPTH) {
+                    queue.add(new String[]{path, String.valueOf(depth + 1)});
+                }
+            }
+        }
+        return found;
+    }
+
     /** 列仓库全部文件路径（不含目录） */
     private List<String> listRepoPaths(String repoType, String owner, String repo, String effectiveBranch)
             throws IOException, InterruptedException {
+        // GitHub 的递归树接口在数千文件的仓库上实测需 120 秒（响应 2.6MB），
+        // 而 Contents API 单层只需约 1 秒。技能只分布在少数目录，
+        // 因此按目录逐层下探、命中深度上限即停，避免拉整棵树。
+        if ("github".equals(repoType)) {
+            return listGithubPathsByContents(owner, repo, effectiveBranch);
+        }
         List<String> paths = new ArrayList<>();
         switch (repoType) {
             case "github" -> {
@@ -340,6 +394,25 @@ public class McpRepoFetcher {
     /** 读取单个原始文件 */
     private String readRawFile(String repoType, String owner, String repo, String branch, String path)
             throws IOException, InterruptedException {
+        // GitHub 的 raw.githubusercontent.com 在本网络环境下实测常超时（>60s），
+        // 改走 api.github.com 的 contents 接口，响应快且与仓库元信息同源
+        if ("github".equals(repoType)) {
+            String api = "https://api.github.com/repos/" + owner + "/" + repo + "/contents/"
+                    + path + "?ref=" + branch;
+            try {
+                JsonNode node = getJson(api);
+                String encoded = node.path("content").asText("");
+                if (!encoded.isBlank()) {
+                    String cleaned = encoded.replaceAll("\\s", "");
+                    return new String(java.util.Base64.getDecoder().decode(cleaned),
+                            StandardCharsets.UTF_8);
+                }
+            } catch (BizException | IllegalArgumentException e) {
+                // 单文件读取失败返回 null，由调用方记入失败清单，不中断整批扫描
+                log.debug("contents 读取失败：{} {}", path, e.getMessage());
+                return null;
+            }
+        }
         String rawUrl = switch (repoType) {
             case "github" -> "https://raw.githubusercontent.com/" + owner + "/" + repo
                     + "/" + branch + "/" + path;
