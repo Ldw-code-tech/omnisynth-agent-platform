@@ -3,6 +3,9 @@
     <div class="page-head">
       <div>
         <h1>工具导入</h1>
+        <div class="small muted mt6">
+          从公开仓库识别可调用的 MCP 工具：粘贴地址 → 大模型解析候选工具 → 勾选确认 → 自动注册服务并登记工具
+        </div>
       </div>
       <div class="acts">
         <a-button @click="router.push('/developer')">
