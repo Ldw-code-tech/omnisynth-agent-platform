@@ -217,15 +217,30 @@ public class McpRepoFetcher {
                     .toList();
             List<McpImportDtos.RepoFile> files = new ArrayList<>();
             List<String> failed = new ArrayList<>();
-            for (String p : skillPaths) {
-                String raw = readRawFileWithRetry(repoType, owner, repo, effectiveBranch, p);
-                if (raw != null && !raw.isBlank()) {
-                    String content = raw.length() > MAX_SKILL_CHARS
-                            ? raw.substring(0, MAX_SKILL_CHARS) : raw;
-                    files.add(new McpImportDtos.RepoFile(p, content));
-                } else {
-                    failed.add(p);
+            // 并行抓取：技能文件之间互不依赖，串行请求会让大仓库的扫描拖到两分钟以上
+            String finalBranch = effectiveBranch;
+            java.util.concurrent.ExecutorService executor =
+                    java.util.concurrent.Executors.newFixedThreadPool(
+                            Math.min(6, Math.max(1, skillPaths.size())));
+            try {
+                List<java.util.concurrent.Future<String[]>> futures = new ArrayList<>();
+                for (String p : skillPaths) {
+                    futures.add(executor.submit(() -> new String[]{
+                            p, readRawFileWithRetry(repoType, owner, repo, finalBranch, p)}));
                 }
+                for (var future : futures) {
+                    String[] pair = future.get();
+                    String raw = pair[1];
+                    if (raw != null && !raw.isBlank()) {
+                        String content = raw.length() > MAX_SKILL_CHARS
+                                ? raw.substring(0, MAX_SKILL_CHARS) : raw;
+                        files.add(new McpImportDtos.RepoFile(pair[0], content));
+                    } else {
+                        failed.add(pair[0]);
+                    }
+                }
+            } finally {
+                executor.shutdownNow();
             }
             if (!failed.isEmpty()) {
                 log.warn("以下 SKILL.md 抓取失败：{}", failed);

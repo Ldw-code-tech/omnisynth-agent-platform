@@ -34,7 +34,7 @@
       </div>
       <div class="notice mt8">
         <icon-info-circle />
-        技能是自带完整说明的 Markdown 文件，无需大模型推断，扫描通常几秒完成。
+        技能是自带完整说明的 Markdown 文件，无需大模型推断，因此比工具导入快得多。
         与「工具导入」的区别：这里导入的是 SKILL.md 技能描述，不是可调用的 MCP 工具。
       </div>
     </div>
@@ -115,7 +115,7 @@
       <div class="progress-box">
         <a-spin size="32" />
         <div class="progress-step">{{ scanStep }}</div>
-        <div class="small muted">扫描只抓取 SKILL.md 原文，不做模型推断，通常几秒到十几秒完成</div>
+        <div class="small muted">扫描只抓取 SKILL.md 原文，不做模型推断；大仓库通常需要 20~60 秒</div>
       </div>
     </a-modal>
   </div>
@@ -170,17 +170,18 @@ let scanTimer: ReturnType<typeof setInterval> | null = null
 const SCAN_STEPS = [
   '正在读取仓库文件列表…',
   '正在筛选 SKILL.md 文件…',
-  '正在抓取技能原文…',
+  '正在并行抓取技能原文…',
   '即将完成，正在整理结果…',
 ]
 
 function startScanProgress() {
   let index = 0
   scanStep.value = SCAN_STEPS[0]
+  // 大仓库（数千文件）扫描约 20~60 秒，按阶段推进提示让等待可见
   scanTimer = setInterval(() => {
     index = Math.min(index + 1, SCAN_STEPS.length - 1)
     scanStep.value = SCAN_STEPS[index]
-  }, 2500)
+  }, 5000)
 }
 
 function stopScanProgress() {
