@@ -341,7 +341,7 @@ public class ModelRouterService {
         int topK = request.topK() == null
                 ? properties.getKnowledge().getDefaultTopK() : request.topK();
         return chatMessages(request.model(), system, null, prompt, request.knowledgeBaseIds(), topK,
-                GenerationParams.of(request.temperature(), request.topP(), null, request.frequencyPenalty()));
+                GenerationParams.of(request.temperature(), request.topP(), request.frequencyPenalty()));
     }
 
     /**
@@ -355,7 +355,7 @@ public class ModelRouterService {
      */
     public ModelDtos.ChatResult chat(String modelRef, String systemPrompt, String prompt,
                                      List<String> kbIds, int topK, Double temperature) {
-        return chatMessages(modelRef, systemPrompt, null, prompt, kbIds, topK, temperature, null);
+        return chatMessages(modelRef, systemPrompt, null, prompt, kbIds, topK, temperature);
     }
 
     /** 单轮聊天入口（可指定完整生成参数） */
@@ -377,7 +377,7 @@ public class ModelRouterService {
                                              List<String> kbIds, int topK,
                                              Double temperature) {
         return chatMessages(modelRef, systemPrompt, userMessages, prompt, kbIds, topK,
-                GenerationParams.of(temperature, null, null, null));
+                GenerationParams.of(temperature, null, null));
     }
 
     /**
@@ -468,7 +468,7 @@ public class ModelRouterService {
                                                    Double temperature,
                                                    LiteLlmClient.StreamHandler handler) {
         return streamChatMessages(modelRef, systemPrompt, userMessages, prompt, kbIds, topK,
-                GenerationParams.of(temperature, null, null, null), handler);
+                GenerationParams.of(temperature, null, null), handler);
     }
 
     /** 多模态流式聊天入口（可指定完整生成参数） */

@@ -366,7 +366,7 @@ public class DispatchAgentRuntime {
 
         for (int round = 0; round < MAX_ROUNDS; round++) {
             ModelDtos.ChatResult result = modelRouterService.chatMessages(
-                    config.modelId(), systemPrompt, messages, brief, config.knowledgeIds(), 5, null, null);
+                    config.modelId(), systemPrompt, messages, brief, config.knowledgeIds(), 5, null);
             String content = result == null || result.content() == null ? "" : result.content();
             totalTokens += result == null || result.usage() == null ? 0 : result.usage().totalTokens();
             accumulated.append(content).append('\n');

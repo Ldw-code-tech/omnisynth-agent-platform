@@ -94,7 +94,7 @@ public class LiteLlmClient {
     /** 发起一次聊天调用（只调温度，输出长度交给模型） */
     public LlmCompletion chat(LlmModelEntity model, List<ModelDtos.ChatMessage> messages,
                               Double temperature) {
-        return chat(model, messages, GenerationParams.of(temperature, null, null, null));
+        return chat(model, messages, GenerationParams.of(temperature, null, null));
     }
 
     /**
@@ -125,7 +125,7 @@ public class LiteLlmClient {
      */
     public LlmCompletion stream(LlmModelEntity model, List<ModelDtos.ChatMessage> messages,
                                 Double temperature, StreamHandler handler) {
-        return stream(model, messages, GenerationParams.of(temperature, null, null, null), handler);
+        return stream(model, messages, GenerationParams.of(temperature, null, null), handler);
     }
 
     /**

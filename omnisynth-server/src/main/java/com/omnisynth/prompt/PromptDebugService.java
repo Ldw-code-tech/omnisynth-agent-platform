@@ -105,7 +105,7 @@ public class PromptDebugService {
                 long start = System.currentTimeMillis();
                 try {
                     ModelDtos.ChatResult chat = modelRouterService.chatMessages(modelRef, systemPrompt, null,
-                            rendered.text() + "\n\n" + question, null, 0, null, null);
+                            rendered.text() + "\n\n" + question, null, 0, null);
                     long cost = System.currentTimeMillis() - start;
                     Map<String, Object> ok = cell(template.getName(), chat.modelName(), chat.content(), true, cost);
                     ok.put("templateId", template.getId());

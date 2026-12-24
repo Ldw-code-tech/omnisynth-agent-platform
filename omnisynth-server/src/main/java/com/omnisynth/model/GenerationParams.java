@@ -16,6 +16,11 @@ public record GenerationParams(Double temperature, Double topP, Integer maxToken
     /** 全部走默认值 */
     public static final GenerationParams DEFAULTS = new GenerationParams(null, null, null, null);
 
+    /** 只指定采样参数（温度 / Top P / 频率惩罚），输出长度交给模型 */
+    public static GenerationParams of(Double temperature, Double topP, Double frequencyPenalty) {
+        return new GenerationParams(temperature, topP, null, frequencyPenalty);
+    }
+
     /** 把非空参数写入 OpenAI 兼容的请求体；未指定的项不出现，由上游取默认值 */
     public void applyTo(java.util.Map<String, Object> body, double defaultTemperature) {
         body.put("temperature", temperature == null ? defaultTemperature : temperature);
