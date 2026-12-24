@@ -277,18 +277,23 @@ public class McpImportService {
             throw BizException.badRequest("SKILL.md 内容为空");
         }
         String normalized = content.replace("\r\n", "\n").replace('\r', '\n');
-        // 解析 frontmatter 块
+        // 解析 frontmatter 块：拼接时必须补回结束标记 ---
         if (normalized.startsWith("---\n")) {
             int end = normalized.indexOf("\n---", 4);
             if (end > 0) {
                 String front = normalized.substring(4, end);
                 String rest = normalized.substring(end + 4);
-                return "---\n" + fillSkillFrontmatter(front) + rest;
+                return "---\n" + fillSkillFrontmatter(front) + "---\n" + stripLeadingNewline(rest);
             }
         }
         // 没有 frontmatter：按平台格式补一段最小可用的
         String name = deriveSkillName(normalized);
-        return "---\n" + fillSkillFrontmatter("name: " + name) + "\n" + normalized;
+        return "---\n" + fillSkillFrontmatter("name: " + name) + "---\n\n" + normalized;
+    }
+
+    /** 去掉正文起始的换行，避免 frontmatter 与正文之间出现多余空行 */
+    private String stripLeadingNewline(String text) {
+        return text.startsWith("\n") ? text.substring(1) : text;
     }
 
     /** 补齐 alias 与 runtime：已有则原样保留 */
