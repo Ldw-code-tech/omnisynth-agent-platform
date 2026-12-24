@@ -190,6 +190,9 @@
           </a-table-column>
         </template>
       </a-table>
+      <div v-if="jobs.some((j) => j.status === '服务已删除')" class="small muted mt8">
+        「服务已删除」表示该任务曾导入成功，但对应 MCP 服务已被删除。点「详情」可复用原解析结果重新导入。
+      </div>
     </div>
 
     <!-- 任务详情抽屉：展示单个导入任务的解析结果与候选工具清单 -->
@@ -390,10 +393,11 @@ function repoTypeLabel(type: string): string {
   return map[type] || type
 }
 
-/** 任务状态配色：成功绿 / 失败红 / 进行中橙 */
+/** 任务状态配色：成功绿 / 失败红 / 服务已删除灰 / 进行中橙 */
 function jobStatusClass(status: string): string {
   if (status === '已导入' || status === '解析成功') return 'success'
   if (status === '解析失败' || status === '导入失败') return 'danger'
+  if (status === '服务已删除') return ''
   return 'warning'
 }
 

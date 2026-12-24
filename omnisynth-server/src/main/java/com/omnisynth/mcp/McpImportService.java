@@ -363,8 +363,10 @@ public class McpImportService {
     @Transactional
     public McpImportDtos.ConfirmResult confirm(McpImportDtos.ConfirmRequest request) {
         McpImportJobEntity job = require(request == null ? null : request.jobId());
-        if (!"解析成功".equals(job.getStatus())) {
-            throw BizException.conflict("该任务状态为「" + job.getStatus() + "」，仅解析成功的任务可确认导入");
+        // 服务已删除的任务允许重新导入，否则用户只能重新解析一遍仓库
+        String status = effectiveStatus(job);
+        if (!"解析成功".equals(status) && !"服务已删除".equals(status)) {
+            throw BizException.conflict("该任务状态为「" + status + "」，仅解析成功或服务已删除的任务可确认导入");
         }
         if (request.tools() == null || request.tools().isEmpty()) {
             throw BizException.badRequest("请至少选择一个要导入的工具");
@@ -441,13 +443,35 @@ public class McpImportService {
                 .filter(job -> tenantScope.canAccess(job.getTenantId()))
                 .map(job -> new McpImportDtos.JobView(
                         job.getId(), job.getRepoUrl(), job.getRepoType(), job.getRepo(),
-                        job.getBranch(), job.getStatus(), job.getParseMode(), job.getSummary(),
+                        job.getBranch(), effectiveStatus(job), job.getParseMode(), job.getSummary(),
                         job.getFilesAnalyzed(),
                         job.getResultJson() == null || job.getResultJson().isBlank()
                                 ? job.getImportedToolCount() : readToolCount(job.getResultJson()),
                         job.getImportedServiceId(), job.getOwnerActor(), job.getError(),
                         job.getUpdatedAt() == null ? "" : job.getUpdatedAt().format(TIME_FMT)))
                 .toList();
+    }
+
+    /**
+     * 任务真实状态：标记为「已导入」但服务已被删除时返回「服务已删除」。
+     *
+     * <p>否则历史页会显示「已导入」，用户去服务清单却找不到对应服务，
+     * 容易误判为导入未同步。</p>
+     */
+    private String effectiveStatus(McpImportJobEntity job) {
+        if (!"已导入".equals(job.getStatus())) {
+            return job.getStatus();
+        }
+        String serviceId = job.getImportedServiceId();
+        if (serviceId == null || serviceId.isBlank()) {
+            return "服务已删除";
+        }
+        try {
+            gatewayService.detail(serviceId);
+            return job.getStatus();
+        } catch (RuntimeException e) {
+            return "服务已删除";
+        }
     }
 
     /** 任务详情（确认页刷新候选清单用） */
