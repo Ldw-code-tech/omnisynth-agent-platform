@@ -145,7 +145,7 @@ public class PlannerService {
                 effectiveModel,
                 systemPrompt(stepLimit, kbs, taskStore.outputFormat(task), agent, mcpTools),
                 userPrompt(goalInjected.augmented(), taskStore.outputFormat(task)),
-                List.of(), 0, 0.2, 8000);
+                List.of(), 0, 0.2, 32000);
 
         // Token 计量：规划消耗同样计入任务预算（T-M2-07 口径：任务全链路的模型消耗都算）
         long tokens = result.usage() == null ? 0 : result.usage().totalTokens();

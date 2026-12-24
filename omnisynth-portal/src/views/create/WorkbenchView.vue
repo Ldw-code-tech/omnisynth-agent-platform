@@ -188,7 +188,7 @@
                 </div>
                 <div class="param-row">
                   <span>最大 Token</span>
-                  <a-input-number v-model="params.maxTokens" :min="256" :max="32768" :step="256" class="flex1" />
+                  <a-input-number v-model="params.maxTokens" :min="256" :step="256" class="flex1" />
                 </div>
                 <div class="param-row">
                   <span>频率惩罚</span>

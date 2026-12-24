@@ -2,7 +2,6 @@ package com.omnisynth.chat;
 
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
-import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -84,7 +83,7 @@ public final class ChatDtos {
             List<String> knowledgeBaseIds,
             @DecimalMin("0.0") @DecimalMax("2.0") Double temperature,
             @DecimalMin("0.0") @DecimalMax("1.0") Double topP,
-            @Min(1) @Max(32768) Integer maxTokens,
+            @Min(1) Integer maxTokens,
             @DecimalMin("-2.0") @DecimalMax("2.0") Double frequencyPenalty
     ) {
         /** 兼容旧调用：只带会话基本信息，生成参数走平台默认 */

@@ -765,9 +765,12 @@ public class TaskExecutor {
     /**
      * 模型步骤输出预算梯度：推理模型的思考链同样计入 max_tokens，
      * 单次固定预算在长输入步骤下会被思考链吃光、正文被截断为空，
-     * 因此正文为空时逐级放大预算重试，直到产出正文或达到上限。
+     * 因此正文为空时逐级放大预算重试。
+     *
+     * <p>平台不再对输出长度设固定上限，梯度只用于「先省后用」地试探，
+     * 最后一档之后继续按倍数放大，直到产出正文。</p>
      */
-    private static final int[] MODEL_STEP_MAX_TOKENS = {8000, 16000, 32000};
+    private static final int[] MODEL_STEP_MAX_TOKENS = {8000, 16000, 32000, 64000, 128000};
 
     /** 模型生成步骤：占位符替换后调用模型路由，Token 计入任务预算 */
     private ToolResult runModel(MutableContext ctx, TaskPlan.PlanStep step, Map<String, String> outputs) {

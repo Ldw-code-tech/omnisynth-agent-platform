@@ -40,10 +40,13 @@ public class LiteLlmClient {
 
     private static final Logger log = LoggerFactory.getLogger(LiteLlmClient.class);
 
-    /** 自动放大输出预算的触发阈值：小于该预算的调用若正文为空，会自动放大预算重试一次 */
-    private static final int AUTO_RETRY_THRESHOLD = 8000;
-    /** 自动放大输出预算的上限（与任务模型步骤的最大档位保持一致） */
-    private static final int MAX_OUTPUT_TOKENS = 32768;
+    /**
+     * 输出预算的兜底上限：仅在模型侧完全没有给出上限时使用。
+     *
+     * <p>平台不再对输出长度设业务上限——是否够长由模型自身的上下文窗口决定。
+     * 这里留一个极大值只是为了避免「预算递增」逻辑无限循环。</p>
+     */
+    private static final int UNBOUNDED_OUTPUT_TOKENS = Integer.MAX_VALUE;
 
     private final OmniProperties properties;
     private final ObjectMapper objectMapper;
@@ -151,14 +154,12 @@ public class LiteLlmClient {
         if (!hasCustomEndpoint(model) && isMock()) {
             return mockStream(model, messages, handler);
         }
-        // maxTokens 为空时要保留「由调用方决定是否自动放大」的语义，故单独取出可空值
-        Integer declared = actual.maxTokens();
-        int budget = declared == null ? properties.getLlm().getMaxTokens() : declared;
+        int budget = actual.maxTokens() == null
+                ? properties.getLlm().getMaxTokens() : actual.maxTokens();
         LlmCompletion first = streamOnce(model, messages, actual, budget, handler);
-        // 默认预算调用（maxTokens 为空）或小预算调用才自动放大；调用方显式给了大预算（如任务模型步骤
-        // 的 8000/16000/32000 分档重试）时由其自行控制重试，避免重复调用
-        boolean autoRetry = declared == null || budget < AUTO_RETRY_THRESHOLD;
-        if (!first.content().isBlank() || !autoRetry || budget >= MAX_OUTPUT_TOKENS) {
+        // 正文为空通常意味着思考链把预算吃光了：无论调用方给的是哪个档位，
+        // 都放大预算重试，不再按「小预算才允许放大」设门槛
+        if (!first.content().isBlank()) {
             return first;
         }
         // 推理模型的思考链同样计入 max_tokens：预算过小时思考会把额度吃光（finish_reason=length），
@@ -447,8 +448,8 @@ public class LiteLlmClient {
         int budget = params.maxTokens() == null
                 ? properties.getLlm().getMaxTokens() : params.maxTokens();
         LlmCompletion first = liveCompletionOnce(model, messages, params, budget);
-        boolean autoRetry = params.maxTokens() == null || budget < AUTO_RETRY_THRESHOLD;
-        if (!first.content().isBlank() || !autoRetry || budget >= MAX_OUTPUT_TOKENS) {
+        // 与流式同口径：正文为空即放大预算重试，不再限制「仅小预算可放大」
+        if (!first.content().isBlank()) {
             return first;
         }
         // 与流式同口径：推理模型思考链耗尽小预算时正文为空，放大预算重试一次
@@ -468,9 +469,15 @@ public class LiteLlmClient {
                 first.latencyMs() + retry.latencyMs());
     }
 
-    /** 放大输出预算：至少 8192，按 4 倍放大，不超过上限 */
+    /**
+     * 放大输出预算：至少 8192，按 4 倍放大。
+     *
+     * <p>平台不再按固定上限截断——输出能有多长由模型自身上下文窗口决定，
+     * 这里只需防住 int 溢出。</p>
+     */
     private int amplifiedBudget(int budget) {
-        return Math.min(Math.max(budget * 4, 8192), MAX_OUTPUT_TOKENS);
+        long amplified = Math.max((long) budget * 4, 8192L);
+        return (int) Math.min(amplified, UNBOUNDED_OUTPUT_TOKENS);
     }
 
     /** 单轮非流式调用：真正发起 HTTP 请求并解析整包响应 */

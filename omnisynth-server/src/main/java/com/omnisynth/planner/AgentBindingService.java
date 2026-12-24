@@ -199,7 +199,7 @@ public class AgentBindingService {
         try {
             // 推理模型的思考链同样计入 max_tokens：预算过小会只返回思考、正文为空，
             // 因此先给小预算（响应快），正文为空或解析失败时放大预算再试
-            int[] budgets = {2000, 8000};
+            int[] budgets = {2000, 8000, 32000, 128000};
             for (int maxTokens : budgets) {
                 ModelDtos.ChatResult result = modelRouterService.chat(
                         null, system, goal, List.of(), 0, 0.2, maxTokens);

@@ -82,7 +82,7 @@ public class AtomRuntime {
                 hits = knowledgeService.retrieveForRuntime(kbIds, question, topK);
                 ModelDtos.ChatResult result = modelRouterService.chat(
                         stringOf(args.get("modelRef")), qaSystemPrompt(), question, kbIds, topK,
-                        doubleOf(args.get("temperature"), 0.2), intOf(args.get("maxTokens"), 1024));
+                        doubleOf(args.get("temperature"), 0.2), intOf(args.get("maxTokens"), 8192));
                 modelRef = result.modelId();
                 output = new LinkedHashMap<>();
                 output.put("answer", result.content());
@@ -93,7 +93,7 @@ public class AtomRuntime {
                 String prompt = requireText(args, "prompt", "提示词不能为空");
                 ModelDtos.ChatResult result = modelRouterService.chat(
                         stringOf(args.get("modelRef")), genSystemPrompt(args), prompt, null, 0,
-                        doubleOf(args.get("temperature"), 0.6), intOf(args.get("maxTokens"), 1024));
+                        doubleOf(args.get("temperature"), 0.6), intOf(args.get("maxTokens"), 8192));
                 modelRef = result.modelId();
                 output = new LinkedHashMap<>();
                 output.put("content", result.content());
@@ -103,7 +103,7 @@ public class AtomRuntime {
                 String content = requireText(args, "content", "待审核内容不能为空");
                 ModelDtos.ChatResult result = modelRouterService.chat(
                         stringOf(args.get("modelRef")), reviewSystemPrompt(), content, null, 0,
-                        0.0, intOf(args.get("maxTokens"), 800));
+                        0.0, intOf(args.get("maxTokens"), 8192));
                 modelRef = result.modelId();
                 output = new LinkedHashMap<>();
                 output.put("verdict", parseVerdict(result.content()));
@@ -117,7 +117,7 @@ public class AtomRuntime {
                         + "\n分析要求：" + question;
                 ModelDtos.ChatResult result = modelRouterService.chat(
                         stringOf(args.get("modelRef")), analysisSystemPrompt(), prompt, null, 0,
-                        doubleOf(args.get("temperature"), 0.3), intOf(args.get("maxTokens"), 1024));
+                        doubleOf(args.get("temperature"), 0.3), intOf(args.get("maxTokens"), 8192));
                 modelRef = result.modelId();
                 output = new LinkedHashMap<>();
                 output.put("summary", result.content());

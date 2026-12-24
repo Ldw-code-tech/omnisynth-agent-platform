@@ -2,7 +2,6 @@ package com.omnisynth.agent;
 
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
-import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -115,7 +114,7 @@ public final class AgentDtos {
             /** 生成参数：null 表示本次不修改 */
             @DecimalMin("0.0") @DecimalMax("2.0") Double temperature,
             @DecimalMin("0.0") @DecimalMax("1.0") Double topP,
-            @Min(1) @Max(32768) Integer maxTokens,
+            @Min(1) Integer maxTokens,
             @DecimalMin("-2.0") @DecimalMax("2.0") Double frequencyPenalty
     ) {
     }
