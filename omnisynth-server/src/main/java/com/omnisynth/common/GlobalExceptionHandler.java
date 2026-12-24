@@ -40,6 +40,17 @@ public class GlobalExceptionHandler {
         return ResponseEntity.badRequest().body(ApiResult.fail(400, message));
     }
 
+    /**
+     * 请求体不可读：空 body、非法 JSON、类型不匹配等。
+     * 这类错误属于客户端问题，应返回 400 而非落入兜底 500。
+     */
+    @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiResult<Void>> handleUnreadable(
+            org.springframework.http.converter.HttpMessageNotReadableException e) {
+        log.warn("请求体不可读：{}", e.getMessage());
+        return ResponseEntity.badRequest().body(ApiResult.fail(400, "请求体缺失或不是合法 JSON"));
+    }
+
     /** 兜底异常：记录日志并返回 500，避免堆栈外泄 */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResult<Void>> handleUnknown(Exception e, HttpServletRequest request) {
