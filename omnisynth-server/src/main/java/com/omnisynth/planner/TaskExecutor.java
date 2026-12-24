@@ -770,13 +770,18 @@ public class TaskExecutor {
                 + "请精简思考过程，直接输出这一步的成果，不要输出与任务无关的解释。";
         String lastModel = step.modelRef();
         String lastError = null;
+        // 失败分支留 trace 时也要有 token 计量，故在 try 外声明
+        long promptTokens = 0;
+        long completionTokens = 0;
         try {
             // 平台不设输出长度上限：请求里不带 max_tokens，能输出多长由模型自身上下文窗口决定
             ModelDtos.ChatResult result = modelRouterService.chat(
                     step.modelRef(), system, rendered, step.knowledgeIdsOrEmpty(), 5, 0.3);
             long used = result.usage() == null ? 0 : result.usage().totalTokens();
-            long promptTokens = result.usage() == null ? 0 : result.usage().promptTokens();
-            long completionTokens = result.usage() == null ? 0 : result.usage().completionTokens();
+            if (result.usage() != null) {
+                promptTokens = result.usage().promptTokens();
+                completionTokens = result.usage().completionTokens();
+            }
             if (result.modelName() != null && !result.modelName().isBlank()) {
                 lastModel = result.modelName();
             }

@@ -40,13 +40,6 @@ public class LiteLlmClient {
 
     private static final Logger log = LoggerFactory.getLogger(LiteLlmClient.class);
 
-    /**
-     * 输出预算的兜底上限：仅在模型侧完全没有给出上限时使用。
-     *
-     * <p>平台不再对输出长度设业务上限——是否够长由模型自身的上下文窗口决定。
-     * 这里留一个极大值只是为了避免「预算递增」逻辑无限循环。</p>
-     */
-    private static final int UNBOUNDED_OUTPUT_TOKENS = Integer.MAX_VALUE;
 
     private final OmniProperties properties;
     private final ObjectMapper objectMapper;
