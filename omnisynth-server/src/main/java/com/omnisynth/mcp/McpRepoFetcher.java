@@ -345,7 +345,6 @@ public class McpRepoFetcher {
         log.info("常见目录与搜索均未命中，回退逐层遍历：{}/{}", owner, repo);
         return walkGithubDirs(owner, repo, branch);
     }
-
     /** 常见的技能目录候选：覆盖 Claude / Agent Skills / Cursor 等主流布局 */
     private static final List<String> COMMON_SKILL_DIRS = List.of(
             ".agents/skills", "skills", ".claude/skills", ".cursor/skills",
@@ -360,6 +359,10 @@ public class McpRepoFetcher {
     private List<String> probeCommonSkillDirs(String owner, String repo, String branch)
             throws InterruptedException {
         List<String> found = java.util.Collections.synchronizedList(new ArrayList<>());
+        // 记录是否命中限流：限流时不能把「读不到目录」当成「仓库没有技能」，
+        // 否则用户会看到误导性的「未找到 SKILL.md」
+        java.util.concurrent.atomic.AtomicReference<BizException> rateLimited =
+                new java.util.concurrent.atomic.AtomicReference<>();
         java.util.concurrent.ExecutorService pool =
                 java.util.concurrent.Executors.newFixedThreadPool(COMMON_SKILL_DIRS.size());
         try {
@@ -368,9 +371,13 @@ public class McpRepoFetcher {
                 tasks.add(pool.submit(() -> {
                     try {
                         collectSkillMdUnder(owner, repo, branch, dir, 1, found);
-                    } catch (Exception e) {
-                        // 目录不存在或读取失败都视为未命中，不中断其它候选
+                    } catch (BizException e) {
+                        if (e.getMessage() != null && e.getMessage().contains("限流")) {
+                            rateLimited.compareAndSet(null, e);
+                        }
                         log.debug("探测目录失败：{} {}", dir, e.getMessage());
+                    } catch (Exception e) {
+                        log.debug("探测目录异常：{} {}", dir, e.getMessage());
                     }
                 }));
             }
@@ -378,12 +385,15 @@ public class McpRepoFetcher {
                 try {
                     task.get();
                 } catch (java.util.concurrent.ExecutionException e) {
-                    // 单个候选目录探测失败不影响其余目录的结果
                     log.debug("目录探测任务异常：{}", e.getMessage());
                 }
             }
         } finally {
             pool.shutdownNow();
+        }
+        // 一个技能都没找到又撞上限流时，直接把限流原因抛给用户
+        if (found.isEmpty() && rateLimited.get() != null) {
+            throw rateLimited.get();
         }
         return new ArrayList<>(found);
     }
