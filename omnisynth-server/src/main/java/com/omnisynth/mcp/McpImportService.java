@@ -52,6 +52,8 @@ public class McpImportService {
     private final ObjectMapper objectMapper;
     /** 技能入库复用组件目录服务，避免另起一套技能创建逻辑 */
     private final com.omnisynth.catalog.CatalogService catalogService;
+    /** 判服务是否已删除：只用仓库查询，避免事务标记污染 */
+    private final McpServiceRepository serviceRepository;
 
     public McpImportService(McpImportJobRepository jobRepository,
                             McpRepoFetcher repoFetcher,
@@ -61,7 +63,8 @@ public class McpImportService {
                             AuditService auditService,
                             TenantScope tenantScope,
                             ObjectMapper objectMapper,
-                            com.omnisynth.catalog.CatalogService catalogService) {
+                            com.omnisynth.catalog.CatalogService catalogService,
+                            McpServiceRepository serviceRepository) {
         this.jobRepository = jobRepository;
         this.repoFetcher = repoFetcher;
         this.gatewayService = gatewayService;
@@ -71,6 +74,7 @@ public class McpImportService {
         this.tenantScope = tenantScope;
         this.objectMapper = objectMapper;
         this.catalogService = catalogService;
+        this.serviceRepository = serviceRepository;
     }
 
     /* ============================================================
@@ -457,21 +461,20 @@ public class McpImportService {
      *
      * <p>否则历史页会显示「已导入」，用户去服务清单却找不到对应服务，
      * 容易误判为导入未同步。</p>
+     *
+     * <p>这里只用仓库判存在，不能调 {@code gatewayService.detail}：
+     * 它抛出的 BizException 会把外层事务标记为 rollback-only，
+     * 即便这里捕获也会导致提交时抛 UnexpectedRollbackException。</p>
      */
     private String effectiveStatus(McpImportJobEntity job) {
         if (!"已导入".equals(job.getStatus())) {
             return job.getStatus();
         }
         String serviceId = job.getImportedServiceId();
-        if (serviceId == null || serviceId.isBlank()) {
+        if (serviceId == null || serviceId.isBlank() || serviceRepository.findById(serviceId).isEmpty()) {
             return "服务已删除";
         }
-        try {
-            gatewayService.detail(serviceId);
-            return job.getStatus();
-        } catch (RuntimeException e) {
-            return "服务已删除";
-        }
+        return job.getStatus();
     }
 
     /** 任务详情（确认页刷新候选清单用） */
