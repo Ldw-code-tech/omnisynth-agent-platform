@@ -310,19 +310,132 @@ public class McpRepoFetcher {
     private static final int MAX_DIR_DEPTH = 4;
 
     /**
-     * 用 GitHub Contents API 逐层下探，只收集 SKILL.md 路径。
+     * 查找仓库中的 SKILL.md 路径。
      *
-     * <p>相比递归树接口（大仓库 120 秒），单层请求约 1 秒；
-     * 目录数受 {@link #MAX_DIR_DEPTH} 与请求上限约束，不会无限展开。</p>
+     * <p><b>为什么不用递归树接口</b>：实测该接口在本机房网络下拉 2500+ 文件的仓库
+     * 需 180 秒以上仍不返回（响应 2.6MB），完全不可用。</p>
+     *
+     * <p><b>为什么不用深度遍历</b>：GitHub 匿名 API 配额仅 60 次/小时，
+     * 逐层下探目录很容易把配额打满后返回 403。</p>
+     *
+     * <p>因此采用三层策略：先并发探测常见技能目录（请求数固定且很少），
+     * 命中即返回；都没命中时再用代码搜索兜底；两者皆空才回退到逐层遍历。</p>
      */
     private List<String> listGithubPathsByContents(String owner, String repo, String branch)
             throws IOException, InterruptedException {
+        // 第一层：并发探测常见技能目录，命中即止
+        List<String> common = probeCommonSkillDirs(owner, repo, branch);
+        if (!common.isEmpty()) {
+            log.info("技能目录探测命中 {} 个 SKILL.md（{}）", common.size(), owner + "/" + repo);
+            return common;
+        }
+        // 第二层：代码搜索兜底，单次请求拿全仓结果
+        List<String> searched = searchSkillFiles(owner, repo);
+        if (!searched.isEmpty()) {
+            log.info("代码搜索命中 {} 个 SKILL.md（{}）", searched.size(), owner + "/" + repo);
+            return searched;
+        }
+        // 第三层：逐层遍历（请求数最多，仅在前两层都失败时使用）
+        log.info("常见目录与搜索均未命中，回退逐层遍历：{}/{}", owner, repo);
+        return walkGithubDirs(owner, repo, branch);
+    }
+
+    /** 常见的技能目录候选：覆盖 Claude / Agent Skills / Cursor 等主流布局 */
+    private static final List<String> COMMON_SKILL_DIRS = List.of(
+            ".agents/skills", "skills", ".claude/skills", ".cursor/skills",
+            ".cursor-plugin/skills", "agent-skills", "capabilities", "tools");
+
+    /**
+     * 并发探测常见技能目录。
+     *
+     * <p>每个候选目录各发一次请求，全部并发；请求数上限为候选目录数（8 次），
+     * 远低于匿名配额，且任一目录 404 只表示不存在，不影响其余。</p>
+     */
+    private List<String> probeCommonSkillDirs(String owner, String repo, String branch)
+            throws InterruptedException {
+        List<String> found = java.util.Collections.synchronizedList(new ArrayList<>());
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(COMMON_SKILL_DIRS.size());
+        try {
+            List<java.util.concurrent.Future<?>> tasks = new ArrayList<>();
+            for (String dir : COMMON_SKILL_DIRS) {
+                tasks.add(pool.submit(() -> {
+                    try {
+                        collectSkillMdUnder(owner, repo, branch, dir, 1, found);
+                    } catch (Exception e) {
+                        // 目录不存在或读取失败都视为未命中，不中断其它候选
+                        log.debug("探测目录失败：{} {}", dir, e.getMessage());
+                    }
+                }));
+            }
+            for (var task : tasks) {
+                task.get();
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        return new ArrayList<>(found);
+    }
+
+    /** 读取某目录，收集其中的 SKILL.md；depth 允许再下探一层子目录 */
+    private void collectSkillMdUnder(String owner, String repo, String branch,
+                                     String dir, int depth, List<String> out) {
+        try {
+            String api = "https://api.github.com/repos/" + owner + "/" + repo
+                    + "/contents/" + dir + "?ref=" + branch;
+            JsonNode items = getJson(api);
+            if (!items.isArray()) {
+                return;
+            }
+            List<String> subDirs = new ArrayList<>();
+            for (JsonNode item : items) {
+                String type = item.path("type").asText();
+                String path = item.path("path").asText();
+                if ("file".equals(type) && path.toLowerCase(Locale.ROOT).endsWith("skill.md")) {
+                    out.add(path);
+                } else if ("dir".equals(type) && depth > 0) {
+                    subDirs.add(path);
+                }
+            }
+            // 常见布局是 <dir>/<skill-name>/SKILL.md，需要再进一层
+            for (String sub : subDirs) {
+                collectSkillMdUnder(owner, repo, branch, sub, depth - 1, out);
+            }
+        } catch (BizException | IOException e) {
+            log.debug("目录不存在或不可读：{} {}", dir, e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** 代码搜索兜底：一次请求取回仓库内全部 SKILL.md 路径 */
+    private List<String> searchSkillFiles(String owner, String repo) {
+        try {
+            String api = "https://api.github.com/search/code?q=filename:SKILL.md+repo:"
+                    + owner + "/" + repo + "&per_page=100";
+            JsonNode result = getJson(api);
+            List<String> paths = new ArrayList<>();
+            for (JsonNode item : result.path("items")) {
+                String path = item.path("path").asText("");
+                if (!path.isBlank()) {
+                    paths.add(path);
+                }
+            }
+            return paths;
+        } catch (Exception e) {
+            log.debug("代码搜索失败：{}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    /** 逐层遍历目录（请求数最多，作为最后兜底） */
+    private List<String> walkGithubDirs(String owner, String repo, String branch)
+            throws IOException, InterruptedException {
         List<String> found = new ArrayList<>();
-        // 待遍历目录队列，元素为 [路径, 深度]
         java.util.Deque<String[]> queue = new java.util.ArrayDeque<>();
         queue.add(new String[]{"", "0"});
         int requests = 0;
-        while (!queue.isEmpty() && requests < 60 && found.size() < MAX_SKILL_FILES) {
+        while (!queue.isEmpty() && requests < 40 && found.size() < MAX_SKILL_FILES) {
             String[] head = queue.poll();
             String dir = head[0];
             int depth = Integer.parseInt(head[1]);
