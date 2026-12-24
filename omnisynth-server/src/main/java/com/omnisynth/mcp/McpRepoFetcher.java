@@ -273,6 +273,12 @@ public class McpRepoFetcher {
                     effectiveBranch, "", files);
         } catch (BizException e) {
             throw e;
+        } catch (java.net.http.HttpTimeoutException e) {
+            // 超时多半是访问 GitHub 受限或配额耗尽，给出可操作的提示而非原始异常名
+            log.warn("抓取仓库技能超时：{} {}", url, e.getMessage());
+            throw new BizException(504, "访问代码仓库超时。可能原因：网络到 GitHub 不稳定，"
+                    + "或 GitHub 匿名接口配额（60 次/小时）已用尽。请稍后重试；"
+                    + "频繁使用时建议由管理员配置 GitHub 访问令牌");
         } catch (Exception e) {
             log.warn("抓取仓库技能失败：{} {}", url, e.getMessage());
             throw new BizException(502, "仓库抓取失败：" + e.getMessage()
@@ -369,7 +375,12 @@ public class McpRepoFetcher {
                 }));
             }
             for (var task : tasks) {
-                task.get();
+                try {
+                    task.get();
+                } catch (java.util.concurrent.ExecutionException e) {
+                    // 单个候选目录探测失败不影响其余目录的结果
+                    log.debug("目录探测任务异常：{}", e.getMessage());
+                }
             }
         } finally {
             pool.shutdownNow();
@@ -516,15 +527,37 @@ public class McpRepoFetcher {
     /** 仓库默认分支 */
     private String defaultBranchOf(String repoType, String owner, String repo)
             throws IOException, InterruptedException {
-        return switch (repoType) {
-            case "github" -> getJson("https://api.github.com/repos/" + owner + "/" + repo)
-                    .path("default_branch").asText("main");
-            case "gitee" -> getJson("https://gitee.com/api/v5/repos/" + owner + "/" + repo)
-                    .path("default_branch").asText("master");
-            default -> getJson("https://gitlab.com/api/v4/projects/"
-                    + java.net.URLEncoder.encode(owner + "/" + repo, StandardCharsets.UTF_8).replace("+", "%20"))
-                    .path("default_branch").asText("main");
-        };
+        if (!"github".equals(repoType)) {
+            return switch (repoType) {
+                case "gitee" -> getJson("https://gitee.com/api/v5/repos/" + owner + "/" + repo)
+                        .path("default_branch").asText("master");
+                default -> getJson("https://gitlab.com/api/v4/projects/"
+                        + java.net.URLEncoder.encode(owner + "/" + repo, StandardCharsets.UTF_8).replace("+", "%20"))
+                        .path("default_branch").asText("main");
+            };
+        }
+        // GitHub：默认分支绝大多数是 main 或 master。
+        // 先直接试 main 的目录接口，能用就省掉一次配额消耗；
+        // 通则才去读仓库元信息，避免网络抖动时因一次请求超时导致整次扫描失败。
+        for (String guess : new String[]{"main", "master"}) {
+            try {
+                String api = "https://api.github.com/repos/" + owner + "/" + repo
+                        + "/contents/?ref=" + guess;
+                if (getJson(api).isArray()) {
+                    return guess;
+                }
+            } catch (BizException e) {
+                // 该分支不存在（404）换下一个；限流（403/429）直接透出给用户
+                if (e.getMessage() != null && e.getMessage().contains("限流")) {
+                    throw e;
+                }
+            } catch (IOException e) {
+                log.debug("分支探测失败：{} {}", guess, e.getMessage());
+            }
+        }
+        // 兜底：读仓库元信息拿真实默认分支
+        return getJson("https://api.github.com/repos/" + owner + "/" + repo)
+                .path("default_branch").asText("main");
     }
 
     /** 读取单个原始文件 */
