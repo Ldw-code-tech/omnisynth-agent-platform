@@ -72,6 +72,23 @@ export interface ConnectorStats {
   highRisk: number
 }
 
+/** 新建 / 编辑连接器的入参：只登记目录元数据与工具模板，不建立调用通道 */
+export interface ConnectorSavePayload {
+  code: string
+  name: string
+  category?: string
+  vendor?: string
+  description?: string
+  logoText?: string
+  /** oauth2 / apikey */
+  authType: string
+  authorizeUrl?: string
+  tokenUrl?: string
+  defaultScopes?: string
+  /** 每行「工具名|说明|HTTP方法」 */
+  toolTemplate?: string
+}
+
 /** 目录浏览 */
 export function listConnectors(params: { category?: string; keyword?: string } = {}) {
   const query = new URLSearchParams()
@@ -79,6 +96,21 @@ export function listConnectors(params: { category?: string; keyword?: string } =
   if (params.keyword) query.set('keyword', params.keyword)
   const suffix = query.toString()
   return request<ConnectorView[]>(`/v1/connectors${suffix ? `?${suffix}` : ''}`)
+}
+
+/** 新建第三方连接器 */
+export function createConnector(payload: ConnectorSavePayload) {
+  return request<ConnectorView>('/v1/connectors', { method: 'POST', body: payload })
+}
+
+/** 编辑连接器 */
+export function updateConnector(id: string, payload: ConnectorSavePayload) {
+  return request<ConnectorView>(`/v1/connectors/${encodeURIComponent(id)}`, { method: 'PUT', body: payload })
+}
+
+/** 删除连接器：内置与已授权连接器后端会拒绝 */
+export function removeConnector(id: string) {
+  return request<void>(`/v1/connectors/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
 /** 目录统计 */

@@ -2,9 +2,11 @@ package com.omnisynth.mcp.connector;
 
 import com.omnisynth.common.ApiResult;
 import jakarta.validation.Valid;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -46,6 +48,27 @@ public class ConnectorController {
     @GetMapping("/{id}")
     public ApiResult<ConnectorDtos.ConnectorView> detail(@PathVariable String id) {
         return ApiResult.ok(connectorService.detail(id));
+    }
+
+    /** 新建第三方连接器：登记目录元数据与工具模板，授权后工具才进网关 */
+    @PostMapping
+    public ApiResult<ConnectorDtos.ConnectorView> create(
+            @Valid @RequestBody ConnectorDtos.CreateRequest request) {
+        return ApiResult.ok(connectorService.create(request));
+    }
+
+    /** 编辑连接器：内置连接器只允许改授权端点与工具模板 */
+    @PutMapping("/{id}")
+    public ApiResult<ConnectorDtos.ConnectorView> update(
+            @PathVariable String id, @Valid @RequestBody ConnectorDtos.CreateRequest request) {
+        return ApiResult.ok(connectorService.update(id, request));
+    }
+
+    /** 删除连接器：内置与已授权连接器不允许删除 */
+    @DeleteMapping("/{id}")
+    public ApiResult<Void> remove(@PathVariable String id) {
+        connectorService.remove(id);
+        return ApiResult.ok();
     }
 
     /** API Key 授权录入（T-M8-03） */

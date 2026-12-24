@@ -5,6 +5,9 @@
         <h1>应用连接器</h1>
       </div>
       <div class="acts">
+        <a-button type="primary" @click="openCreate">
+          <template #icon><icon-plus /></template>添加连接器
+        </a-button>
         <a-button :loading="loading" @click="loadAll">
           <template #icon><icon-refresh /></template>刷新
         </a-button>
@@ -85,6 +88,13 @@
               </template>
               <a-button size="small" :loading="busyId === item.id" @click="onScan(item)">安全扫描</a-button>
               <a-button size="small" @click="onSubmit(item)">提交审核</a-button>
+              <a-dropdown trigger="click" @select="(v: string | number | Record<string, unknown>) => onMore(item, String(v))">
+                <a-button size="small">更多<icon-down class="ml4" /></a-button>
+                <template #content>
+                  <a-doption value="edit">编辑</a-doption>
+                  <a-doption value="delete" :disabled="item.builtin || item.authStatus === '已授权'">删除</a-doption>
+                </template>
+              </a-dropdown>
             </div>
 
             <div v-if="item.scanDetail" class="scan-note small muted">{{ item.scanDetail }}</div>
@@ -93,6 +103,79 @@
         <a-empty v-else-if="!loading" description="没有匹配的连接器" />
       </a-spin>
     </div>
+
+    <!-- 新建 / 编辑连接器 -->
+    <a-modal
+      v-model:visible="saveVisible"
+      :title="saveTarget ? `编辑 ${saveTarget.name}` : '添加连接器'"
+      :width="640"
+      :mask-closable="false"
+      :ok-loading="saving"
+      @ok="submitSave"
+    >
+      <a-alert class="mb12" type="info">
+        这里只登记连接器信息与工具清单。保存后请在卡片上点「连接」完成授权，工具才会注册进 MCP 网关。
+      </a-alert>
+      <a-form :model="saveForm" layout="vertical">
+        <a-row :gutter="12">
+          <a-col :span="12">
+            <a-form-item label="连接器编码" required>
+              <a-input
+                v-model="saveForm.code"
+                placeholder="例如 feishu_base，唯一标识"
+                :disabled="!!saveTarget?.builtin"
+              />
+              <div class="small muted mt6">小写字母、数字、下划线、连字符</div>
+            </a-form-item>
+          </a-col>
+          <a-col :span="12">
+            <a-form-item label="连接器名称" required>
+              <a-input v-model="saveForm.name" placeholder="例如 飞书多维表格" :disabled="!!saveTarget?.builtin" />
+            </a-form-item>
+          </a-col>
+          <a-col :span="12">
+            <a-form-item label="分类">
+              <a-select v-model="saveForm.category" placeholder="选择分类">
+                <a-option v-for="c in categories" :key="c" :value="c">{{ c }}</a-option>
+              </a-select>
+            </a-form-item>
+          </a-col>
+          <a-col :span="12">
+            <a-form-item label="厂商">
+              <a-input v-model="saveForm.vendor" placeholder="例如 字节跳动" />
+            </a-form-item>
+          </a-col>
+        </a-row>
+        <a-form-item label="描述">
+          <a-textarea v-model="saveForm.description" placeholder="一句话说明这个连接器能让智能体做什么" :auto-size="{ minRows: 2, maxRows: 4 }" />
+        </a-form-item>
+        <a-form-item label="授权方式" required>
+          <a-radio-group v-model="saveForm.authType">
+            <a-radio value="apikey">API Key</a-radio>
+            <a-radio value="oauth2">OAuth2</a-radio>
+          </a-radio-group>
+        </a-form-item>
+        <template v-if="saveForm.authType === 'oauth2'">
+          <a-form-item label="授权地址" required>
+            <a-input v-model="saveForm.authorizeUrl" placeholder="https://open.example.com/oauth/authorize" />
+          </a-form-item>
+          <a-form-item label="Token 地址">
+            <a-input v-model="saveForm.tokenUrl" placeholder="https://open.example.com/oauth/token，留空则不真实换取" />
+          </a-form-item>
+        </template>
+        <a-form-item label="授权范围">
+          <a-input v-model="saveForm.defaultScopes" placeholder="例如 contact:read message:send" />
+        </a-form-item>
+        <a-form-item label="工具清单">
+          <a-textarea
+            v-model="saveForm.toolTemplate"
+            placeholder="每行一个工具：工具名|说明|HTTP方法&#10;send_message|发送消息给指定成员|POST&#10;list_record|列出数据表记录|GET"
+            :auto-size="{ minRows: 4, maxRows: 8 }"
+          />
+          <div class="small muted mt6">授权成功后按此清单注册工具；留空则该连接器不产生工具</div>
+        </a-form-item>
+      </a-form>
+    </a-modal>
 
     <!-- 授权弹窗 -->
     <a-modal v-model:visible="authVisible" :title="`连接 ${authTarget?.name || ''}`" :width="560" :mask-closable="false" @ok="submitAuth">
@@ -139,16 +222,20 @@
  * - 可降级：IdP 未配置时由后端返回 degraded，页面如实提示并引导改用 API Key。
  */
 import { computed, onMounted, ref } from 'vue'
-import { Message } from '@arco-design/web-vue'
-import { IconRefresh } from '@arco-design/web-vue/es/icon'
+import { Message, Modal } from '@arco-design/web-vue'
+import { IconDown, IconPlus, IconRefresh } from '@arco-design/web-vue/es/icon'
 import {
   authorizeConnector,
   authorizeConnectorApiKey,
+  createConnector,
   getConnectorStats,
   listConnectors,
+  removeConnector,
   scanConnector,
   submitConnector,
   toggleConnector,
+  updateConnector,
+  type ConnectorSavePayload,
   type ConnectorStats,
   type ConnectorView
 } from '@/api/connector'
@@ -171,7 +258,109 @@ const authResultMsg = ref('')
 
 const canOauth = computed(() => !!authTarget.value?.authorizeUrl)
 
+/* ---------- 新建 / 编辑 ---------- */
+const saveVisible = ref(false)
+const saving = ref(false)
+/** null 表示新建，否则为编辑目标 */
+const saveTarget = ref<ConnectorView | null>(null)
+const emptyForm = (): ConnectorSavePayload => ({
+  code: '',
+  name: '',
+  category: '办公',
+  vendor: '',
+  description: '',
+  logoText: '',
+  authType: 'apikey',
+  authorizeUrl: '',
+  tokenUrl: '',
+  defaultScopes: '',
+  toolTemplate: ''
+})
+const saveForm = ref<ConnectorSavePayload>(emptyForm())
+
 onMounted(loadAll)
+
+function openCreate() {
+  saveTarget.value = null
+  saveForm.value = emptyForm()
+  saveVisible.value = true
+}
+
+function openEdit(item: ConnectorView) {
+  saveTarget.value = item
+  saveForm.value = {
+    code: item.code,
+    name: item.name,
+    category: item.category,
+    vendor: item.vendor,
+    description: item.description,
+    logoText: item.logoText,
+    authType: item.authType,
+    authorizeUrl: item.authorizeUrl,
+    tokenUrl: '',
+    defaultScopes: '',
+    toolTemplate: ''
+  }
+  saveVisible.value = true
+}
+
+async function submitSave() {
+  const form = saveForm.value
+  if (!form.code.trim()) {
+    Message.warning('请填写连接器编码')
+    return
+  }
+  if (!form.name.trim()) {
+    Message.warning('请填写连接器名称')
+    return
+  }
+  if (form.authType === 'oauth2' && !form.authorizeUrl?.trim()) {
+    Message.warning('OAuth2 授权方式需填写授权地址，或改用 API Key')
+    return
+  }
+  saving.value = true
+  try {
+    if (saveTarget.value) {
+      await updateConnector(saveTarget.value.id, form)
+      Message.success('连接器已更新')
+    } else {
+      await createConnector(form)
+      Message.success('连接器已创建，请点「连接」完成授权')
+    }
+    saveVisible.value = false
+    await loadAll()
+  } catch (e) {
+    Message.error((e as Error).message || '保存失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+/** 卡片「更多」菜单：编辑 / 删除 */
+function onMore(item: ConnectorView, key: string) {
+  if (key === 'edit') {
+    openEdit(item)
+    return
+  }
+  if (key === 'delete') {
+    Modal.confirm({
+      title: '删除连接器',
+      content: `确认删除「${item.name}」？删除后该连接器的目录信息与工具模板将一并移除。`,
+      okText: '删除',
+      okButtonProps: { status: 'danger' },
+      cancelText: '取消',
+      onOk: async () => {
+        try {
+          await removeConnector(item.id)
+          Message.success('连接器已删除')
+          await loadAll()
+        } catch (e) {
+          Message.error((e as Error).message || '删除失败')
+        }
+      }
+    })
+  }
+}
 
 async function loadAll() {
   await Promise.all([loadList(), loadStats()])
@@ -312,6 +501,7 @@ async function onSubmit(item: ConnectorView) {
 .row { display: flex; align-items: center; }
 .gap8 { gap: 8px; }
 .mt6 { margin-top: 6px; }
+.ml4 { margin-left: 4px; }
 .mt12 { margin-top: 12px; }
 .mb12 { margin-bottom: 12px; }
 .small { font-size: 12px; }

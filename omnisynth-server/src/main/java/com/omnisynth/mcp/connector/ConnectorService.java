@@ -549,6 +549,149 @@ public class ConnectorService {
     }
 
     /* ============================================================
+     * 第三方连接器接入（新增 / 编辑 / 删除）
+     * ============================================================ */
+
+    /**
+     * 新建第三方连接器。
+     *
+     * <p>只登记目录元数据与工具模板，不建立调用通道：用户在该连接器卡片上
+     * 完成授权后，工具才由 {@link #registerTools} 注册进 MCP 网关。
+     * 新建状态固定为「调试中」，上架需走 {@link #submit} 审批。</p>
+     */
+    @Transactional
+    public ConnectorDtos.ConnectorView create(ConnectorDtos.CreateRequest request) {
+        String tenantId = tenantScope.currentTenantId();
+        String code = normalizeCode(request.code());
+        if (connectorRepository.findByTenantIdAndCode(tenantId, code).isPresent()) {
+            throw BizException.conflict("连接器编码「" + code + "」已存在，请换一个");
+        }
+        String authType = normalizeAuthType(request.authType());
+        validateAuthConfig(authType, request.authorizeUrl(), request.tokenUrl());
+
+        ConnectorEntity entity = new ConnectorEntity();
+        entity.setId(Ids.next("cnc"));
+        entity.setTenantId(tenantId);
+        entity.setCode(code);
+        entity.setName(request.name().trim());
+        entity.setCategory(defaultIfBlank(request.category(), "办公"));
+        entity.setVendor(defaultIfBlank(request.vendor(), "第三方应用"));
+        entity.setDescription(defaultIfBlank(request.description(), ""));
+        entity.setLogoText(resolveLogoText(request.logoText(), request.name()));
+        entity.setAuthType(authType);
+        entity.setAuthorizeUrl(trimToNull(request.authorizeUrl()));
+        entity.setTokenUrl(trimToNull(request.tokenUrl()));
+        entity.setDefaultScopes(defaultIfBlank(request.defaultScopes(), ""));
+        entity.setToolTemplate(defaultIfBlank(request.toolTemplate(), ""));
+        entity.setBuiltin(false);
+        entity.setStatus("调试中");
+        entity.setOwner(ActorContext.get());
+        entity.setCreatedAt(LocalDateTime.now());
+        entity.setUpdatedAt(LocalDateTime.now());
+        connectorRepository.save(entity);
+        auditService.success("新建连接器", entity.getName(), "连接器", "code=" + code + " · " + authType);
+        return toView(entity, ActorContext.get());
+    }
+
+    /** 编辑连接器：内置连接器只允许改授权端点与工具模板，编码与名称不可变 */
+    @Transactional
+    public ConnectorDtos.ConnectorView update(String id, ConnectorDtos.CreateRequest request) {
+        ConnectorEntity entity = require(id);
+        String authType = normalizeAuthType(request.authType());
+        validateAuthConfig(authType, request.authorizeUrl(), request.tokenUrl());
+        if (!entity.isBuiltin()) {
+            String code = normalizeCode(request.code());
+            if (!code.equals(entity.getCode())
+                    && connectorRepository.findByTenantIdAndCode(entity.getTenantId(), code).isPresent()) {
+                throw BizException.conflict("连接器编码「" + code + "」已存在，请换一个");
+            }
+            entity.setCode(code);
+            entity.setName(request.name().trim());
+            entity.setCategory(defaultIfBlank(request.category(), entity.getCategory()));
+            entity.setVendor(defaultIfBlank(request.vendor(), entity.getVendor()));
+            entity.setDescription(defaultIfBlank(request.description(), entity.getDescription()));
+            entity.setLogoText(resolveLogoText(request.logoText(), request.name()));
+        }
+        entity.setAuthType(authType);
+        entity.setAuthorizeUrl(trimToNull(request.authorizeUrl()));
+        entity.setTokenUrl(trimToNull(request.tokenUrl()));
+        entity.setDefaultScopes(defaultIfBlank(request.defaultScopes(), entity.getDefaultScopes()));
+        entity.setToolTemplate(defaultIfBlank(request.toolTemplate(), entity.getToolTemplate()));
+        entity.setUpdatedAt(LocalDateTime.now());
+        connectorRepository.save(entity);
+        auditService.success("编辑连接器", entity.getName(), "连接器", "code=" + entity.getCode());
+        return toView(entity, ActorContext.get());
+    }
+
+    /** 删除连接器：内置连接器与已授权连接器都不允许直接删除 */
+    @Transactional
+    public void remove(String id) {
+        ConnectorEntity entity = require(id);
+        if (entity.isBuiltin()) {
+            throw BizException.conflict("内置连接器不允许删除");
+        }
+        boolean authorized = authRepository
+                .findByTenantIdAndOwnerOrderByUpdatedAtDesc(entity.getTenantId(), ActorContext.get()).stream()
+                .anyMatch(a -> a.getConnectorId().equals(entity.getId())
+                        && ConnectorAuthEntity.STATUS_OK.equals(a.getStatus()));
+        if (authorized) {
+            throw BizException.conflict("该连接器已有授权，请先停用并撤销授权后再删除");
+        }
+        connectorRepository.delete(entity);
+        auditService.success("删除连接器", entity.getName(), "连接器", "code=" + entity.getCode());
+    }
+
+    /** 编码统一小写，只保留字母、数字、下划线、连字符 */
+    private String normalizeCode(String raw) {
+        String value = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9_-]", "_");
+        if (value.isEmpty() || value.length() > 60) {
+            throw BizException.badRequest("连接器编码需为 1-60 位字母、数字、下划线或连字符");
+        }
+        return value;
+    }
+
+    private String normalizeAuthType(String raw) {
+        String value = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
+        if (!AUTH_OAUTH.equals(value) && !AUTH_APIKEY.equals(value)) {
+            throw BizException.badRequest("授权方式仅支持 oauth2 或 apikey");
+        }
+        return value;
+    }
+
+    /** OAuth2 未填授权地址时如实提示：否则前端会误以为能走 OAuth 而实际必然降级 */
+    private void validateAuthConfig(String authType, String authorizeUrl, String tokenUrl) {
+        if (AUTH_OAUTH.equals(authType) && !hasText(authorizeUrl)) {
+            throw BizException.badRequest("OAuth2 授权方式必须填写授权地址；"
+                    + "若该应用只提供密钥，请把授权方式改为 API Key");
+        }
+        if (hasText(authorizeUrl) && !isHttpUrl(authorizeUrl)) {
+            throw BizException.badRequest("授权地址必须是 http/https 链接");
+        }
+        if (hasText(tokenUrl) && !isHttpUrl(tokenUrl)) {
+            throw BizException.badRequest("Token 地址必须是 http/https 链接");
+        }
+    }
+
+    private boolean isHttpUrl(String value) {
+        String v = value.trim();
+        return v.startsWith("http://") || v.startsWith("https://");
+    }
+
+    private String trimToNull(String value) {
+        return hasText(value) ? value.trim() : null;
+    }
+
+    /** 卡片图标：优先用传入文字，否则取名称首字 */
+    private String resolveLogoText(String logoText, String name) {
+        if (hasText(logoText)) {
+            String v = logoText.trim();
+            return v.length() > 2 ? v.substring(0, 2) : v;
+        }
+        return hasText(name) ? name.trim().substring(0, 1) : "连";
+    }
+
+    /* ============================================================
      * 目录统计（O8 开发者生态维度）
      * ============================================================ */
 

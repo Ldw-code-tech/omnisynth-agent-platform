@@ -99,6 +99,24 @@ public final class ConnectorDtos {
     public record SubmitRequest(String comment) {
     }
 
+    /** 新建 / 编辑连接器：内置连接器只允许改授权端点与工具模板 */
+    public record CreateRequest(
+            @NotBlank(message = "连接器编码不能为空") String code,
+            @NotBlank(message = "连接器名称不能为空") String name,
+            String category,
+            String vendor,
+            String description,
+            String logoText,
+            @NotBlank(message = "请选择授权方式") String authType,
+            String authorizeUrl,
+            String tokenUrl,
+            String defaultScopes,
+            /** 工具清单模板：每行「工具名|说明|HTTP方法」 */
+            String toolTemplate,
+            String status
+    ) {
+    }
+
     /** 目录统计（O8 开发者生态维度） */
     public record StatsView(int total, int online, int authorized, int builtin, int highRisk) {
     }
