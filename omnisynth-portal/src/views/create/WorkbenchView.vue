@@ -209,11 +209,31 @@
             <!-- 工具挂载 -->
             <template v-else-if="activeSection === 'tools'">
               <div class="row between mb12">
-                <span class="small muted">已挂载 {{ mountedCount }} 个 MCP 服务，工具调用全部经 MCP 网关注册与鉴权</span>
+                <span class="small muted">
+                  已挂载 {{ selectedToolRefs.length }} 个工具（来自 {{ mountedToolGroups.length }} 个 MCP 服务），工具调用全部经 MCP 网关注册与鉴权
+                </span>
                 <a-button size="small" @click="openToolCatalog">
                   <template #icon><icon-plus /></template>从 MCP 服务目录选择工具
                 </a-button>
               </div>
+
+              <!-- 已挂载工具回显：按服务分组列出具体工具名，让用户清楚挂了哪些 -->
+              <div v-if="mountedToolGroups.length" class="mounted-tools mb12">
+                <div v-for="group in mountedToolGroups" :key="group.service.id" class="mounted-group">
+                  <div class="row gap8">
+                    <b>{{ group.service.name }}</b>
+                    <span class="chip">{{ group.tools.length }} 个工具</span>
+                  </div>
+                  <div class="tool-chips">
+                    <span v-for="name in group.tools" :key="name" class="chip primary mono">{{ name }}</span>
+                  </div>
+                </div>
+              </div>
+              <div v-else class="notice mb12">
+                <icon-info-circle />
+                还没有挂载任何工具。点右上角「从 MCP 服务目录选择工具」，按需勾选后保存草稿即可。
+              </div>
+
               <div class="mcp-list">
                 <div v-for="m in mcpMounts" :key="m.service.id" class="mcp-card" :class="{ mounted: m.mounted }">
                   <div class="flex1">
@@ -225,7 +245,10 @@
                       {{ m.service.system }} · {{ m.service.transport }} · {{ m.service.auth }} · {{ m.service.tools }} 个工具
                     </div>
                   </div>
-                  <a-switch v-model="m.mounted" />
+                  <a-switch
+                    :model-value="m.mounted"
+                    @change="(v: string | number | boolean) => toggleServiceMount(m, Boolean(v))"
+                  />
                 </div>
               </div>
             </template>
@@ -339,6 +362,74 @@
           </div>
         </div>
 
+        <!-- MCP 工具目录：按服务分组、可搜索、可多选，确定后才写回工作台 -->
+        <a-modal
+          v-model:visible="catalogVisible"
+          title="从 MCP 服务目录选择工具"
+          :width="760"
+          :mask-closable="false"
+          ok-text="确定"
+          cancel-text="取消"
+          @ok="applyToolCatalog"
+        >
+          <div class="catalog-bar">
+            <a-input v-model="catalogKeyword" placeholder="搜索工具名或说明" allow-clear style="max-width: 280px">
+              <template #prefix><icon-search /></template>
+            </a-input>
+            <span class="small muted">已选 {{ catalogChecked.length }} 个工具</span>
+          </div>
+          <div class="notice info mb12">
+            <icon-info-circle />
+            工具粒度为挂载范围，保存后即按此清单调用；工具级授权申请暂未接入，先按服务现有授权执行，不影响保存。
+          </div>
+
+          <a-spin :loading="catalogLoading" style="width: 100%">
+            <div class="catalog-body">
+              <div v-for="group in catalogGroups" :key="group.service.id" class="catalog-group">
+                <div class="catalog-group-h">
+                  <div class="row gap8">
+                    <b>{{ group.service.name }}</b>
+                    <span class="chip" :class="group.service.status === '已上架' ? 'success' : 'warning'">
+                      {{ group.service.status }}
+                    </span>
+                    <span class="small muted mono">{{ serviceCodeOf(group.service) }}</span>
+                  </div>
+                  <a-link
+                    v-if="group.selectable && group.tools.length"
+                    @click="toggleCatalogService(group.service, group.tools.filter(t => t.enabled).map(t => toolRefOf(group.service, t.name)))"
+                  >
+                    全选 / 全不选
+                  </a-link>
+                  <span v-else class="small muted">服务未上架，暂不可挂载</span>
+                </div>
+                <a-checkbox-group
+                  v-if="group.tools.length"
+                  :model-value="catalogChecked"
+                  class="catalog-tools"
+                  @change="(v: (string | number | boolean)[]) => onCatalogGroupChange(group.service, v as string[])"
+                >
+                  <a-checkbox
+                    v-for="tool in group.tools"
+                    :key="tool.id"
+                    :value="toolRefOf(group.service, tool.name)"
+                    :disabled="!group.selectable || !tool.enabled"
+                    class="catalog-tool"
+                  >
+                    <div class="catalog-tool-main">
+                      <b class="mono">{{ tool.name }}</b>
+                      <span v-if="!tool.enabled" class="chip">已停用</span>
+                      <div class="small muted">{{ tool.description || tool.method }}</div>
+                    </div>
+                  </a-checkbox>
+                </a-checkbox-group>
+                <div v-else-if="toolsLoading[group.service.id]" class="small muted">工具清单拉取中…</div>
+                <div v-else class="small muted">该服务暂无可选工具</div>
+              </div>
+              <div v-if="!catalogGroups.length" class="small muted">没有匹配的服务或工具</div>
+            </div>
+          </a-spin>
+        </a-modal>
+
         <!-- 右：在线调试 -->
         <div class="panel debug">
           <div class="panel-h">
@@ -404,10 +495,10 @@ import { useRoute, useRouter } from 'vue-router'
 import { Message, Modal } from '@arco-design/web-vue'
 import {
   IconBook, IconBranch, IconCode, IconDown, IconHistory, IconInfoCircle, IconLeft, IconPlayArrow,
-  IconPlus, IconSafe, IconSave, IconSend, IconSettings, IconSwap,
+  IconPlus, IconSafe, IconSave, IconSearch, IconSend, IconSettings, IconSwap,
   IconThunderbolt, IconTool, IconUndo
 } from '@arco-design/web-vue/es/icon'
-import type { Agent, KnowledgeBase, McpService, ModelItem, Workflow } from '@/types'
+import type { Agent, KnowledgeBase, McpService, McpToolView, ModelItem, Workflow } from '@/types'
 import { api } from '@/api'
 
 const route = useRoute()
@@ -681,7 +772,7 @@ async function persistAgent(customVersionValue?: string): Promise<Agent | null> 
     const updated = await api.updateAgent(agent.value.id, {
       prompt: systemPrompt.value,
       modelId: selectedModelId.value,
-      tools: mcpMounts.value.filter(m => m.mounted).map(m => m.service.id),
+      tools: [...selectedToolRefs.value],
       knowledgeIds: knowledgeIds.value,
       workflowId: workflowId.value || undefined,
       hitl: hitlEnabled.value,
@@ -723,6 +814,73 @@ function selectModel(m: ModelItem) {
 const mcpMounts = ref<{ service: McpService; mounted: boolean }[]>([])
 const mountedCount = computed(() => mcpMounts.value.filter(m => m.mounted).length)
 
+/* ---------------- MCP 工具（工具级挂载） ---------------- */
+/**
+ * 已挂载工具的引用串，统一存成「服务码.工具名」。
+ *
+ * <p>后端 AgentBindingService.mcpToolsFor 正是按这个格式解析的（服务码 + 工具名精确匹配），
+ * 所以前端所有写入都必须走 toolRefOf，不能存服务 ID 或裸工具名。</p>
+ */
+const selectedToolRefs = ref<string[]>([])
+/** 服务 ID → 该服务下的工具清单，按需拉取后缓存，避免反复请求 */
+const serviceTools = ref<Record<string, McpToolView[]>>({})
+const toolsLoading = ref<Record<string, boolean>>({})
+
+/** 工具名的「服务码.工具名」表示；服务没配 code 时退化为用服务 ID，保证引用唯一可解析 */
+function serviceCodeOf(service: McpService): string {
+  return (service.code && service.code.trim()) || service.id
+}
+
+function toolRefOf(service: McpService, toolName: string): string {
+  return `${serviceCodeOf(service)}.${toolName}`
+}
+
+/** 已选工具按服务分组，供工作台回显「挂了哪些工具」 */
+const mountedToolGroups = computed(() => mcpMounts.value
+  .map(row => ({
+    service: row.service,
+    tools: selectedToolRefs.value
+      .filter(ref => ref.startsWith(`${serviceCodeOf(row.service)}.`))
+      .map(ref => ref.slice(serviceCodeOf(row.service).length + 1))
+  }))
+  .filter(group => group.tools.length > 0))
+
+/** 按需拉取某服务的工具清单并缓存 */
+async function ensureServiceTools(serviceId: string): Promise<McpToolView[]> {
+  if (serviceTools.value[serviceId]) return serviceTools.value[serviceId]
+  toolsLoading.value = { ...toolsLoading.value, [serviceId]: true }
+  try {
+    const list = await api.listMcpTools(serviceId)
+    serviceTools.value = { ...serviceTools.value, [serviceId]: list }
+    return list
+  } catch {
+    // 单个服务拉取失败不影响其他服务，弹窗里展示为「工具清单拉取失败」
+    serviceTools.value = { ...serviceTools.value, [serviceId]: [] }
+    return []
+  } finally {
+    toolsLoading.value = { ...toolsLoading.value, [serviceId]: false }
+  }
+}
+
+/**
+ * 切换某个服务的挂载：开启时把该服务全部工具一并勾上，关闭时清掉该服务下所有工具。
+ * 这样服务级开关与工具级勾选永远一致，不会出现「服务开着但一个工具都没挂」的空挂载。
+ */
+async function toggleServiceMount(row: { service: McpService; mounted: boolean }, mounted: boolean) {
+  row.mounted = mounted
+  if (!mounted) {
+    const prefix = `${serviceCodeOf(row.service)}.`
+    selectedToolRefs.value = selectedToolRefs.value.filter(ref => !ref.startsWith(prefix))
+    return
+  }
+  const tools = await ensureServiceTools(row.service.id)
+  const refs = tools.filter(t => t.enabled).map(t => toolRefOf(row.service, t.name))
+  selectedToolRefs.value = [...new Set([...selectedToolRefs.value, ...refs])]
+  if (!refs.length) {
+    Message.warning(`${row.service.name} 下没有已启用的工具可挂载，请先在开发者中心同步工具清单`)
+  }
+}
+
 const knowledge = ref<KnowledgeBase[]>([])
 const knowledgeIds = ref<string[]>([])
 const retrievalStrategy = ref<KnowledgeBase['retrieval']>('混合检索')
@@ -733,9 +891,75 @@ const workflowId = ref('')
 const publishedWorkflows = computed(() => workflows.value.filter(w => w.status === '已上线'))
 const referencedWorkflow = computed(() => workflows.value.find(w => w.id === workflowId.value) || null)
 
+/** 工具目录弹窗：按服务分组列出工具，支持搜索与多选 */
+const catalogVisible = ref(false)
+const catalogKeyword = ref('')
+const catalogLoading = ref(false)
+/** 弹窗内的临时勾选，点「确定」才写回 selectedToolRefs，取消不影响已保存内容 */
+const catalogChecked = ref<string[]>([])
+
+/** 目录数据：只展示未下架服务，工具清单按需拉取后合并 */
+const catalogGroups = computed(() => mcpMounts.value
+  .map(row => ({
+    service: row.service,
+    // 上架中的服务才能挂载；调试中/已下架的工具即便勾上也执行不了，按禁用展示
+    selectable: row.service.status === '已上架',
+    tools: (serviceTools.value[row.service.id] || [])
+      .filter(tool => !catalogKeyword.value.trim()
+        || tool.name.toLowerCase().includes(catalogKeyword.value.trim().toLowerCase())
+        || (tool.description || '').toLowerCase().includes(catalogKeyword.value.trim().toLowerCase()))
+  }))
+  .filter(group => group.tools.length > 0 || !catalogKeyword.value.trim()))
+
 function openToolCatalog() {
-  // 后续接口：GET /api/v1/mcp/tools 返回工具目录，按工具粒度勾选后申请授权
-  Message.info('二期将在此打开 MCP 工具目录，支持按工具粒度勾选并申请挂载授权')
+  catalogChecked.value = [...selectedToolRefs.value]
+  catalogKeyword.value = ''
+  catalogVisible.value = true
+  void loadCatalogTools()
+}
+
+/** 拉取所有未下架服务的工具清单，弹窗打开后立刻就能按服务分组展示 */
+async function loadCatalogTools() {
+  catalogLoading.value = true
+  try {
+    await Promise.all(mcpMounts.value.map(row => ensureServiceTools(row.service.id)))
+  } finally {
+    catalogLoading.value = false
+  }
+}
+
+/** 单个工具勾选变化：同步服务级开关，保证两处状态一致 */
+function onCatalogToolChange(service: McpService, checked: boolean) {
+  const row = mcpMounts.value.find(m => m.service.id === service.id)
+  if (row) row.mounted = checked
+}
+
+/**
+ * 某服务分组的勾选变化：写回临时勾选，并同步该服务的挂载开关。
+ * 服务下只要还有被选的工具，服务开关就保持打开。
+ */
+function onCatalogGroupChange(service: McpService, checked: string[]) {
+  const prefix = `${serviceCodeOf(service)}.`
+  const others = catalogChecked.value.filter(ref => !ref.startsWith(prefix))
+  catalogChecked.value = [...others, ...checked]
+  onCatalogToolChange(service, checked.length > 0)
+}
+
+/** 服务整组全选/全不选 */
+function toggleCatalogService(service: McpService, refs: string[]) {
+  const set = new Set(catalogChecked.value)
+  const allChecked = refs.length > 0 && refs.every(ref => set.has(ref))
+  refs.forEach(ref => (allChecked ? set.delete(ref) : set.add(ref)))
+  catalogChecked.value = [...set]
+  onCatalogToolChange(service, !allChecked)
+}
+
+/** 保存时把弹窗选择写回工作台；弹窗关闭不落库，避免误操作直接生效 */
+function applyToolCatalog() {
+  selectedToolRefs.value = [...catalogChecked.value]
+  catalogVisible.value = false
+  const count = selectedToolRefs.value.length
+  Message.success(count ? `已选择 ${count} 个 MCP 工具，保存草稿后生效` : '已清空 MCP 工具挂载')
 }
 
 /* ---------------- HITL 配置 ---------------- */
@@ -896,11 +1120,45 @@ function sectionState(key: SectionKey) {
   switch (key) {
     case 'prompt': return systemPrompt.value.trim() ? '已填写提示词' : '待填写'
     case 'model': return currentModel.value?.name || '未选择'
-    case 'tools': return `${mountedCount.value} 个服务已挂载`
+    case 'tools': return selectedToolRefs.value.length
+      ? `${selectedToolRefs.value.length} 个工具`
+      : '未挂载'
     case 'knowledge': return `${knowledgeIds.value.length} 个知识库`
     case 'workflow': return referencedWorkflow.value?.name || '未引用'
     case 'hitl': return hitlEnabled.value ? '强制人工确认' : '未开启'
   }
+}
+
+/** 该服务是否有任一已选工具 */
+function hasToolsOfService(service: McpService): boolean {
+  const prefix = `${serviceCodeOf(service)}.`
+  return selectedToolRefs.value.some(ref => ref.startsWith(prefix))
+}
+
+/**
+ * 兼容历史数据：早期版本把服务 ID 直接写进 tools，
+ * 这里把它展开成「该服务下所有工具」的引用，避免旧智能体打开后工具消失。
+ * 展开需要工具清单，故异步补全；失败时保持原样，不影响其他配置。
+ */
+async function hydrateLegacyServiceRefs() {
+  const legacy = selectedToolRefs.value.filter(ref => mcpMounts.value.some(m => m.service.id === ref))
+  if (!legacy.length) return
+  // 记录展开前的快照：异步拉取期间用户若已改选工具，就放弃这次展开，不覆盖用户操作
+  const snapshot = [...selectedToolRefs.value]
+  const expanded: string[] = []
+  for (const serviceId of legacy) {
+    const row = mcpMounts.value.find(m => m.service.id === serviceId)
+    if (!row) continue
+    const tools = await ensureServiceTools(serviceId)
+    expanded.push(...tools.filter(t => t.enabled).map(t => toolRefOf(row.service, t.name)))
+  }
+  if (selectedToolRefs.value.join('|') !== snapshot.join('|')) return
+  selectedToolRefs.value = [...new Set([
+    ...selectedToolRefs.value.filter(ref => !legacy.includes(ref)),
+    ...expanded
+  ])]
+  mcpMounts.value = mcpMounts.value.map(row => ({ ...row, mounted: hasToolsOfService(row.service) }))
+  if (expanded.length) Message.info(`已将旧版按服务挂载的记录展开为 ${expanded.length} 个具体工具，保存后即为新格式`)
 }
 
 /** 把智能体详情回填到工作台各配置项（首次加载与回滚后刷新共用） */
@@ -910,10 +1168,13 @@ function applyAgentDetail(detail: Agent) {
   systemPrompt.value = detail.prompt || buildPrompt(detail.name)
   // 优先使用后端已保存的模型；未配置时不擅自替用户选择
   selectedModelId.value = detail.modelId || ''
+  // 工具回显：统一按「服务码.工具名」还原；历史数据里存的服务 ID 也兼容成「该服务全部工具」
+  selectedToolRefs.value = [...(detail.tools || [])]
   mcpMounts.value = mcpMounts.value.map(row => ({
     ...row,
-    mounted: (detail.tools || []).includes(row.service.id)
+    mounted: hasToolsOfService(row.service)
   }))
+  void hydrateLegacyServiceRefs()
   knowledgeIds.value = [...(detail.knowledgeIds || [])]
   workflowId.value = detail.workflowId && workflows.value.some(w => w.id === detail.workflowId && w.status === '已上线')
     ? detail.workflowId
@@ -948,7 +1209,7 @@ onMounted(async () => {
     models.value = modelList
     mcpMounts.value = mcpList
       .filter(s => s.status !== '已下架')
-      .map(s => ({ service: s, mounted: (detail.tools || []).includes(s.id) }))
+      .map(s => ({ service: s, mounted: false }))
     knowledge.value = kbList
     workflows.value = wfList
 
@@ -1059,6 +1320,25 @@ onMounted(async () => {
 }
 .metric span { font-size: 11px; color: var(--ink-3); }
 .metric b { font-size: 14px; }
+
+/* 已挂载工具回显：按服务分组展示具体工具名 */
+.mounted-tools { display: grid; gap: 10px; }
+.mounted-group {
+  border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+  background: var(--fill-1);
+}
+.tool-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+/* 工具目录弹窗 */
+.catalog-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.catalog-body { display: grid; gap: 12px; max-height: 52vh; overflow: auto; padding-right: 4px; }
+.catalog-group { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.catalog-group-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.catalog-tools { display: grid; gap: 6px; margin-top: 8px; }
+.catalog-tool { align-items: flex-start; }
+.catalog-tool :deep(.arco-checkbox-text) { width: 100%; }
+.catalog-tool-main b { font-size: 12.5px; }
+.catalog-tool-main .chip { margin-left: 6px; }
 
 @media (max-width: 1400px) {
   .workbench-grid { grid-template-columns: 190px minmax(0, 1fr); }

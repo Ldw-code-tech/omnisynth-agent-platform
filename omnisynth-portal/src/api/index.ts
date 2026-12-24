@@ -11,7 +11,7 @@
 import type {
   Agent, Announcement, ApprovalTask, AtomComponent, AuditLog, ChatMessage, ChatSession,
   AgentPromptView, ChatSource, ChatContentPart, ComponentItem, SkillMeta, SkillImportResult, AtomRunResult,
-  HitlTask, KnowledgeBase, McpService, ModelItem, PermissionItem, Role, RoleKey,
+  HitlTask, KnowledgeBase, McpService, McpToolView, ModelItem, PermissionItem, Role, RoleKey,
   Tenant, User, WorkTask, Workflow, FlowNode, FlowEdge, FlowNodeKind, LifecycleStatus, Priority,
   MenuConfigItem,
   DictTypeItem, DictEntryItem, DictOption,
@@ -2198,6 +2198,11 @@ export const api = {
 
   async listMcp(): Promise<McpService[]> {
     return request<McpService[]>('/v1/mcp/services')
+  },
+
+  /** 某 MCP 服务下的工具清单（工作台「从 MCP 服务目录选择工具」用） */
+  async listMcpTools(serviceId: string): Promise<McpToolView[]> {
+    return request<McpToolView[]>(`/v1/mcp/services/${encodeURIComponent(serviceId)}/tools`)
   },
 
   /* ============ 我的工作：会话 / 任务 / 待办 ============ */
