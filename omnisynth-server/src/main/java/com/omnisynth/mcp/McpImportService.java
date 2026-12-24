@@ -200,6 +200,33 @@ public class McpImportService {
         return sb.toString();
     }
 
+    /**
+     * 扫描仓库中所有 SKILL.md（技能导入）。
+     *
+     * <p>与 {@link #parse} 的区别：技能是自带完整描述的 Markdown，不需要大模型推断，
+     * 因此只做仓库抓取并原样返回文件，由前端逐个提交到已有的
+     * {@code /v1/skills/import} 完成入库。这样既复用现成的技能解析链路，
+     * 也不会为每个技能文件消耗一次模型调用。</p>
+     */
+    public McpImportDtos.RepoSkillsResult scanRepoSkills(McpImportDtos.ParseRequest request) {
+        if (request == null || request.repoUrl() == null || request.repoUrl().isBlank()) {
+            throw BizException.badRequest("仓库链接不能为空");
+        }
+        McpImportDtos.RepoContext context = repoFetcher.fetchSkillFiles(request.repoUrl().trim());
+        List<McpImportDtos.RepoSkillFile> skills = context.files().stream()
+                .map(f -> new McpImportDtos.RepoSkillFile(f.path(), f.content()))
+                .toList();
+        if (skills.isEmpty()) {
+            throw BizException.badRequest("该仓库未找到任何 SKILL.md。"
+                    + "技能仓库通常把技能放在 <目录>/SKILL.md，请确认仓库结构后重试");
+        }
+        auditService.success("扫描仓库技能", context.repo(), "技能导入",
+                context.repoType() + " · " + skills.size() + " 个 SKILL.md");
+        return new McpImportDtos.RepoSkillsResult(
+                context.repoUrl(), context.repoType(), context.owner(), context.repo(),
+                context.branch(), skills.size(), skills);
+    }
+
     /* ============================================================
      * 确认入库
      * ============================================================ */

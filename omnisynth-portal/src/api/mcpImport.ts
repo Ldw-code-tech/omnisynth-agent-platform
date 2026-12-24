@@ -100,3 +100,31 @@ export function listMcpImportJobs() {
 export function getMcpImportJob(id: string) {
   return request<McpImportParseResult>(`/v1/mcp/import/jobs/${encodeURIComponent(id)}`)
 }
+
+/** 仓库中的 SKILL.md：路径 + 原文 */
+export interface RepoSkillFile {
+  path: string
+  content: string
+}
+
+/** 仓库技能扫描结果 */
+export interface RepoSkillsResult {
+  repoUrl: string
+  repoType: string
+  owner: string
+  repo: string
+  branch: string
+  scannedFiles: number
+  skills: RepoSkillFile[]
+}
+
+/**
+ * 扫描仓库中的 SKILL.md：技能导入用。
+ * 不做大模型推断，直接返回原文，由前端逐个提交给 /v1/skills/import。
+ */
+export function scanRepoSkills(repoUrl: string) {
+  return request<RepoSkillsResult>('/v1/mcp/import/skills/scan', {
+    method: 'POST',
+    body: { repoUrl }
+  })
+}

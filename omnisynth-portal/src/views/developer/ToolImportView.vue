@@ -190,8 +190,7 @@
     </div>
 
     <!-- 任务详情抽屉：展示单个导入任务的解析结果与候选工具清单 -->
-    <a-drawer v-model:visible="detailVisible" title="导入任务详情" :width="560" :footer="false">
-      <a-spin :loading="detailLoading" style="width: 100%">
+    <a-drawer v-model:visible="detailVisible" title="导入任务详情" :width="560" :footer="false">      <a-spin :loading="detailLoading" style="width: 100%">
         <template v-if="detail">
           <div class="row gap6 wrap mb12">
             <span class="chip">{{ repoTypeLabel(detail.repoType) }}</span>
@@ -221,6 +220,25 @@
         </template>
       </a-spin>
     </a-drawer>
+
+    <!-- 解析进度遮罩：LLM 解析实测 46~165 秒，必须给出阻塞式反馈，否则用户会以为页面卡死 -->
+    <a-modal
+      :visible="parsing"
+      :footer="false"
+      :closable="false"
+      :mask-closable="false"
+      :width="460"
+      title="正在解析仓库"
+    >
+      <div class="progress-box">
+        <a-spin size="32" />
+        <div class="progress-step">{{ parseStep }}</div>
+        <a-progress :percent="parsePercent" :show-text="false" size="small" class="progress-bar" />
+        <div class="small muted center">
+          已用时 {{ elapsed }} 秒。大模型解析通常需要 45~120 秒，请勿关闭页面
+        </div>
+      </div>
+    </a-modal>
   </div>
 </template>
 
@@ -234,7 +252,7 @@
  * 关键交互：解析（带降级提示）、候选工具勾选编辑、确认导入、导入历史追溯。
  * 约束：仅允许公网 http/https 仓库链接；导入端点禁止 mock 地址；凭证只保存 secretRef 引用。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Message } from '@arco-design/web-vue'
 import {
@@ -277,10 +295,49 @@ const importing = ref(false)
 /* ---------------- 解析 ---------------- */
 // 仓库链接输入
 const repoUrl = ref('')
-// 解析中标记（后端需抓取外部仓库，耗时可达数秒）
+// 解析中标记（后端需抓取外部仓库并调用大模型，实测 45~165 秒）
 const parsing = ref(false)
 // 最近一次解析结果（任务 + 候选工具）
 const result = ref<McpImportParseResult | null>(null)
+
+/* ---------------- 解析进度（LLM 解析耗时长，必须给阻塞反馈） ---------------- */
+const parseStep = ref('正在抓取仓库文件…')
+const parsePercent = ref(5)
+const elapsed = ref(0)
+let progressTimer: ReturnType<typeof setInterval> | null = null
+
+/** 阶段文案与它对应的时间点（秒）：与后端「抓取 → 拼提示词 → 模型解析」的实际顺序一致 */
+const PARSE_STAGES: { at: number; text: string; percent: number }[] = [
+  { at: 0, text: '正在抓取仓库文件…', percent: 5 },
+  { at: 4, text: '已取到关键文件，正在筛选工具相关源码…', percent: 18 },
+  { at: 10, text: '正在调用大模型解析工具清单…', percent: 35 },
+  { at: 35, text: '大模型正在阅读 README 与源码…', percent: 55 },
+  { at: 60, text: '仍在解析中，仓库较大时会久一些…', percent: 72 },
+  { at: 100, text: '即将完成，正在整理候选工具…', percent: 88 },
+]
+
+function startParseProgress() {
+  elapsed.value = 0
+  parseStep.value = PARSE_STAGES[0].text
+  parsePercent.value = PARSE_STAGES[0].percent
+  progressTimer = setInterval(() => {
+    elapsed.value += 1
+    // 取最后一个已到达的阶段，进度条只前进不后退
+    const reached = PARSE_STAGES.filter((s) => elapsed.value >= s.at)
+    const stage = reached[reached.length - 1]
+    parseStep.value = stage.text
+    if (stage.percent > parsePercent.value) parsePercent.value = stage.percent
+  }, 1000)
+}
+
+function stopParseProgress() {
+  if (progressTimer) {
+    clearInterval(progressTimer)
+    progressTimer = null
+  }
+}
+
+onUnmounted(stopParseProgress)
 
 /** 发起解析：成功填充结果与确认表单预填，失败给出明确原因 */
 async function startParse() {
@@ -295,6 +352,7 @@ async function startParse() {
   }
   parsing.value = true
   result.value = null
+  startParseProgress()
   try {
     const res = await parseMcpRepo(url)
     result.value = res
@@ -310,6 +368,7 @@ async function startParse() {
   } catch (e) {
     Message.error((e as Error).message || '仓库解析失败')
   } finally {
+    stopParseProgress()
     parsing.value = false
   }
 }
@@ -444,6 +503,25 @@ async function viewJob(record: McpImportJobView) {
 .stretch .arco-btn {
   height: auto;
   min-height: 32px;
+}
+/* 解析进度遮罩：让漫长的模型解析有明确反馈 */
+.progress-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 0 12px;
+  text-align: center;
+}
+.progress-step {
+  font-size: 14px;
+  font-weight: 500;
+}
+.progress-bar {
+  width: 100%;
+}
+.center {
+  text-align: center;
 }
 .summary {
   margin: 0 0 12px;

@@ -143,6 +143,172 @@ public class McpRepoFetcher {
     }
 
     /* ============================================================
+     * SKILL.md 抓取（技能导入）
+     * ============================================================ */
+
+    /** 单个 SKILL.md 最大字符数：技能文档通常 5~20KB，给足余量但不无限膨胀 */
+    private static final int MAX_SKILL_CHARS = 60000;
+    /** 一次最多返回的 SKILL.md 数量 */
+    private static final int MAX_SKILL_FILES = 50;
+
+    /**
+     * 抓取仓库中所有 SKILL.md 原文。
+     *
+     * <p>与 {@link #fetch} 的区别：不做文件筛选、不调大模型，直接把仓库里的
+     * SKILL.md 原样返回，由调用方交给技能解析器逐个入库。
+     * 适配 Claude Skills / Agent Skills 等以 SKILL.md 描述能力的仓库布局。</p>
+     *
+     * @param repoUrl 仓库链接（http/https，公网）
+     * @return 仓库元信息与全部 SKILL.md 原文
+     */
+    public McpImportDtos.RepoContext fetchSkillFiles(String repoUrl) {
+        McpImportParser.validateRepoUrl(repoUrl);
+        String url = repoUrl.trim();
+        URI uri = URI.create(url);
+        String host = uri.getHost().toLowerCase(Locale.ROOT);
+        String path = uri.getPath() == null ? "" : uri.getPath();
+        path = path.replaceAll("\\.git$", "").replaceAll("^/+|/+$", "");
+        String[] segments = path.isEmpty() ? new String[0] : path.split("/");
+
+        String repoType;
+        String owner;
+        String repo;
+        String branch = null;
+        if (host.contains("github.com")) {
+            repoType = "github";
+            if (segments.length < 2) {
+                throw BizException.badRequest("GitHub 链接需形如 https://github.com/{owner}/{repo}");
+            }
+            owner = segments[0];
+            repo = segments[1];
+            branch = segments.length >= 4 && "tree".equals(segments[2]) ? segments[3] : null;
+        } else if (host.contains("gitee.com")) {
+            repoType = "gitee";
+            if (segments.length < 2) {
+                throw BizException.badRequest("Gitee 链接需形如 https://gitee.com/{owner}/{repo}");
+            }
+            owner = segments[0];
+            repo = segments[1];
+            branch = segments.length >= 4
+                    && ("tree".equals(segments[2]) || "blob".equals(segments[2])) ? segments[3] : null;
+        } else if (host.contains("gitlab.com")) {
+            repoType = "gitlab";
+            if (segments.length < 2) {
+                throw BizException.badRequest("GitLab 链接需形如 https://gitlab.com/{owner}/{repo}");
+            }
+            owner = segments[0];
+            repo = segments[1];
+            branch = segments.length >= 4
+                    && ("tree".equals(segments[2]) || "blob".equals(segments[2])) ? segments[3] : null;
+        } else {
+            throw BizException.badRequest("技能导入目前支持 GitHub / Gitee / GitLab 公开仓库：" + url);
+        }
+
+        try {
+            String effectiveBranch = branch == null
+                    ? defaultBranchOf(repoType, owner, repo) : branch;
+            List<String> allPaths = listRepoPaths(repoType, owner, repo, effectiveBranch);
+            List<String> skillPaths = allPaths.stream()
+                    .filter(p -> p.toLowerCase(Locale.ROOT).endsWith("skill.md"))
+                    .limit(MAX_SKILL_FILES)
+                    .toList();
+            List<McpImportDtos.RepoFile> files = new ArrayList<>();
+            for (String p : skillPaths) {
+                String raw = readRawFile(repoType, owner, repo, effectiveBranch, p);
+                if (raw != null && !raw.isBlank()) {
+                    String content = raw.length() > MAX_SKILL_CHARS
+                            ? raw.substring(0, MAX_SKILL_CHARS) : raw;
+                    files.add(new McpImportDtos.RepoFile(p, content));
+                }
+            }
+            return new McpImportDtos.RepoContext(
+                    repositoryUrl(repoType, owner, repo), repoType, owner, repo,
+                    effectiveBranch, "", files);
+        } catch (BizException e) {
+            throw e;
+        } catch (Exception e) {
+            log.warn("抓取仓库技能失败：{} {}", url, e.getMessage());
+            throw new BizException(502, "仓库抓取失败：" + e.getMessage()
+                    + "。请确认链接可公开访问");
+        }
+    }
+
+    /** 列仓库全部文件路径（不含目录） */
+    private List<String> listRepoPaths(String repoType, String owner, String repo, String effectiveBranch)
+            throws IOException, InterruptedException {
+        List<String> paths = new ArrayList<>();
+        switch (repoType) {
+            case "github" -> {
+                JsonNode tree = getJson("https://api.github.com/repos/" + owner + "/" + repo
+                        + "/git/trees/" + effectiveBranch + "?recursive=1");
+                for (JsonNode item : tree.path("tree")) {
+                    if ("blob".equals(item.path("type").asText())) {
+                        paths.add(item.path("path").asText());
+                    }
+                }
+            }
+            case "gitee" -> {
+                JsonNode tree = getJson("https://gitee.com/api/v5/repos/" + owner + "/" + repo
+                        + "/git/trees/" + effectiveBranch + "?recursive=1");
+                for (JsonNode item : tree.path("tree")) {
+                    if ("blob".equals(item.path("type").asText())) {
+                        paths.add(item.path("path").asText());
+                    }
+                }
+            }
+            default -> {
+                String projectPath = java.net.URLEncoder.encode(owner + "/" + repo,
+                        StandardCharsets.UTF_8).replace("+", "%20");
+                JsonNode tree = getJson("https://gitlab.com/api/v4/projects/" + projectPath
+                        + "/repository/tree?ref="
+                        + java.net.URLEncoder.encode(effectiveBranch, StandardCharsets.UTF_8)
+                        + "&recursive=true&per_page=100");
+                for (JsonNode item : tree) {
+                    if ("blob".equals(item.path("type").asText())) {
+                        paths.add(item.path("path").asText());
+                    }
+                }
+            }
+        }
+        return paths;
+    }
+
+    /** 仓库默认分支 */
+    private String defaultBranchOf(String repoType, String owner, String repo)
+            throws IOException, InterruptedException {
+        return switch (repoType) {
+            case "github" -> getJson("https://api.github.com/repos/" + owner + "/" + repo)
+                    .path("default_branch").asText("main");
+            case "gitee" -> getJson("https://gitee.com/api/v5/repos/" + owner + "/" + repo)
+                    .path("default_branch").asText("master");
+            default -> getJson("https://gitlab.com/api/v4/projects/"
+                    + java.net.URLEncoder.encode(owner + "/" + repo, StandardCharsets.UTF_8).replace("+", "%20"))
+                    .path("default_branch").asText("main");
+        };
+    }
+
+    /** 读取单个原始文件 */
+    private String readRawFile(String repoType, String owner, String repo, String branch, String path)
+            throws IOException, InterruptedException {
+        String rawUrl = switch (repoType) {
+            case "github" -> "https://raw.githubusercontent.com/" + owner + "/" + repo
+                    + "/" + branch + "/" + path;
+            case "gitee" -> "https://gitee.com/" + owner + "/" + repo + "/raw/" + branch + "/" + path;
+            default -> "https://gitlab.com/" + owner + "/" + repo + "/-/raw/" + branch + "/" + path;
+        };
+        return getText(rawUrl);
+    }
+
+    /** 规范化的仓库页面地址（回显给前端做外链） */
+    private String repositoryUrl(String repoType, String owner, String repo) {
+        return switch (repoType) {
+            case "github" -> "https://github.com/" + owner + "/" + repo;
+            case "gitee" -> "https://gitee.com/" + owner + "/" + repo;
+            default -> "https://gitlab.com/" + owner + "/" + repo;
+        };
+    }
+
+    /* ============================================================
      * GitHub
      * ============================================================ */
 

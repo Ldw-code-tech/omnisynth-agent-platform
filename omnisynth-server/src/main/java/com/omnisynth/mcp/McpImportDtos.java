@@ -40,6 +40,21 @@ public final class McpImportDtos {
     public record ParseRequest(@jakarta.validation.constraints.NotBlank(message = "仓库链接不能为空") String repoUrl) {
     }
 
+    /** 仓库技能文件：SKILL.md 路径 + 原文 */
+    public record RepoSkillFile(String path, String content) {
+    }
+
+    /** 仓库技能扫描结果 */
+    public record RepoSkillsResult(
+            String repoUrl,
+            String repoType,
+            String owner,
+            String repo,
+            String branch,
+            int scannedFiles,
+            List<RepoSkillFile> skills) {
+    }
+
     /** 解析结果：任务信息 + 候选工具清单 */
     public record ParseResult(
             String jobId,

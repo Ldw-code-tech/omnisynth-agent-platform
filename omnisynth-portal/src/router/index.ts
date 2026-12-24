@@ -95,6 +95,8 @@ const routes: RouteRecordRaw[] = [
       // 应用连接器（T-M8-05）：目录浏览、授权、启停与上架审核
       { path: 'developer/connectors', name: 'connectors', component: () => import('@/views/developer/ConnectorView.vue'), meta: { title: '应用连接器', module: 'developer' } },
       { path: 'developer/mcp-import', name: 'mcp-import', component: () => import('@/views/developer/ToolImportView.vue'), meta: { title: '工具导入', module: 'developer' } },
+      // 技能导入：从仓库批量导入 SKILL.md，入口在 MCP 服务页「添加服务」下拉
+      { path: 'developer/skill-import', name: 'skill-import', component: () => import('@/views/developer/SkillImportView.vue'), meta: { title: '技能导入', module: 'developer' } },
       { path: 'developer/mcp-builder', name: 'mcp-builder', component: () => import('@/views/developer/McpServerBuilderView.vue'), meta: { title: 'MCP Server 构建器', module: 'developer' } },
       // 发布渠道（T-M11-05）：渠道配置、嵌入代码与调用量
       { path: 'developer/channels', name: 'channels', component: () => import('@/views/developer/ChannelView.vue'), meta: { title: '发布渠道', module: 'developer' } },

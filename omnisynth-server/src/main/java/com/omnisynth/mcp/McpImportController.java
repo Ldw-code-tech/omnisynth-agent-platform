@@ -32,6 +32,13 @@ public class McpImportController {
         return ApiResult.ok(importService.parse(request));
     }
 
+    /** 扫描仓库中的 SKILL.md：技能导入用，不消耗模型调用 */
+    @PostMapping("/skills/scan")
+    public ApiResult<McpImportDtos.RepoSkillsResult> scanSkills(
+            @Valid @RequestBody McpImportDtos.ParseRequest request) {
+        return ApiResult.ok(importService.scanRepoSkills(request));
+    }
+
     /** 确认导入：注册 MCP 服务并登记工具 */
     @PostMapping("/confirm")
     public ApiResult<McpImportDtos.ConfirmResult> confirm(@Valid @RequestBody McpImportDtos.ConfirmRequest request) {

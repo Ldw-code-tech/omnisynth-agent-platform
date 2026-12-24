@@ -18,8 +18,12 @@
               <div class="dd-desc">已接入的第三方应用，授权后工具自动进网关</div>
             </a-doption>
             <a-doption value="import">
-              <b>从代码仓库导入</b>
-              <div class="dd-desc">粘贴 Git 地址，自动识别仓库里的工具</div>
+              <b>从代码仓库导入工具</b>
+              <div class="dd-desc">粘贴 Git 地址，自动识别仓库里的 MCP 工具</div>
+            </a-doption>
+            <a-doption value="skill">
+              <b>从代码仓库导入技能</b>
+              <div class="dd-desc">扫描仓库里的 SKILL.md，批量导入为技能</div>
             </a-doption>
             <a-doption value="builder">
               <b>自己构建 Server</b>
@@ -613,6 +617,10 @@ function onAddSelect(value: string | number | Record<string, unknown> | undefine
   }
   if (key === 'import') {
     router.push('/developer/mcp-import')
+    return
+  }
+  if (key === 'skill') {
+    router.push('/developer/skill-import')
     return
   }
   if (key === 'builder') {
