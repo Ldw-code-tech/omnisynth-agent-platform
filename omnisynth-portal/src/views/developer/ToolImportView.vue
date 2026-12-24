@@ -388,7 +388,8 @@ async function submitImport() {
     result.value = null
     repoUrl.value = ''
     loadJobs()
-    router.push('/developer/mcp')
+    // 带上 serviceId 过去，落地即打开该服务的详情，省掉「回列表再找一遍」
+    router.push({ path: '/developer/mcp', query: { serviceId: res.serviceId } })
   } catch (e) {
     Message.error((e as Error).message || '导入失败')
   } finally {

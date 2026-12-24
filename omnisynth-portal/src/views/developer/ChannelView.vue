@@ -180,7 +180,9 @@
       <template v-if="activeChannel">
         <div class="small muted mb12">
           渠道 <b class="mono">{{ activeChannel.id }}</b> · 状态 {{ activeChannel.status }}；
-          AppKey 请在「开发者中心 → 应用与密钥」中为所属应用创建后填入
+          AppKey 需为所属应用创建
+          <a-link @click="goAppKeys(activeChannel.appId)">去创建 AppKey</a-link>
+          后填入
         </div>
         <div class="code-block">
           <div class="code-h">
@@ -218,6 +220,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { Message, Modal } from '@arco-design/web-vue'
 import { IconPlus, IconRefresh } from '@arco-design/web-vue/es/icon'
+import { useRouter } from 'vue-router'
 import {
   api, channelApi, type DevAppView, type DevChannelPayload, type DevChannelView
 } from '@/api'
@@ -228,6 +231,12 @@ const keyword = ref('')
 const channels = ref<DevChannelView[]>([])
 const apps = ref<DevAppView[]>([])
 const agents = ref<Agent[]>([])
+const router = useRouter()
+
+/** 跳到开发者中心的「应用与密钥」并定位到该应用，省掉让用户自己去翻 */
+function goAppKeys(appId: string) {
+  router.push({ path: '/developer', query: { appId } })
+}
 
 const formVisible = ref(false)
 const editingId = ref('')

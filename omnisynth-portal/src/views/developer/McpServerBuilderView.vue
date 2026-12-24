@@ -39,6 +39,11 @@
                 <span class="chip" :class="statusClass(p.status)"><span class="dot"></span>{{ p.status }}</span>
               </div>
               <div class="tbl-sub mt8">{{ fmtTime(p.updatedAt) }} · {{ p.owner }}</div>
+              <!-- 评测运营导入评估集需要项目 ID，这里直接可复制，省掉人工翻查 -->
+              <div class="proj-id mt8" @click.stop="copyProjectId(p.id)" title="复制项目 ID">
+                <span class="mono">{{ p.id }}</span>
+                <icon-copy />
+              </div>
             </div>
           </a-spin>
         </div>
@@ -302,7 +307,7 @@
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Message } from '@arco-design/web-vue'
-import { IconDelete, IconPlus, IconRefresh } from '@arco-design/web-vue/es/icon'
+import { IconCopy, IconDelete, IconPlus, IconRefresh } from '@arco-design/web-vue/es/icon'
 import {
   createBuilderProject,
   deleteBuilderProject,
@@ -537,6 +542,16 @@ async function removeProject(id: string) {
   }
 }
 
+/** 复制项目 ID：评测运营的「从 MCP 评估集导入」需要粘贴这个值 */
+async function copyProjectId(id: string) {
+  try {
+    await navigator.clipboard.writeText(id)
+    Message.success('项目 ID 已复制，可粘贴到评测运营的评估集导入')
+  } catch {
+    Message.warning(`复制失败，请手动复制：${id}`)
+  }
+}
+
 /* ---------------- 保存项目 ---------------- */
 async function saveProject() {
   const name = form.name.trim()
@@ -767,6 +782,22 @@ onMounted(refreshList)
 }
 .proj-item:hover {
   border-color: var(--brand);
+}
+.proj-id {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--ink-3);
+  overflow: hidden;
+}
+.proj-id .mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.proj-id:hover {
+  color: var(--brand);
 }
 .proj-item.active {
   border-color: var(--brand);

@@ -12,86 +12,47 @@
     </div>
 
     <a-tabs v-model:active-key="activeTab" type="rounded" class="dev-tabs">
-      <!-- ================= MCP 工具接入 ================= -->
-      <a-tab-pane key="mcp" title="MCP 工具接入">
-        <div class="panel">
-          <div class="panel-h">
-            <div class="row gap8">
-              <b>MCP 服务清单</b>
-              <span class="chip">{{ services.length }} 个服务</span>
-              <span class="chip success">{{ mcpStats.onlineServices }} 个已上架</span>
+      <!-- ================= 接入概览：只读看板，具体操作跳对应页面 ================= -->
+      <a-tab-pane key="overview" title="接入概览">
+        <div class="stats-grid">
+          <div class="panel ov-card" @click="go('/developer/mcp')">
+            <div class="ov-k"><icon-link /> MCP 服务</div>
+            <div class="ov-v">{{ mcpStats.totalServices }}<small>个</small></div>
+            <div class="ov-sub">
+              已上架 {{ mcpStats.onlineServices }} · 工具 {{ mcpStats.totalTools }} 个
             </div>
-            <a-button type="primary" @click="openRegister">
-              <template #icon><icon-plus /></template>注册 MCP 服务
-            </a-button>
+            <div class="ov-go">进入管理 →</div>
           </div>
-
-          <a-table :data="services" :pagination="false" row-key="id" :loading="loading">
-            <template #columns>
-              <a-table-column title="服务" :width="240">
-                <template #cell="{ record }">
-                  <b>{{ record.name }}</b>
-                  <div class="small muted mono">{{ record.code }}</div>
-                  <div class="small muted ellipsis">{{ record.endpoint || 'mock 端点' }}</div>
-                </template>
-              </a-table-column>
-              <a-table-column title="系统" data-index="system" :width="110" />
-              <a-table-column title="协议 / 鉴权" :width="170">
-                <template #cell="{ record }">
-                  <span class="chip cyan">{{ record.transport }}</span>
-                  <span class="chip">{{ record.auth }}</span>
-                </template>
-              </a-table-column>
-              <a-table-column title="工具" :width="80">
-                <template #cell="{ record }"><span class="mono">{{ record.tools }}</span></template>
-              </a-table-column>
-              <a-table-column title="状态" :width="100">
-                <template #cell="{ record }">
-                  <span class="chip" :class="serviceStatusClass(record.status)">{{ record.status }}</span>
-                </template>
-              </a-table-column>
-              <a-table-column title="健康" :width="110">
-                <template #cell="{ record }">
-                  <span class="chip" :class="healthClass(record.healthStatus)">
-                    <span class="dot"></span>{{ record.healthStatus || '未知' }}
-                  </span>
-                </template>
-              </a-table-column>
-              <a-table-column title="调用 / 成功率" :width="150">
-                <template #cell="{ record }">
-                  <span class="mono">{{ record.calls.toLocaleString() }}</span>
-                  <span class="small muted"> · {{ record.successRate }}%</span>
-                </template>
-              </a-table-column>
-              <a-table-column title="操作" :width="380" fixed="right">
-                <template #cell="{ record }">
-                  <a-button size="mini" type="primary" @click="openTools(record)">工具与调试</a-button>
-                  <a-button size="mini" style="margin-left: 6px" @click="openEditService(record)">编辑</a-button>
-                  <a-button size="mini" style="margin-left: 6px" @click="checkHealth(record)">体检</a-button>
-                  <a-button
-                    size="mini"
-                    style="margin-left: 6px"
-                    :status="record.status === '已上架' ? 'warning' : 'success'"
-                    @click="toggleService(record)"
-                  >
-                    {{ record.status === '已上架' ? '下架' : '上架' }}
-                  </a-button>
-                  <a-button size="mini" status="danger" style="margin-left: 6px" @click="removeService(record)">
-                    删除
-                  </a-button>
-                </template>
-              </a-table-column>
-            </template>
-          </a-table>
+          <div class="panel ov-card" @click="go('/developer/connectors')">
+            <div class="ov-k"><icon-swap /> 应用连接器</div>
+            <div class="ov-v">{{ connectorCount }}<small>个</small></div>
+            <div class="ov-sub">授权后工具自动注册进 MCP 网关</div>
+            <div class="ov-go">去授权 →</div>
+          </div>
+          <div class="panel ov-card" @click="go('/developer/components')">
+            <div class="ov-k"><icon-tool /> 组件与技能</div>
+            <div class="ov-v">{{ catalogStats.total }}<small>个</small></div>
+            <div class="ov-sub">通用组件 / 原子能力 / 技能，已上线 {{ catalogStats.online }}</div>
+            <div class="ov-go">去管理 →</div>
+          </div>
+          <div class="panel ov-card" @click="go('/developer/channels')">
+            <div class="ov-k"><icon-apps /> 发布渠道</div>
+            <div class="ov-v">{{ channelCount }}<small>个</small></div>
+            <div class="ov-sub">把智能体嵌到外部系统与网页</div>
+            <div class="ov-go">去配置 →</div>
+          </div>
         </div>
 
         <div class="guide-grid mt16">
           <div class="panel">
-            <div class="panel-h"><b>接入五步</b><span class="chip">MCP 工具</span></div>
+            <div class="panel-h"><b>接入路径</b><span class="chip">按需选择</span></div>
             <div class="panel-b steps">
-              <div v-for="(s, i) in MCP_STEPS" :key="s.title" class="step">
+              <div v-for="(s, i) in ENTRY_PATHS" :key="s.title" class="step" @click="go(s.path)">
                 <span class="step-no">{{ i + 1 }}</span>
-                <div><b>{{ s.title }}</b></div>
+                <div>
+                  <b>{{ s.title }}</b>
+                  <div class="small muted">{{ s.desc }}</div>
+                </div>
               </div>
             </div>
           </div>
@@ -190,7 +151,7 @@
         </div>
       </a-tab-pane>
 
-      <!-- ================= 接入规范 ================= -->
+      <!-- ================= 应用与密钥 ================= -->
       <a-tab-pane key="apps" title="应用与密钥">
         <div class="row between mb12">
           <span></span>
@@ -313,141 +274,6 @@ curl -X POST https://{host}/api/v1/chat/sessions/{sessionId}/messages \
         </div>
       </a-tab-pane>
     </a-tabs>
-
-    <!-- 注册 MCP 服务 -->
-    <a-modal v-model:visible="registerVisible" :title="editingId ? '编辑 MCP 服务' : '注册 MCP 服务'" :width="560" :on-before-ok="submitRegister" :ok-text="editingId ? '保存' : '注册'" cancel-text="取消">
-      <a-form :model="registerForm" layout="vertical">
-        <a-form-item label="服务名称" required>
-          <a-input v-model="registerForm.name" placeholder="例如：合同系统服务" allow-clear />
-        </a-form-item>
-        <div class="form-grid">
-          <a-form-item label="所属系统">
-            <a-select v-model="registerForm.system">
-              <a-option v-for="s in SYSTEMS" :key="s" :value="s">{{ s }}</a-option>
-            </a-select>
-          </a-form-item>
-          <a-form-item label="传输协议">
-            <a-select v-model="registerForm.transport">
-              <a-option value="Streamable HTTP">Streamable HTTP</a-option>
-              <a-option value="SSE">SSE</a-option>
-              <a-option value="stdio">stdio</a-option>
-            </a-select>
-          </a-form-item>
-        </div>
-        <div class="form-grid">
-          <a-form-item label="鉴权方式">
-            <a-select v-model="registerForm.auth">
-              <a-option value="API Key">API Key</a-option>
-              <a-option value="OAuth2">OAuth2</a-option>
-              <a-option value="mTLS">mTLS</a-option>
-            </a-select>
-          </a-form-item>
-          <a-form-item label="凭证引用">
-            <a-input v-model="registerForm.secretRef" placeholder="env:OMNI_MCP_XXX，留空自动生成" allow-clear />
-          </a-form-item>
-        </div>
-        <a-form-item label="服务端点">
-          <a-input v-model="registerForm.endpoint" placeholder="https://mcp.example.com/tools，留空使用 mock 端点" allow-clear />
-        </a-form-item>
-        <a-form-item label="服务说明">
-          <a-textarea v-model="registerForm.description" :auto-size="{ minRows: 2, maxRows: 4 }" placeholder="说明该服务提供的能力与使用场景" />
-        </a-form-item>
-        <div class="small muted">{{ editingId ? '修改后立即生效；凭证引用留空表示保持原值。' : '注册后进入「调试中」，完成工具登记与体检后可上架；凭证仅保存引用，不落库明文。' }}</div>
-      </a-form>
-    </a-modal>
-
-    <!-- MCP 工具与调试 -->
-    <a-drawer v-model:visible="toolsVisible" :width="720" unmount-on-close>
-      <template #title>
-        <div class="drawer-title">
-          <b>{{ activeService?.name }}</b>
-          <span class="chip">{{ activeService?.code }}</span>
-          <span class="chip" :class="serviceStatusClass(activeService?.status || '')">{{ activeService?.status }}</span>
-        </div>
-      </template>
-
-      <div class="row gap8 mb12">
-        <a-button size="small" :loading="toolsLoading" @click="refreshTools">
-          <template #icon><icon-refresh /></template>刷新
-        </a-button>
-        <a-button size="small" :loading="syncing" @click="syncTools">
-          <template #icon><icon-swap /></template>同步 tools/list
-        </a-button>
-        <a-button size="small" type="primary" @click="openToolCreate">
-          <template #icon><icon-plus /></template>登记工具
-        </a-button>
-        <span class="small muted" style="margin-left: auto">端点：{{ activeService?.endpoint || 'mock' }}</span>
-      </div>
-
-      <a-spin :loading="toolsLoading" style="width: 100%">
-        <div class="tool-list">
-          <div v-for="tool in tools" :key="tool.id" class="tool-item">
-            <div class="row between">
-              <div class="row gap8">
-                <span class="mono tool-name">{{ tool.name }}</span>
-                <span class="chip cyan">{{ tool.method }}</span>
-                <span class="chip" :class="tool.enabled ? 'success' : ''">{{ tool.enabled ? '启用' : '停用' }}</span>
-              </div>
-              <div class="row gap6">
-                <a-button size="mini" @click="pickTool(tool)">调试</a-button>
-                <a-button size="mini" @click="openToolEdit(tool)">编辑</a-button>
-                <a-button size="mini" status="danger" @click="removeTool(tool)">删除</a-button>
-              </div>
-            </div>
-            <div class="small muted">{{ tool.description || '未填写描述' }}</div>
-            <pre class="schema-preview">{{ prettyJson(tool.inputSchema) }}</pre>
-          </div>
-          <a-empty v-if="!tools.length" description="暂无工具，可同步 tools/list 或手动登记" />
-        </div>
-      </a-spin>
-
-      <div class="panel mt16">
-        <div class="panel-h"><b>调试台</b><span class="small muted">真实调用，受限流与熔断保护</span></div>
-        <div class="panel-b">
-          <a-form :model="debugModel" layout="vertical">
-            <a-form-item label="工具">
-              <a-select v-model="invokeTool" placeholder="选择工具">
-                <a-option v-for="t in tools.filter(x => x.enabled)" :key="t.id" :value="t.name">{{ t.name }}</a-option>
-              </a-select>
-            </a-form-item>
-            <a-form-item label="参数（JSON）">
-              <a-textarea v-model="invokeParams" :auto-size="{ minRows: 4, maxRows: 8 }" class="mono" />
-            </a-form-item>
-          </a-form>
-          <div class="row gap8">
-            <a-button type="primary" :loading="invoking" :disabled="!invokeTool" @click="invokeToolCall">发起调用</a-button>
-            <span v-if="invokeResult" class="small muted">
-              {{ invokeResult.ok ? '调用成功' : '调用失败' }} · {{ invokeResult.latencyMs }}ms · {{ invokeResult.traceId }}
-            </span>
-          </div>
-          <pre v-if="invokeResult" class="invoke-result">{{ prettyJson(invokeResult.result ?? invokeResult.error) }}</pre>
-        </div>
-      </div>
-    </a-drawer>
-
-    <!-- 登记工具 -->
-    <a-modal v-model:visible="toolVisible" :title="editingToolId ? '编辑 MCP 工具' : '登记 MCP 工具'" :width="540" :on-before-ok="submitTool" :ok-text="editingToolId ? '保存' : '登记'" cancel-text="取消">
-      <a-form :model="toolForm" layout="vertical">
-        <a-form-item label="工具名称" required>
-          <a-input v-model="toolForm.name" placeholder="例如：query_contract" allow-clear />
-        </a-form-item>
-        <a-form-item label="工具描述">
-          <a-input v-model="toolForm.description" placeholder="说明工具用途" allow-clear />
-        </a-form-item>
-        <div class="form-grid">
-          <a-form-item label="方法">
-            <a-select v-model="toolForm.method">
-              <a-option value="POST">POST</a-option>
-              <a-option value="GET">GET</a-option>
-            </a-select>
-          </a-form-item>
-        </div>
-        <a-form-item label="示例参数（JSON）">
-          <a-textarea v-model="toolForm.sample" :auto-size="{ minRows: 3, maxRows: 6 }" class="mono" placeholder='{"contractId": "C-001"}' />
-        </a-form-item>
-        <div class="small muted">留空 Schema 时，系统会按示例参数自动推断入参结构。</div>
-      </a-form>
-    </a-modal>
 
     <!-- 接入智能体 -->
     <a-modal v-model:visible="agentVisible" title="接入智能体" :width="600" :on-before-ok="submitAgent" ok-text="创建草稿" cancel-text="取消">
@@ -773,8 +599,9 @@ curl -X POST https://{host}/api/v1/chat/sessions/{sessionId}/messages \
  */
 import { computed, onMounted, ref } from 'vue'
 import { Message, Modal } from '@arco-design/web-vue'
+import { useRouter, useRoute } from 'vue-router'
 import {
-  IconApps, IconPlus, IconRefresh, IconSafe, IconSwap, IconThunderbolt,
+  IconApps, IconLink, IconPlus, IconRefresh, IconSafe, IconSwap,
   IconTool, IconUserGroup
 } from '@arco-design/web-vue/es/icon'
 import {
@@ -782,11 +609,24 @@ import {
   type VersionDiffView, type VersionItemView
 } from '@/api'
 import { runtime } from '@/api/runtime'
+import { listConnectors } from '@/api/connector'
 import { useUserStore } from '@/stores/user'
-import type { Agent, AgentForm, LifecycleStatus, McpInvokeResult, McpService, McpStats, McpToolView, ModelItem, Priority, Workflow } from '@/types'
+import type { Agent, AgentForm, LifecycleStatus, McpStats, ModelItem, Priority, Workflow } from '@/types'
 
 const user = useUserStore()
-const activeTab = ref('mcp')
+const activeTab = ref('overview')
+const router = useRouter()
+const route = useRoute()
+
+/** 控制台跳转到各功能页：本页只做盘点与导航，不再重复实现子页面能力 */
+function go(path: string) {
+  router.push(path)
+}
+
+/** 概览卡数据：连接器数与组件数按需拉取，失败不影响主流程 */
+const connectorCount = ref(0)
+const catalogStats = ref({ total: 0, online: 0 })
+const channelCount = ref(0)
 
 /* ================= 开发者应用与 AppKey ================= */
 const devApps = ref<DevAppView[]>([])
@@ -806,7 +646,6 @@ const billing = ref<DevBilling | null>(null)
 const billingPeriod = ref('')
 const loading = ref(false)
 
-const services = ref<McpService[]>([])
 const mcpStats = ref<McpStats>({
   totalServices: 0, onlineServices: 0, totalTools: 0, totalCalls: 0, avgSuccessRate: 0, avgP95: 0
 })
@@ -816,39 +655,45 @@ const workflows = ref<Workflow[]>([])
 
 const pendingAgents = computed(() => agents.value.filter(a => a.status === '待审核').length)
 
-const SYSTEMS = ['企业微信', '会议系统', 'OA', '文档系统', 'CRM', '合同系统', '其他']
 const AGENT_FORMS: AgentForm[] = ['监测预警型', '流程执行型', '内容生成型', '检索问答型', '审核校验型', '交互服务型']
 interface SpecStep { title: string; where: string; desc: string; apis: string[]; tip?: string }
 
+/** 接入路径：控制台只做导航，具体操作在各页面完成，避免重复实现 */
+interface EntryPath { title: string; desc: string; path: string }
+const ENTRY_PATHS: EntryPath[] = [
+  { title: '已有第三方应用（企微、飞书等）', desc: '去应用连接器授权，工具自动注册进网关', path: '/developer/connectors' },
+  { title: '仓库里已有 MCP Server', desc: '去工具导入，粘贴仓库地址自动识别工具', path: '/developer/mcp-import' },
+  { title: '要从零做一个 Server', desc: '去构建器，定义→评审→生成代码→注册', path: '/developer/mcp-builder' },
+  { title: '已有现成 MCP 服务', desc: '去 MCP 服务页手动填端点与鉴权', path: '/developer/mcp' }
+]
+
+/** MCP 接入规范：与 MCP 服务页的实际操作顺序保持一致 */
 const MCP_STEPS: SpecStep[] = [
   {
-    title: '注册服务', where: '本页 · 注册 MCP 服务',
-    desc: '填写服务名称、所属系统、传输协议与真实端点地址，凭证以 env: 或 prop: 引用方式配置，不直接存明文。',
-    apis: ['POST /api/v1/mcp/services'],
-    tip: '端点需通过主机白名单校验，私网地址默认拒绝。'
+    title: '登记服务', where: 'MCP 服务 · 添加服务',
+    desc: '四种来源任选其一：连接器授权、仓库导入、构建器生成、手动填写端点。注册后统一进入「调试中」。',
+    apis: ['POST /api/v1/mcp/services', 'POST /api/v1/mcp/import/confirm', 'POST /api/v1/mcp/builder/projects/{id}/register']
   },
   {
-    title: '准备工具', where: '本页 · 工具列表',
-    desc: '在服务下声明可被调用的工具，逐个定义入参 Schema。也可从端点自动同步已有工具定义。',
-    apis: ['POST /api/v1/mcp/services/{id}/tools', 'POST /api/v1/mcp/services/{id}/tools/sync'],
-    tip: 'Schema 会作为调用时的入参校验依据，必填项与类型需准确。'
+    title: '同步工具', where: 'MCP 服务 · 服务详情',
+    desc: '调用 tools/list 拉取工具定义，也可手动登记或编辑入参 Schema。',
+    apis: ['POST /api/v1/mcp/services/{id}/tools/sync', 'POST /api/v1/mcp/services/{id}/tools'],
+    tip: '工具名与入参 Schema 决定智能体能否正确调用，建议保留描述。'
   },
   {
-    title: '调试调用', where: '本页 · 调试',
-    desc: '用真实参数发起一次 tools/call，确认返回结构与业务预期一致，再进入下一步。',
-    apis: ['POST /api/v1/mcp/services/{id}/invoke'],
-    tip: '调试期建议使用测试系统凭证，避免污染生产数据。'
+    title: '调试调用', where: 'MCP 服务 · 调试台',
+    desc: '选工具、填 JSON 参数后真实发起调用，确认返回结构符合预期。',
+    apis: ['POST /api/v1/mcp/services/{id}/invoke']
   },
   {
-    title: '健康体检', where: '本页 · 健康体检',
-    desc: '触发一次连通性与可用性探测，记录响应耗时；连续失败会进入熔断，需排查后重新体检。',
-    apis: ['POST /api/v1/mcp/services/{id}/health'],
+    title: '健康体检', where: 'MCP 服务 · 体检',
+    desc: '验证端点连通性与凭证有效性，结果写入健康状态，供清单展示与告警使用。',
+    apis: ['POST /api/v1/mcp/services/{id}/health']
   },
   {
-    title: '发布上架', where: '本页 · 服务状态',
-    desc: '将服务状态切换为发布态，此后可被平台内智能体与工作流引用；下线走同一接口回退。',
-    apis: ['POST /api/v1/mcp/services/{id}/status'],
-    tip: '发布、下架与每次调用都会写入审计日志。'
+    title: '上架挂载', where: 'MCP 服务 · 上架',
+    desc: '上架后服务才可被智能体引用，工具以「服务码.工具名」形式写入智能体配置。',
+    apis: ['POST /api/v1/mcp/services/{id}/status']
   }
 ]
 
@@ -890,25 +735,40 @@ const MCP_SECURITY = [
   '每次注册、上架、调用与体检均写入审计日志。'
 ]
 
-onMounted(loadAll)
+/** 首屏：支持从其他页面带 tab / appId 直达，例如渠道页点「去创建 AppKey」 */
+onMounted(async () => {
+  await loadAll()
+  const tab = typeof route.query.tab === 'string' ? route.query.tab : ''
+  if (tab) activeTab.value = tab
+  const appId = typeof route.query.appId === 'string' ? route.query.appId : ''
+  if (appId) {
+    activeTab.value = 'apps'
+    const target = devApps.value.find((a) => a.id === appId)
+    if (target) openKeys(target)
+  }
+})
 
 async function loadAll() {
   loading.value = true
   try {
-    const [serviceList, stats, agentList, modelList, workflowList, appList] = await Promise.all([
-      runtime.listMcpServices(),
+    const [stats, agentList, modelList, workflowList, appList, connectors, catalog] = await Promise.all([
       runtime.mcpStats(),
       api.listAgents(),
       api.listModels(),
       api.listWorkflows(),
-      api.listDevApps().catch(() => [] as DevAppView[])
+      api.listDevApps().catch(() => [] as DevAppView[]),
+      listConnectors().catch(() => []),
+      api.catalogStats().catch(() => null)
     ])
-    services.value = serviceList
     mcpStats.value = stats
     agents.value = agentList
     models.value = modelList
     workflows.value = workflowList
     devApps.value = appList
+    connectorCount.value = connectors.length
+    const total = (catalog?.components ?? 0) + (catalog?.atoms ?? 0)
+    catalogStats.value = { total, online: catalog?.online ?? 0 }
+    channelCount.value = devApps.value.length
   } catch (e) {
     Message.error((e as Error).message || '加载开发者中心数据失败')
   } finally {
@@ -1100,266 +960,6 @@ async function loadBilling() {
   } catch (e) {
     Message.error((e as Error).message || '账单加载失败')
   }
-}
-
-/* ================= MCP 服务 ================= */
-const registerVisible = ref(false)
-const editingId = ref<string | null>(null)
-const registerForm = ref({
-  name: '', system: '其他', transport: 'Streamable HTTP', auth: 'API Key',
-  endpoint: '', secretRef: '', description: ''
-})
-
-function openRegister() {
-  editingId.value = null
-  Object.assign(registerForm.value, {
-    name: '', system: '其他', transport: 'Streamable HTTP', auth: 'API Key',
-    endpoint: '', secretRef: '', description: ''
-  })
-  registerVisible.value = true
-}
-
-/** 编辑服务：只回填可修改字段，凭证引用不在响应中回显 */
-function openEditService(service: McpService) {
-  editingId.value = service.id
-  Object.assign(registerForm.value, {
-    name: service.name,
-    system: service.system,
-    transport: service.transport,
-    auth: service.auth,
-    endpoint: service.endpoint || '',
-    secretRef: '',
-    description: service.description || ''
-  })
-  registerVisible.value = true
-}
-
-async function submitRegister(): Promise<boolean> {
-  const name = registerForm.value.name.trim()
-  if (!name) {
-    Message.warning('请填写服务名称')
-    return false
-  }
-  const payload = {
-    name,
-    system: registerForm.value.system,
-    transport: registerForm.value.transport as McpService['transport'],
-    auth: registerForm.value.auth as McpService['auth'],
-    endpoint: registerForm.value.endpoint.trim(),
-    description: registerForm.value.description.trim()
-  }
-  const secretRef = registerForm.value.secretRef.trim()
-  try {
-    if (editingId.value) {
-      await runtime.updateMcpService(editingId.value, secretRef ? { ...payload, secretRef } : payload)
-      Message.success('服务配置已更新')
-    } else {
-      await runtime.registerMcpService({
-        ...payload,
-        endpoint: payload.endpoint || undefined,
-        description: payload.description || undefined,
-        secretRef: secretRef || undefined
-      })
-      Message.success('服务已注册，当前为调试中')
-    }
-    registerVisible.value = false
-    await loadAll()
-    return true
-  } catch (e) {
-    Message.error((e as Error).message || (editingId.value ? '保存失败' : '注册失败'))
-    return false
-  }
-}
-
-async function toggleService(service: McpService) {
-  const next: McpService['status'] = service.status === '已上架' ? '已下架' : '已上架'
-  try {
-    await runtime.updateMcpServiceStatus(service.id, next)
-    Message.success(next === '已上架' ? '服务已上架' : '服务已下架')
-    await loadAll()
-  } catch (e) {
-    Message.error((e as Error).message || '状态变更失败')
-  }
-}
-
-async function checkHealth(service: McpService) {
-  try {
-    const result = await runtime.checkMcpHealth(service.id)
-    if (result.ok) Message.success(`${service.name}：${result.message}`)
-    else Message.warning(`${service.name}：${result.message}`)
-    await loadAll()
-  } catch (e) {
-    Message.error((e as Error).message || '体检失败')
-  }
-}
-
-function removeService(service: McpService) {
-  Modal.confirm({
-    title: '删除 MCP 服务',
-    content: `确认删除「${service.name}」及其工具定义？已上架服务需先下架。`,
-    okText: '删除',
-    okButtonProps: { status: 'danger' },
-    cancelText: '取消',
-    onOk: async () => {
-      try {
-        await runtime.deleteMcpService(service.id)
-        Message.success('服务已删除')
-        await loadAll()
-      } catch (e) {
-        Message.error((e as Error).message || '删除失败')
-      }
-    }
-  })
-}
-
-/* ================= 工具与调试 ================= */
-const toolsVisible = ref(false)
-const toolsLoading = ref(false)
-const syncing = ref(false)
-const activeService = ref<McpService | null>(null)
-const tools = ref<McpToolView[]>([])
-const invokeTool = ref('')
-const invokeParams = ref('{}')
-const debugModel: Record<string, unknown> = {}
-const invoking = ref(false)
-const invokeResult = ref<McpInvokeResult | null>(null)
-
-async function openTools(service: McpService) {
-  activeService.value = service
-  toolsVisible.value = true
-  invokeResult.value = null
-  await refreshTools()
-}
-
-async function refreshTools() {
-  if (!activeService.value) return
-  toolsLoading.value = true
-  try {
-    tools.value = await runtime.listMcpTools(activeService.value.id)
-    if (!tools.value.some(t => t.name === invokeTool.value)) {
-      invokeTool.value = tools.value.find(t => t.enabled)?.name || ''
-      invokeParams.value = JSON.stringify(tools.value.find(t => t.enabled)?.sample || {}, null, 2)
-    }
-  } catch (e) {
-    Message.error((e as Error).message || '加载工具失败')
-  } finally {
-    toolsLoading.value = false
-  }
-}
-
-async function syncTools() {
-  if (!activeService.value) return
-  syncing.value = true
-  try {
-    tools.value = await runtime.syncMcpTools(activeService.value.id)
-    Message.success(`已同步 ${tools.value.length} 个工具`)
-    await loadAll()
-  } catch (e) {
-    Message.error((e as Error).message || '同步失败')
-  } finally {
-    syncing.value = false
-  }
-}
-
-function pickTool(tool: McpToolView) {
-  invokeTool.value = tool.name
-  invokeParams.value = JSON.stringify(tool.sample || {}, null, 2)
-  invokeResult.value = null
-}
-
-async function invokeToolCall() {
-  if (!activeService.value || !invokeTool.value) return
-  let params: Record<string, unknown>
-  try {
-    params = invokeParams.value.trim() ? JSON.parse(invokeParams.value) : {}
-  } catch {
-    Message.warning('参数不是合法 JSON')
-    return
-  }
-  invoking.value = true
-  invokeResult.value = null
-  try {
-    invokeResult.value = await runtime.invokeMcpTool(activeService.value.id, invokeTool.value, params)
-    Message.success(`调用成功 · ${invokeResult.value.latencyMs}ms`)
-    await loadAll()
-  } catch (e) {
-    Message.error((e as Error).message || '调用失败')
-  } finally {
-    invoking.value = false
-  }
-}
-
-/* ================= 工具登记 / 编辑 / 删除 ================= */
-const toolVisible = ref(false)
-const editingToolId = ref('')
-const toolForm = ref({ name: '', description: '', method: 'POST', sample: '{\n  \n}' })
-
-function openToolCreate() {
-  editingToolId.value = ''
-  Object.assign(toolForm.value, { name: '', description: '', method: 'POST', sample: '{\n  \n}' })
-  toolVisible.value = true
-}
-
-function openToolEdit(tool: McpToolView) {
-  editingToolId.value = tool.id
-  Object.assign(toolForm.value, {
-    name: tool.name,
-    description: tool.description || '',
-    method: tool.method || 'POST',
-    sample: JSON.stringify(tool.sample || {}, null, 2)
-  })
-  toolVisible.value = true
-}
-
-async function submitTool(): Promise<boolean> {
-  if (!activeService.value) return false
-  const name = toolForm.value.name.trim()
-  if (!name) {
-    Message.warning('请填写工具名称')
-    return false
-  }
-  const payload = {
-    name,
-    description: toolForm.value.description.trim(),
-    method: toolForm.value.method,
-    sample: toolForm.value.sample.trim() || '{}'
-  }
-  try {
-    if (editingToolId.value) {
-      await runtime.updateMcpTool(activeService.value.id, editingToolId.value, payload)
-      Message.success('工具已更新')
-    } else {
-      await runtime.addMcpTool(activeService.value.id, payload)
-      Message.success('工具已登记')
-    }
-    toolVisible.value = false
-    await refreshTools()
-    await loadAll()
-    return true
-  } catch (e) {
-    Message.error((e as Error).message || (editingToolId.value ? '更新失败' : '登记失败'))
-    return false
-  }
-}
-
-function removeTool(tool: McpToolView) {
-  if (!activeService.value) return
-  Modal.confirm({
-    title: '删除工具',
-    content: `确认删除工具「${tool.name}」？引用该工具的工作流需要同步调整。`,
-    okText: '删除',
-    okButtonProps: { status: 'danger' },
-    cancelText: '取消',
-    onOk: async () => {
-      try {
-        tools.value = await runtime.deleteMcpTool(activeService.value!.id, tool.id)
-        Message.success('工具已删除')
-        await loadAll()
-      } catch (e) {
-        Message.error((e as Error).message || '删除失败')
-      }
-    }
-  })
 }
 
 /* ================= 智能体接入 ================= */
@@ -1601,34 +1201,11 @@ const agentCard = computed(() => {
 })
 
 /* ================= 展示辅助 ================= */
-function serviceStatusClass(status: string) {
-  if (status === '已上架') return 'success'
-  if (status === '调试中') return 'warning'
-  return ''
-}
-
-function healthClass(status?: string) {
-  if (status === '健康') return 'success'
-  if (status === '异常') return 'danger'
-  return ''
-}
-
 function agentStatusClass(status: string) {
   if (status === '已上线') return 'success'
   if (status === '灰度中') return 'warning'
   if (status === '待审核') return 'primary'
   return ''
-}
-
-function prettyJson(value: unknown): string {
-  if (typeof value === 'string') {
-    try {
-      return JSON.stringify(JSON.parse(value), null, 2)
-    } catch {
-      return value
-    }
-  }
-  return JSON.stringify(value ?? {}, null, 2)
 }
 </script>
 
@@ -1652,7 +1229,18 @@ function prettyJson(value: unknown): string {
 .ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .guide-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
 .steps { display: flex; flex-direction: column; gap: 14px; }
+/* 概览四卡：整卡可点，视觉上明确「点进去才操作」 */
+.ov-card { padding: 16px 18px; cursor: pointer; transition: border-color .15s, transform .15s; }
+.ov-card:hover { border-color: var(--brand); transform: translateY(-1px); }
+.ov-k { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-3); }
+.ov-v { font-size: 26px; font-weight: 700; margin-top: 8px; line-height: 1; }
+.ov-v small { font-size: 12px; font-weight: 400; color: var(--ink-3); margin-left: 4px; }
+.ov-sub { font-size: 11.5px; color: var(--ink-3); margin-top: 8px; line-height: 1.6; }
+.ov-go { font-size: 12px; color: var(--brand); margin-top: 10px; }
+.step { cursor: pointer; }
+.step:hover b { color: var(--brand); }
 .step { display: flex; gap: 12px; align-items: center; }
 .step-no { width: 22px; height: 22px; flex-shrink: 0; border-radius: 50%; background: var(--brand-bg); color: var(--brand); font-size: 12px; font-weight: 700; display: grid; place-items: center; }
 .sec-item { display: flex; gap: 8px; align-items: flex-start; padding: 7px 0; color: var(--ink-2); font-size: 12.5px; }
@@ -1708,6 +1296,7 @@ function prettyJson(value: unknown): string {
 .agent-card { margin: 0; padding: 12px; background: var(--fill-1); border-radius: 8px; font-size: 11.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; }
 @media (max-width: 1100px) {
   .guide-grid { grid-template-columns: 1fr; }
+  .stats-grid { grid-template-columns: repeat(2, 1fr); }
   .form-grid { grid-template-columns: 1fr; }
 }
 </style>

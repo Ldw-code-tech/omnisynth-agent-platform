@@ -129,36 +129,14 @@ function iconOf(name: string) {
   return (ICON_OPTIONS[name] || IconApps) as never
 }
 
-/** 可作为新增菜单的页面池：现有路由中有明确 module 的静态页面，排除详情/编辑器类动态页 */
-const pagePool: { key: string; title: string; path: string; icon: string; module: string }[] = [
-  { key: 'home', title: '首页', path: '/home', icon: 'icon-home', module: 'home' },
-  { key: 'square', title: '智能体广场', path: '/square', icon: 'icon-apps', module: 'square' },
-  { key: 'work', title: '我的工作', path: '/work', icon: 'icon-file', module: 'work' },
-  { key: 'file-center', title: '文件中心', path: '/workspace/files', icon: 'icon-folder', module: 'work' },
-  { key: 'memory', title: '记忆系统', path: '/memory', icon: 'icon-bookmark', module: 'work' },
-  { key: 'knowledge', title: '知识库管理', path: '/knowledge', icon: 'icon-book', module: 'knowledge' },
-  { key: 'dispatch', title: '多智能体协调', path: '/dispatch', icon: 'icon-robot', module: 'dispatch' },
-  { key: 'tasks', title: '单智能体执行', path: '/tasks', icon: 'icon-command', module: 'dispatch' },
-  { key: 'create-agents', title: '创建中心', path: '/create', icon: 'icon-robot', module: 'create' },
-  { key: 'create-workflows', title: '工作流编排', path: '/create/workflows', icon: 'icon-branch', module: 'create' },
-  { key: 'prompt-library', title: '提示词模板', path: '/prompts', icon: 'icon-file', module: 'create' },
-  { key: 'expert-square', title: '专家广场', path: '/experts', icon: 'icon-user-group', module: 'create' },
-  { key: 'developer-components', title: '组件管理', path: '/developer/components', icon: 'icon-apps', module: 'developer' },
-  { key: 'developer-mcp', title: 'MCP 服务', path: '/developer/mcp', icon: 'icon-link', module: 'developer' },
-  { key: 'developer-mcp-import', title: '工具导入', path: '/developer/mcp-import', icon: 'icon-import', module: 'developer' },
-  { key: 'developer-mcp-builder', title: 'MCP Server 构建器', path: '/developer/mcp-builder', icon: 'icon-code', module: 'developer' },
-  { key: 'govern', title: '治理中心', path: '/govern', icon: 'icon-safe', module: 'govern' },
-  { key: 'operate', title: '运营中心', path: '/operate', icon: 'icon-bar-chart', module: 'operate' },
-  { key: 'developer', title: '开发者中心', path: '/developer', icon: 'icon-code', module: 'developer' },
-  { key: 'system-tenants', title: '租户管理', path: '/system/tenants', icon: 'icon-cloud', module: 'system' },
-  { key: 'system-users', title: '用户管理', path: '/system/users', icon: 'icon-robot', module: 'system' },
-  { key: 'system-roles', title: '角色管理', path: '/system/roles', icon: 'icon-safe', module: 'system' },
-  { key: 'system-permissions', title: '权限管理', path: '/system/permissions', icon: 'icon-link', module: 'system' },
-  { key: 'system-menus', title: '菜单管理', path: '/system/menus', icon: 'icon-menu', module: 'system' },
-  { key: 'system-dict', title: '字典管理', path: '/system/dict', icon: 'icon-book', module: 'system' },
-  { key: 'system-models', title: '模型管理', path: '/system/models', icon: 'icon-cloud', module: 'system' },
-  { key: 'system-settings', title: '系统设置', path: '/system/settings', icon: 'icon-command', module: 'system' }
-]
+/**
+ * 可作为新增菜单的页面池：直接从 MENUS 派生，保证与侧边栏菜单同一份数据源。
+ * 历史上这里维护过一份手写副本，导致新增子菜单后管理页缺失选项。
+ */
+const pagePool: { key: string; title: string; path: string; icon: string; module: string }[] =
+  MENUS.flatMap((m) => [m, ...(m.children || [])]).map((m) => ({
+    key: m.key, title: m.title, path: m.path, icon: m.icon, module: m.module
+  }))
 
 const configs = ref<MenuConfigItem[]>([])
 /** 合并后的菜单树（含被隐藏项，便于管理页操作） */

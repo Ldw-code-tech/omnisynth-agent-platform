@@ -170,7 +170,6 @@ const degradedMsg = ref('')
 const authResultMsg = ref('')
 
 const canOauth = computed(() => !!authTarget.value?.authorizeUrl)
-const canSubmitOauth = computed(() => authForm.value.mode === 'oauth2')
 
 onMounted(loadAll)
 
