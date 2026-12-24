@@ -134,6 +134,9 @@ omnisynth:
     allowed-hosts: ${OMNI_MCP_ALLOWED_HOSTS:}
     # 开发联调允许私网地址；生产环境必须置为 false，防止 SSRF
     allow-private-hosts: ${OMNI_MCP_ALLOW_PRIVATE_HOSTS:true}
+    # GitHub 只读令牌（可选）：仓库扫描走 GitHub API，匿名配额 60 次/小时，
+    # 配置后提升到 5000 次/小时，避免技能导入扫描大仓库时被限流
+    github-token: ${OMNI_MCP_GITHUB_TOKEN:}
     # 单次调用参数上限（字节）
     max-params-bytes: ${OMNI_MCP_MAX_PARAMS:32768}
     # 健康巡检：默认开启，只检查已上架服务

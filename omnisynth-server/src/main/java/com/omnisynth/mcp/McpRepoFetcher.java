@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.omnisynth.common.BizException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -57,9 +58,13 @@ public class McpRepoFetcher {
 
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
+    /** 可选 GitHub Token：把匿名 API 配额从 60 次/小时提升到 5000 次/小时 */
+    private final String githubToken;
 
-    public McpRepoFetcher(ObjectMapper objectMapper) {
+    public McpRepoFetcher(ObjectMapper objectMapper,
+                          @Value("${omnisynth.mcp.github-token:}") String githubToken) {
         this.objectMapper = objectMapper;
+        this.githubToken = githubToken == null ? "" : githubToken.trim();
         // 强制 HTTP/1.1：raw.githubusercontent.com 在 HTTP/2 下对连续请求易返回 RST_STREAM，
         // 表现为 "Stream cancelled"，HTTP/1.1 更稳定
         this.httpClient = HttpClient.newBuilder()
@@ -67,6 +72,24 @@ public class McpRepoFetcher {
                 .connectTimeout(Duration.ofSeconds(10))
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .build();
+    }
+
+    /**
+     * 构造 API 请求：配置了 Token 时自动附加鉴权头。
+     *
+     * <p>GitHub 匿名配额仅 60 次/小时，技能扫描需按目录下探，大仓库极易耗尽后返回 403；
+     * 配置 Token 后提升到 5000 次/小时。</p>
+     */
+    private HttpRequest.Builder apiRequest(String url) {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(20))
+                .header("Accept", "application/json")
+                .header("User-Agent", "OmniSynth-Platform/1.0 (MCP tool import)")
+                .GET();
+        if (!githubToken.isEmpty()) {
+            builder.header("Authorization", "Bearer " + githubToken);
+        }
+        return builder;
     }
 
     /**
@@ -633,12 +656,7 @@ public class McpRepoFetcher {
 
     /** GET JSON 响应 */
     private JsonNode getJson(String url) throws IOException, InterruptedException {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(url))
-                .timeout(Duration.ofSeconds(15))
-                .header("Accept", "application/json")
-                .header("User-Agent", "OmniSynth-Platform/1.0 (MCP tool import)")
-                .GET()
-                .build();
+        HttpRequest request = apiRequest(url).build();
         HttpResponse<String> response = httpClient.send(request,
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         if (response.statusCode() == 404) {
@@ -656,10 +674,8 @@ public class McpRepoFetcher {
 
     /** GET 文本响应；404 返回 null（文件可能不存在，不视为错误） */
     private String getText(String url) throws IOException, InterruptedException {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(url))
-                .timeout(Duration.ofSeconds(15))
-                .header("User-Agent", "OmniSynth-Platform/1.0 (MCP tool import)")
-                .GET()
+        HttpRequest request = apiRequest(url)
+                .header("Accept", "text/plain")
                 .build();
         HttpResponse<String> response = httpClient.send(request,
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));

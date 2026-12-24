@@ -60,6 +60,9 @@ services:
       JPA_DDL_AUTO: ${JPA_DDL_AUTO:-update}
       OMNI_SEED_ENABLED: ${OMNI_SEED_ENABLED:-true}
       OMNI_MCP_ALLOW_PRIVATE_HOSTS: ${OMNI_MCP_ALLOW_PRIVATE_HOSTS:-false}
+      # GitHub 只读令牌（可选）：技能/工具仓库扫描走 GitHub API，
+      # 匿名配额仅 60 次/小时，配置后提升到 5000 次/小时，避免大仓库扫描被限流
+      OMNI_MCP_GITHUB_TOKEN: ${OMNI_MCP_GITHUB_TOKEN:-}
       # --- 沙箱真实隔离（T-M1-02）--------------------------------------------
       # 后端容器内挂载宿主 docker.sock 后会拒绝启动，原因见 Dockerfile 注释；
       # 因此沙箱走后端自建的 Docker TCP 代理（sandbox-proxy 服务），代理再转发给宿主守护进程。
