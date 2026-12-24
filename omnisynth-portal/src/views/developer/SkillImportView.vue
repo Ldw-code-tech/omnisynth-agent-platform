@@ -247,6 +247,7 @@ async function startScan() {
     })
     Message.success(`扫描完成，找到 ${res.skills.length} 个 SKILL.md`)
   } catch (e) {
+    // 后端会把 GitHub 限流、目录为空等原因放在 message 里，直接透出便于用户判断下一步
     Message.error((e as Error).message || '仓库扫描失败')
   } finally {
     stopScanProgress()
