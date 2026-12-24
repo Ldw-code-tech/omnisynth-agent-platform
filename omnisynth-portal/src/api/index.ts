@@ -76,6 +76,11 @@ interface BackendAgent {
   apiHeaders?: string
   /** 是否已配置密钥；明文永不下发 */
   apiKeyConfigured?: boolean
+  /** 生成参数：工作台调好的温度 / Top P / 长度上限 / 频率惩罚，为空表示走平台默认值 */
+  temperature?: number
+  topP?: number
+  maxTokens?: number
+  frequencyPenalty?: number
 }
 
 interface BackendRole {
@@ -737,7 +742,11 @@ function toAgent(row: BackendAgent): Agent {
     apiProtocol: row.apiProtocol,
     apiModel: row.apiModel,
     apiHeaders: row.apiHeaders,
-    apiKeyConfigured: row.apiKeyConfigured
+    apiKeyConfigured: row.apiKeyConfigured,
+    temperature: row.temperature,
+    topP: row.topP,
+    maxTokens: row.maxTokens,
+    frequencyPenalty: row.frequencyPenalty
   }
 }
 
@@ -782,7 +791,12 @@ function toAgentRequest(payload: Partial<Agent> & {
     apiHeaders: payload.apiHeaders,
     apiKey: payload.apiKey,
     // 保存时指定版本号（受控）：留空则由后端按规则自动递增
-    version: payload.version
+    version: payload.version,
+    // 生成参数：工作台调好的温度 / Top P / 长度上限 / 频率惩罚，null 表示不改
+    temperature: payload.temperature,
+    topP: payload.topP,
+    maxTokens: payload.maxTokens,
+    frequencyPenalty: payload.frequencyPenalty
   }
 }
 

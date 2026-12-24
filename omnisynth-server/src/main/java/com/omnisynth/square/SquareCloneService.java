@@ -77,7 +77,8 @@ public class SquareCloneService {
                 source.visibleTo(), source.usageScopes(), source.manageScopes(), source.prompt(),
                 source.modelId(), source.tools(), source.knowledgeIds(), null,
                 source.accessMode(), source.externalUrl(), source.apiBaseUrl(),
-                source.apiProtocol(), source.apiModel(), source.apiHeaders(), null, null);
+                source.apiProtocol(), source.apiModel(), source.apiHeaders(), null, null,
+                source.temperature(), source.topP(), source.maxTokens(), source.frequencyPenalty());
         AgentEntity created = createAgent(request);
         auditService.success("复制智能体为草稿", created.getName(), "智能体", id);
         return new SquareDtos.CloneResult(SquareDtos.SUBJECT_AGENT, created.getId(), created.getName(), credit);

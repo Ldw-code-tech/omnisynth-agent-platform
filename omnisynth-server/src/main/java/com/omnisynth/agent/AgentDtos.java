@@ -1,5 +1,9 @@
 package com.omnisynth.agent;
 
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
@@ -59,7 +63,12 @@ public final class AgentDtos {
             /** 自定义请求头 JSON（不含密钥） */
             String apiHeaders,
             /** 是否已配置 API 密钥；密钥本身永不下发 */
-            boolean apiKeyConfigured
+            boolean apiKeyConfigured,
+            /** 生成参数：为空表示走平台默认值 */
+            Double temperature,
+            Double topP,
+            Integer maxTokens,
+            Double frequencyPenalty
     ) {
     }
 
@@ -102,7 +111,12 @@ public final class AgentDtos {
             /** API 接入：密钥明文；null 表示不修改，空串表示清除 */
             @Size(max = 500) String apiKey,
             /** 保存时指定的版本号（受控，v主.次）；留空则由后端自动递增 */
-            @Size(max = 16) String version
+            @Size(max = 16) String version,
+            /** 生成参数：null 表示本次不修改 */
+            @DecimalMin("0.0") @DecimalMax("2.0") Double temperature,
+            @DecimalMin("0.0") @DecimalMax("1.0") Double topP,
+            @Min(1) @Max(32768) Integer maxTokens,
+            @DecimalMin("-2.0") @DecimalMax("2.0") Double frequencyPenalty
     ) {
     }
 

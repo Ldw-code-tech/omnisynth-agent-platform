@@ -111,6 +111,16 @@ public class AgentEntity {
     @Column(columnDefinition = "TEXT")
     private String knowledgeIdsJson;
 
+    /** 工作台：生成参数，为空走平台默认值；试运行时随会话下发 */
+    private Double temperature;
+
+    @Column(name = "top_p")
+    private Double topP;
+
+    private Integer maxTokens;
+
+    private Double frequencyPenalty;
+
     /** 智能体头像 data URI（前端压缩为 128px 图片），空时前端按形态渲染默认图标 */
     @Column(columnDefinition = "TEXT")
     private String avatar;

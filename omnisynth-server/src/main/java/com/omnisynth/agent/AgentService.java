@@ -400,6 +400,10 @@ public class AgentService {
         config.put("manageScopes", readStringList(entity.getManageScopesJson()));
         config.put("tools", readStringList(entity.getToolsJson()));
         config.put("knowledgeIds", readStringList(entity.getKnowledgeIdsJson()));
+        config.put("temperature", entity.getTemperature());
+        config.put("topP", entity.getTopP());
+        config.put("maxTokens", entity.getMaxTokens());
+        config.put("frequencyPenalty", entity.getFrequencyPenalty());
         return config;
     }
 
@@ -427,7 +431,32 @@ public class AgentService {
         entity.setManageScopesJson(write(config.getOrDefault("manageScopes", List.of("平台管理员/Owner"))));
         entity.setToolsJson(write(config.getOrDefault("tools", List.of())));
         entity.setKnowledgeIdsJson(write(config.getOrDefault("knowledgeIds", List.of())));
+        // 老快照没有生成参数字段，回滚时按 null 处理即可（走平台默认值）
+        entity.setTemperature(num(config.get("temperature")));
+        entity.setTopP(num(config.get("topP")));
+        entity.setMaxTokens(intOrNull(config.get("maxTokens")));
+        entity.setFrequencyPenalty(num(config.get("frequencyPenalty")));
         entity.setUpdatedAt(LocalDateTime.now());
+    }
+
+    /** 快照里的数值可能是 Integer/Double/String，统一转 Double，无法解析时返回 null */
+    private Double num(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Number number) {
+            return number.doubleValue();
+        }
+        try {
+            return Double.valueOf(String.valueOf(value).trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private Integer intOrNull(Object value) {
+        Double parsed = num(value);
+        return parsed == null ? null : parsed.intValue();
     }
 
     private String str(Object value, String fallback) {
@@ -551,6 +580,19 @@ public class AgentService {
         entity.setManageScopesJson(write(defaultIfEmpty(request.manageScopes(), List.of("平台管理员/Owner"))));
         entity.setPrompt(request.prompt());
         entity.setModelId(request.modelId());
+        // 生成参数：null 表示本次不修改，避免工作台部分保存时把已有调参清空
+        if (request.temperature() != null) {
+            entity.setTemperature(request.temperature());
+        }
+        if (request.topP() != null) {
+            entity.setTopP(request.topP());
+        }
+        if (request.maxTokens() != null) {
+            entity.setMaxTokens(request.maxTokens());
+        }
+        if (request.frequencyPenalty() != null) {
+            entity.setFrequencyPenalty(request.frequencyPenalty());
+        }
         entity.setToolsJson(write(defaultIfEmpty(request.tools(), List.of())));
         entity.setKnowledgeIdsJson(write(defaultIfEmpty(request.knowledgeIds(), List.of())));
         // 头像：null 表示本次不修改（如工作台保存不携带），空串表示显式清除
@@ -643,7 +685,11 @@ public class AgentService {
                 entity.getApiModel(),
                 entity.getApiHeadersJson(),
                 // 密钥只回传「是否已配置」，明文永不离开后端
-                entity.getApiKeyRef() != null && !entity.getApiKeyRef().isBlank());
+                entity.getApiKeyRef() != null && !entity.getApiKeyRef().isBlank(),
+                entity.getTemperature(),
+                entity.getTopP(),
+                entity.getMaxTokens(),
+                entity.getFrequencyPenalty());
     }
 
     private Set<String> favoriteIds(String owner) {

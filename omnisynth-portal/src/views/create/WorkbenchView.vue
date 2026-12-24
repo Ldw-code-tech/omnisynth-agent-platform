@@ -172,7 +172,10 @@
               </div>
 
               <div class="field mt16">
-                <div class="field-h"><b>生成参数</b><span class="small muted">调试面板将使用当前参数试运行</span></div>
+                <div class="field-h">
+                  <b>生成参数</b>
+                  <span class="small muted">调好后点「保存草稿」存下来，试运行即按当前参数调用模型</span>
+                </div>
                 <div class="param-row">
                   <span>Temperature</span>
                   <a-slider v-model="params.temperature" :min="0" :max="2" :step="0.1" class="flex1" />
@@ -673,7 +676,12 @@ async function persistAgent(customVersionValue?: string): Promise<Agent | null> 
       knowledgeIds: knowledgeIds.value,
       workflowId: workflowId.value || undefined,
       hitl: hitlEnabled.value,
-      version: customVersionValue || undefined
+      version: customVersionValue || undefined,
+      // 生成参数跟随智能体保存，刷新或换设备回来看还是这套调参
+      temperature: params.temperature,
+      topP: params.topP,
+      maxTokens: params.maxTokens,
+      frequencyPenalty: params.frequencyPenalty
     })
     agent.value = updated
     return updated
@@ -900,6 +908,11 @@ function applyAgentDetail(detail: Agent) {
     ? detail.workflowId
     : ''
   hitlEnabled.value = detail.hitl
+  // 生成参数回填：后端为空说明该智能体没调过参，保持界面默认值即可
+  if (detail.temperature != null) params.temperature = detail.temperature
+  if (detail.topP != null) params.topP = detail.topP
+  if (detail.maxTokens != null) params.maxTokens = detail.maxTokens
+  if (detail.frequencyPenalty != null) params.frequencyPenalty = detail.frequencyPenalty
 }
 
 /** 回滚后按 id 重新拉取并回填，保证界面展示的是回滚后的真实配置 */
