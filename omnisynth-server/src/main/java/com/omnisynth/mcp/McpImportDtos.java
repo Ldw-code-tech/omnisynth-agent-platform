@@ -55,6 +55,18 @@ public final class McpImportDtos {
             List<RepoSkillFile> skills) {
     }
 
+    /** 批量导入仓库技能请求 */
+    public record RepoSkillImportRequest(String repoUrl, List<RepoSkillFile> skills) {
+    }
+
+    /** 单个技能的导入结果 */
+    public record RepoSkillImportItem(String path, boolean ok, String alias, String message) {
+    }
+
+    /** 批量导入结果 */
+    public record RepoSkillImportResult(int okCount, List<RepoSkillImportItem> items) {
+    }
+
     /** 解析结果：任务信息 + 候选工具清单 */
     public record ParseResult(
             String jobId,

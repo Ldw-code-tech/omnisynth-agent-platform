@@ -50,6 +50,8 @@ public class McpImportService {
     private final AuditService auditService;
     private final TenantScope tenantScope;
     private final ObjectMapper objectMapper;
+    /** 技能入库复用组件目录服务，避免另起一套技能创建逻辑 */
+    private final com.omnisynth.catalog.CatalogService catalogService;
 
     public McpImportService(McpImportJobRepository jobRepository,
                             McpRepoFetcher repoFetcher,
@@ -58,7 +60,8 @@ public class McpImportService {
                             ModelRouterService modelRouterService,
                             AuditService auditService,
                             TenantScope tenantScope,
-                            ObjectMapper objectMapper) {
+                            ObjectMapper objectMapper,
+                            com.omnisynth.catalog.CatalogService catalogService) {
         this.jobRepository = jobRepository;
         this.repoFetcher = repoFetcher;
         this.gatewayService = gatewayService;
@@ -67,6 +70,7 @@ public class McpImportService {
         this.auditService = auditService;
         this.tenantScope = tenantScope;
         this.objectMapper = objectMapper;
+        this.catalogService = catalogService;
     }
 
     /* ============================================================
@@ -204,9 +208,7 @@ public class McpImportService {
      * 扫描仓库中所有 SKILL.md（技能导入）。
      *
      * <p>与 {@link #parse} 的区别：技能是自带完整描述的 Markdown，不需要大模型推断，
-     * 因此只做仓库抓取并原样返回文件，由前端逐个提交到已有的
-     * {@code /v1/skills/import} 完成入库。这样既复用现成的技能解析链路，
-     * 也不会为每个技能文件消耗一次模型调用。</p>
+     * 因此只做仓库抓取并原样返回文件。入库由 {@link #importRepoSkills} 统一处理。</p>
      */
     public McpImportDtos.RepoSkillsResult scanRepoSkills(McpImportDtos.ParseRequest request) {
         if (request == null || request.repoUrl() == null || request.repoUrl().isBlank()) {
@@ -225,6 +227,125 @@ public class McpImportService {
         return new McpImportDtos.RepoSkillsResult(
                 context.repoUrl(), context.repoType(), context.owner(), context.repo(),
                 context.branch(), skills.size(), skills);
+    }
+
+    /**
+     * 批量导入仓库技能：逐个适配并入库，单条失败不阻塞其余。
+     *
+     * <p><b>格式适配</b>：Claude / Agent Skills 生态的 SKILL.md 只有
+     * {@code name} + {@code description}，而平台技能要求 {@code alias}（@别名）与
+     * {@code runtime}（执行方式）。直接提交会被校验拒绝，因此这里补齐：
+     * alias 取 name；runtime 缺省 TOOL 并指向同名工具（技能文档本身可被对话引用，
+     * 不绑定具体原子或工作流）。原文 frontmatter 已有的字段一律保留，不覆盖。</p>
+     */
+    public McpImportDtos.RepoSkillImportResult importRepoSkills(McpImportDtos.RepoSkillImportRequest request) {
+        if (request == null || request.skills() == null || request.skills().isEmpty()) {
+            throw BizException.badRequest("请至少选择一个要导入的技能");
+        }
+        List<McpImportDtos.RepoSkillImportItem> outcomes = new ArrayList<>();
+        int okCount = 0;
+        for (McpImportDtos.RepoSkillFile file : request.skills()) {
+            try {
+                String adapted = adaptSkillMarkdown(file.content());
+                var res = catalogService.importSkillMarkdown(null, adapted, false);
+                okCount++;
+                outcomes.add(new McpImportDtos.RepoSkillImportItem(
+                        file.path(), true,
+                        res.skillMeta() == null ? "" : String.valueOf(res.skillMeta().alias()),
+                        "已创建技能"));
+            } catch (BizException e) {
+                outcomes.add(new McpImportDtos.RepoSkillImportItem(
+                        file.path(), false, "", e.getMessage()));
+            } catch (Exception e) {
+                log.warn("技能导入失败：{}", file.path(), e);
+                outcomes.add(new McpImportDtos.RepoSkillImportItem(
+                        file.path(), false, "", "系统异常：" + e.getMessage()));
+            }
+        }
+        auditService.success("导入仓库技能", request.repoUrl() == null ? "" : request.repoUrl(), "技能导入",
+                "成功 " + okCount + " / " + request.skills().size() + " 个技能");
+        return new McpImportDtos.RepoSkillImportResult(okCount, outcomes);
+    }
+
+    /**
+     * 把第三方 SKILL.md 适配成平台技能格式。
+     *
+     * <p>只在缺少必填字段时补齐，已有字段一律保留，避免覆盖用户仓库里的真实配置。</p>
+     */
+    private String adaptSkillMarkdown(String content) {
+        if (content == null || content.isBlank()) {
+            throw BizException.badRequest("SKILL.md 内容为空");
+        }
+        String normalized = content.replace("\r\n", "\n").replace('\r', '\n');
+        // 解析 frontmatter 块
+        if (normalized.startsWith("---\n")) {
+            int end = normalized.indexOf("\n---", 4);
+            if (end > 0) {
+                String front = normalized.substring(4, end);
+                String rest = normalized.substring(end + 4);
+                return "---\n" + fillSkillFrontmatter(front) + rest;
+            }
+        }
+        // 没有 frontmatter：按平台格式补一段最小可用的
+        String name = deriveSkillName(normalized);
+        return "---\n" + fillSkillFrontmatter("name: " + name) + "\n" + normalized;
+    }
+
+    /** 补齐 alias 与 runtime：已有则原样保留 */
+    private String fillSkillFrontmatter(String front) {
+        String normalizedFront = front.endsWith("\n") ? front : front + "\n";
+        StringBuilder sb = new StringBuilder(normalizedFront);
+        String name = readFrontValue(normalizedFront, "name");
+        String alias = readFrontValue(normalizedFront, "alias");
+        if (alias == null || alias.isBlank()) {
+            String fallback = name == null || name.isBlank() ? "repo-skill" : name;
+            sb.append("alias: ").append(sanitizeAlias(fallback)).append("\n");
+        }
+        if (readFrontValue(normalizedFront, "runtime") == null) {
+            // 技能文档本身作为对话可引用的能力，缺省按 TOOL 运行时登记
+            sb.append("runtime: TOOL\n");
+        }
+        if (readFrontValue(normalizedFront, "toolname") == null) {
+            sb.append("toolName: ").append(sanitizeAlias(
+                    name == null || name.isBlank() ? "skill" : name)).append("\n");
+        }
+        return sb.toString();
+    }
+
+    /** 从 frontmatter 读单值字段 */
+    private String readFrontValue(String front, String key) {
+        for (String line : front.split("\n")) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith(key + ":")) {
+                String value = trimmed.substring(key.length() + 1).trim();
+                return value.isEmpty() ? null : value.replaceAll("^[\"']|[\"']$", "");
+            }
+        }
+        return null;
+    }
+
+    /** 没有 name 时从正文首个标题推导技能名 */
+    private String deriveSkillName(String content) {
+        for (String line : content.split("\n")) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith("#")) {
+                String title = trimmed.replaceAll("^#+\\s*", "").trim();
+                if (!title.isEmpty()) {
+                    return title;
+                }
+            }
+        }
+        return "repo-skill";
+    }
+
+    /** 别名只保留中文、字母、数字、下划线、短横 */
+    private String sanitizeAlias(String raw) {
+        String cleaned = raw.trim().replaceAll("[^\\u4e00-\\u9fa5a-zA-Z0-9_-]", "-")
+                .replaceAll("-{2,}", "-").replaceAll("^-|-$", "");
+        if (cleaned.isEmpty()) {
+            cleaned = "repo-skill";
+        }
+        return cleaned.length() > 40 ? cleaned.substring(0, 40) : cleaned;
     }
 
     /* ============================================================

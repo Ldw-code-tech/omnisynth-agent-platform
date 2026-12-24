@@ -120,11 +120,37 @@ export interface RepoSkillsResult {
 
 /**
  * 扫描仓库中的 SKILL.md：技能导入用。
- * 不做大模型推断，直接返回原文，由前端逐个提交给 /v1/skills/import。
+ * 不做大模型推断，直接返回原文，由 importRepoSkills 批量入库。
  */
 export function scanRepoSkills(repoUrl: string) {
   return request<RepoSkillsResult>('/v1/mcp/import/skills/scan', {
     method: 'POST',
     body: { repoUrl }
+  })
+}
+
+/** 单个技能的导入结果 */
+export interface RepoSkillImportItem {
+  path: string
+  ok: boolean
+  alias: string
+  message: string
+}
+
+/** 批量导入结果 */
+export interface RepoSkillImportResult {
+  okCount: number
+  items: RepoSkillImportItem[]
+}
+
+/**
+ * 批量导入仓库技能：后端统一补齐 alias / runtime 后入库。
+ * 第三方技能仓库（Claude / Agent Skills）只有 name + description，
+ * 与平台技能格式不一致，适配逻辑放在后端以免多处维护。
+ */
+export function importRepoSkills(repoUrl: string, skills: RepoSkillFile[]) {
+  return request<RepoSkillImportResult>('/v1/mcp/import/skills/import', {
+    method: 'POST',
+    body: { repoUrl, skills }
   })
 }

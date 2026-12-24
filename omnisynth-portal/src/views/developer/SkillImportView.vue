@@ -140,8 +140,7 @@ import {
   IconLink,
   IconSearch,
 } from '@arco-design/web-vue/es/icon'
-import { api } from '@/api'
-import { scanRepoSkills, type RepoSkillsResult } from '@/api/mcpImport'
+import { importRepoSkills, scanRepoSkills, type RepoSkillsResult } from '@/api/mcpImport'
 
 const router = useRouter()
 
@@ -289,7 +288,7 @@ interface ImportOutcome {
 }
 const imported = ref<ImportOutcome[]>([])
 
-/** 逐个导入：串行提交，单个失败不阻塞其余技能 */
+/** 批量导入：一次请求提交，后端做格式适配并逐个入库 */
 async function startImport() {
   const targets = skills.value.filter((s) => s.selected && s.status === '待导入')
   if (!targets.length) {
@@ -298,29 +297,34 @@ async function startImport() {
   }
   importing.value = true
   imported.value = []
-  let okCount = 0
-  for (const s of targets) {
-    try {
-      const res = await api.importSkill(s.content, false)
-      const label = res.skillMeta?.alias || res.componentId
-      s.status = '已导入'
-      s.message = `已创建技能 ${label}`
-      okCount++
-      imported.value.push({ path: s.path, ok: true, message: `已创建技能 ${label}` })
-    } catch (e) {
-      const msg = (e as Error).message || '导入失败'
-      // 同名别名冲突属于预期结果，标为跳过而非失败
-      const conflict = msg.includes('已存在同别名')
-      s.status = conflict ? '跳过' : '失败'
-      s.message = msg
-      imported.value.push({ path: s.path, ok: false, message: msg })
+  try {
+    const res = await importRepoSkills(
+      result.value?.repoUrl || repoUrl.value.trim(),
+      targets.map((s) => ({ path: s.path, content: s.content })),
+    )
+    // 把后端结果回填到对应行，便于用户直接看到哪条成功哪条失败
+    for (const item of res.items) {
+      const row = skills.value.find((s) => s.path === item.path)
+      if (!row) continue
+      if (item.ok) {
+        row.status = '已导入'
+        row.message = item.alias ? `已创建技能 ${item.alias}` : '已创建技能'
+      } else {
+        // 别名冲突属于预期结果，单独标为跳过便于区分
+        row.status = item.message.includes('已存在') ? '跳过' : '失败'
+        row.message = item.message
+      }
+      imported.value.push({ path: item.path, ok: item.ok, message: row.message })
     }
-  }
-  importing.value = false
-  if (okCount > 0) {
-    Message.success(`导入完成，成功 ${okCount} / ${targets.length} 个技能`)
-  } else {
-    Message.warning('没有技能导入成功，请查看下方结果明细')
+    if (res.okCount > 0) {
+      Message.success(`导入完成，成功 ${res.okCount} / ${res.items.length} 个技能`)
+    } else {
+      Message.warning('没有技能导入成功，请查看下方结果明细')
+    }
+  } catch (e) {
+    Message.error((e as Error).message || '技能导入失败')
+  } finally {
+    importing.value = false
   }
 }
 

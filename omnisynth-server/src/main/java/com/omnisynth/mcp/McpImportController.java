@@ -39,6 +39,13 @@ public class McpImportController {
         return ApiResult.ok(importService.scanRepoSkills(request));
     }
 
+    /** 批量导入仓库技能：后端统一做格式适配后入库 */
+    @PostMapping("/skills/import")
+    public ApiResult<McpImportDtos.RepoSkillImportResult> importSkills(
+            @RequestBody McpImportDtos.RepoSkillImportRequest request) {
+        return ApiResult.ok(importService.importRepoSkills(request));
+    }
+
     /** 确认导入：注册 MCP 服务并登记工具 */
     @PostMapping("/confirm")
     public ApiResult<McpImportDtos.ConfirmResult> confirm(@Valid @RequestBody McpImportDtos.ConfirmRequest request) {
