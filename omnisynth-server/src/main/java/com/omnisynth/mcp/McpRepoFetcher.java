@@ -60,7 +60,10 @@ public class McpRepoFetcher {
 
     public McpRepoFetcher(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
+        // 强制 HTTP/1.1：raw.githubusercontent.com 在 HTTP/2 下对连续请求易返回 RST_STREAM，
+        // 表现为 "Stream cancelled"，HTTP/1.1 更稳定
         this.httpClient = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(10))
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .build();
@@ -213,13 +216,19 @@ public class McpRepoFetcher {
                     .limit(MAX_SKILL_FILES)
                     .toList();
             List<McpImportDtos.RepoFile> files = new ArrayList<>();
+            List<String> failed = new ArrayList<>();
             for (String p : skillPaths) {
-                String raw = readRawFile(repoType, owner, repo, effectiveBranch, p);
+                String raw = readRawFileWithRetry(repoType, owner, repo, effectiveBranch, p);
                 if (raw != null && !raw.isBlank()) {
                     String content = raw.length() > MAX_SKILL_CHARS
                             ? raw.substring(0, MAX_SKILL_CHARS) : raw;
                     files.add(new McpImportDtos.RepoFile(p, content));
+                } else {
+                    failed.add(p);
                 }
+            }
+            if (!failed.isEmpty()) {
+                log.warn("以下 SKILL.md 抓取失败：{}", failed);
             }
             return new McpImportDtos.RepoContext(
                     repositoryUrl(repoType, owner, repo), repoType, owner, repo,
@@ -231,6 +240,32 @@ public class McpRepoFetcher {
             throw new BizException(502, "仓库抓取失败：" + e.getMessage()
                     + "。请确认链接可公开访问");
         }
+    }
+
+    /**
+     * 读取单个 SKILL.md，失败重试一次。
+     *
+     * <p>GitHub raw 在大仓库上偶发 HTTP/2 RST_STREAM（连接被对端重置），
+     * 单次失败不代表文件不存在，因此重试一次再判定失败。</p>
+     */
+    private String readRawFileWithRetry(String repoType, String owner, String repo,
+                                        String branch, String path)
+            throws IOException, InterruptedException {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                String raw = readRawFile(repoType, owner, repo, branch, path);
+                if (raw != null) {
+                    return raw;
+                }
+            } catch (IOException e) {
+                if (attempt == 1) {
+                    log.warn("SKILL.md 抓取失败（已重试）：{} {}", path, e.getMessage());
+                    return null;
+                }
+                Thread.sleep(300);
+            }
+        }
+        return null;
     }
 
     /** 列仓库全部文件路径（不含目录） */
