@@ -176,23 +176,32 @@
                   <b>生成参数</b>
                   <span class="small muted">调好后点「保存草稿」存下来，试运行即按当前参数调用模型</span>
                 </div>
-                <div class="param-row">
-                  <span>Temperature</span>
-                  <a-slider v-model="params.temperature" :min="0" :max="2" :step="0.1" class="flex1" />
-                  <span class="mono param-val">{{ params.temperature.toFixed(1) }}</span>
-                </div>
-                <div class="param-row">
-                  <span>Top P</span>
-                  <a-slider v-model="params.topP" :min="0" :max="1" :step="0.05" class="flex1" />
-                  <span class="mono param-val">{{ params.topP.toFixed(2) }}</span>
-                </div>
+                <!-- 长度上限是最常改的一项，留在高级选项外直接可见 -->
                 <div class="param-row">
                   <span>最大 Token</span>
                   <a-input-number v-model="params.maxTokens" :min="256" :step="256" class="flex1" />
                 </div>
-                <div class="param-row">
-                  <span>频率惩罚</span>
-                  <a-input-number v-model="params.frequencyPenalty" :min="-2" :max="2" :step="0.1" class="flex1" />
+                <!-- 其余三项属于调优项，收起避免干扰；展开状态不参与保存 -->
+                <div class="adv-toggle" @click="advancedOpen = !advancedOpen">
+                  <icon-down :class="{ rotated: advancedOpen }" />
+                  <span>高级选项</span>
+                  <span class="small muted">Temperature · Top P · 频率惩罚</span>
+                </div>
+                <div v-if="advancedOpen" class="adv-body">
+                  <div class="param-row">
+                    <span>Temperature</span>
+                    <a-slider v-model="params.temperature" :min="0" :max="2" :step="0.1" class="flex1" />
+                    <span class="mono param-val">{{ params.temperature.toFixed(1) }}</span>
+                  </div>
+                  <div class="param-row">
+                    <span>Top P</span>
+                    <a-slider v-model="params.topP" :min="0" :max="1" :step="0.05" class="flex1" />
+                    <span class="mono param-val">{{ params.topP.toFixed(2) }}</span>
+                  </div>
+                  <div class="param-row">
+                    <span>频率惩罚</span>
+                    <a-input-number v-model="params.frequencyPenalty" :min="-2" :max="2" :step="0.1" class="flex1" />
+                  </div>
                 </div>
               </div>
             </template>
@@ -394,7 +403,7 @@ import type { Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Message, Modal } from '@arco-design/web-vue'
 import {
-  IconBook, IconBranch, IconCode, IconHistory, IconInfoCircle, IconLeft, IconPlayArrow,
+  IconBook, IconBranch, IconCode, IconDown, IconHistory, IconInfoCircle, IconLeft, IconPlayArrow,
   IconPlus, IconSafe, IconSave, IconSend, IconSettings, IconSwap,
   IconThunderbolt, IconTool, IconUndo
 } from '@arco-design/web-vue/es/icon'
@@ -701,6 +710,8 @@ const params = reactive({
   maxTokens: 2048,
   frequencyPenalty: 0
 })
+/** 高级选项（Temperature / Top P / 频率惩罚）是否展开，纯界面状态，不落库 */
+const advancedOpen = ref(false)
 
 function selectModel(m: ModelItem) {
   if (m.status !== '启用') { Message.warning(`${m.name} 当前${m.status}，暂不可选`); return }
@@ -1004,6 +1015,15 @@ onMounted(async () => {
 .param-row { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; font-size: 12.5px; color: var(--ink-2); }
 .param-row > span:first-child { width: 96px; flex: 0 0 96px; }
 .param-val { width: 44px; text-align: right; color: var(--ink-1); }
+/* 高级选项折叠头：只做展开收起，不改变任何保存口径 */
+.adv-toggle {
+  display: flex; align-items: center; gap: 6px; padding: 8px 0 4px;
+  font-size: 12.5px; color: var(--ink-2); cursor: pointer; user-select: none;
+}
+.adv-toggle:hover { color: var(--primary-6, #165dff); }
+.adv-toggle .arco-icon { transition: transform .15s ease; }
+.adv-toggle .arco-icon.rotated { transform: rotate(90deg); }
+.adv-body { padding-top: 6px; }
 
 /* 工具 / 知识库 */
 .mcp-list { display: grid; gap: 8px; }
