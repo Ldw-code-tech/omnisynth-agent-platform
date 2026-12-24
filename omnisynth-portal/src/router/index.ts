@@ -83,13 +83,15 @@ const routes: RouteRecordRaw[] = [
       // 文档中心：统一归集接入文档、服务协议与合规材料，面向所有已登录用户
       { path: 'docs', redirect: '/docs/api' },
       { path: 'docs/:doc', name: 'docs', component: () => import('@/views/docs/DocsView.vue'), meta: { title: '文档中心', module: 'docs' } },
-      { path: 'developer', name: 'developer', component: () => import('@/views/developer/DeveloperView.vue'), meta: { title: '开发者中心', module: 'developer' } },
-      // 组件管理 / MCP 服务 / MCP Server 构建器：已从创建中心迁入开发者中心，旧路径重定向兼容历史链接
+      // 开发者中心：MCP 服务清单即主页，连接器 / 工具导入 / Server 构建器从主页「添加服务」下拉进入
+      { path: 'developer', name: 'developer', component: () => import('@/views/developer/McpView.vue'), meta: { title: 'MCP 服务', module: 'developer' } },
+      // 旧路径重定向兼容历史链接与浏览器书签
       { path: 'create/components', redirect: '/developer/components' },
-      { path: 'create/mcp', redirect: '/developer/mcp' },
+      { path: 'create/mcp', redirect: '/developer' },
       { path: 'create/mcp-builder', redirect: '/developer/mcp-builder' },
+      // 组件管理不再占菜单：清单已并入开发者中心主页，此路由保留供主页「去组件管理」跳转
       { path: 'developer/components', name: 'components', component: () => import('@/views/developer/ComponentView.vue'), meta: { title: '组件管理', module: 'developer' } },
-      { path: 'developer/mcp', name: 'mcp', component: () => import('@/views/developer/McpView.vue'), meta: { title: 'MCP 服务网关', module: 'developer' } },
+      { path: 'developer/mcp', redirect: '/developer' },
       // 应用连接器（T-M8-05）：目录浏览、授权、启停与上架审核
       { path: 'developer/connectors', name: 'connectors', component: () => import('@/views/developer/ConnectorView.vue'), meta: { title: '应用连接器', module: 'developer' } },
       { path: 'developer/mcp-import', name: 'mcp-import', component: () => import('@/views/developer/ToolImportView.vue'), meta: { title: '工具导入', module: 'developer' } },

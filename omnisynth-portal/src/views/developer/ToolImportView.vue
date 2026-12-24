@@ -5,7 +5,7 @@
         <h1>工具导入</h1>
       </div>
       <div class="acts">
-        <a-button @click="router.push('/developer/mcp')">
+        <a-button @click="router.push('/developer')">
           <template #icon><icon-link /></template>前往 MCP 服务
         </a-button>
       </div>
@@ -389,7 +389,7 @@ async function submitImport() {
     repoUrl.value = ''
     loadJobs()
     // 带上 serviceId 过去，落地即打开该服务的详情，省掉「回列表再找一遍」
-    router.push({ path: '/developer/mcp', query: { serviceId: res.serviceId } })
+    router.push({ path: '/developer', query: { serviceId: res.serviceId } })
   } catch (e) {
     Message.error((e as Error).message || '导入失败')
   } finally {

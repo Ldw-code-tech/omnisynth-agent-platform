@@ -25,7 +25,7 @@
           <ul>
             <li><a @click="emit('module', '/docs/api')">API 接入文档</a></li>
             <li><a @click="emit('module', '/docs/toolchain')">镜像与工具链</a></li>
-            <li><a @click="emit('module', '/developer/mcp')">MCP 服务网关</a></li>
+            <li><a @click="emit('module', '/developer')">MCP 服务网关</a></li>
             <li><a @click="emit('module', '/docs/sla')">服务等级协议</a></li>
           </ul>
         </div>

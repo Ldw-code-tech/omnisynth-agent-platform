@@ -4,7 +4,7 @@
       <div>
         <h1>MCP 服务</h1>
         <div class="small muted mt6">
-          所有 MCP 服务都从这里进入：注册、看工具、调试、体检、上下架，都在服务详情里完成
+          智能体能引用的一切能力都在这里：MCP 服务、组件、原子能力统一纳管，注册、看工具、调试、体检、上下架都在服务详情里完成
         </div>
       </div>
       <div class="acts">
@@ -41,8 +41,17 @@
     <div class="stats">
       <div class="stat-card">
         <div class="k">
-          已上架服务
+          服务总数
           <div class="stat-icon"><icon-link /></div>
+        </div>
+        <div class="v">
+          {{ metrics.total }}<small>MCP {{ services.length }} · 组件 {{ components.length }}</small>
+        </div>
+      </div>
+      <div class="stat-card">
+        <div class="k">
+          已上架服务
+          <div class="stat-icon"><icon-check-circle /></div>
         </div>
         <div class="v">
           {{ metrics.online }}<small>/ {{ services.length }}</small>
@@ -62,13 +71,6 @@
         </div>
         <div class="v">{{ metrics.calls.toLocaleString() }}<small>次</small></div>
       </div>
-      <div class="stat-card">
-        <div class="k">
-          平均成功率
-          <div class="stat-icon"><icon-check-circle /></div>
-        </div>
-        <div class="v">{{ metrics.avgSuccess }}<small>%</small></div>
-      </div>
     </div>
 
     <!-- 服务清单 -->
@@ -76,9 +78,15 @@
       <div class="panel-h">
         <div class="row gap8">
           <b>服务清单</b>
+          <a-radio-group v-model="source" type="button" size="small">
+            <a-radio value="全部">全部</a-radio>
+            <a-radio value="MCP 服务">MCP 服务</a-radio>
+            <a-radio value="组件">组件</a-radio>
+            <a-radio value="原子能力">原子能力</a-radio>
+          </a-radio-group>
           <a-input
             v-model="keyword"
-            placeholder="搜索服务名 / 系统 / 服务码"
+            placeholder="搜索名称 / 所属系统 / 描述"
             allow-clear
             size="small"
             class="search"
@@ -92,25 +100,28 @@
         :data="filteredServices"
         :loading="loading"
         :pagination="false"
-        row-key="id"
-        :scroll="{ x: 1280 }"
+        row-key="key"
+        :scroll="{ x: 1380 }"
       >
         <template #columns>
-          <a-table-column title="服务名" :width="230">
+          <a-table-column title="名称" :width="240">
             <template #cell="{ record }">
               <div class="tbl-title">{{ record.name }}</div>
-              <div class="tbl-sub">
-                <span class="mono">{{ record.code }}</span> · 负责人 {{ record.owner }}
-              </div>
+              <div class="tbl-sub">{{ record.description || '暂无描述' }}</div>
             </template>
           </a-table-column>
-          <a-table-column title="系统" data-index="system" :width="100" />
-          <a-table-column title="传输协议" :width="130">
+          <a-table-column title="来源" :width="105">
+            <template #cell="{ record }">
+              <span class="chip" :class="sourceClass(record.source)">{{ record.source }}</span>
+            </template>
+          </a-table-column>
+          <a-table-column title="系统 / 分类" data-index="group" :width="120" />
+          <a-table-column title="传输协议" :width="120">
             <template #cell="{ record }"
               ><span class="chip">{{ record.transport }}</span></template
             >
           </a-table-column>
-          <a-table-column title="鉴权" :width="95">
+          <a-table-column title="鉴权" :width="90">
             <template #cell="{ record }">
               <span class="chip" :class="authClass(record.auth)">{{ record.auth }}</span>
             </template>
@@ -127,14 +138,14 @@
               >
             </template>
           </a-table-column>
-          <a-table-column title="健康" :width="95">
+          <a-table-column title="健康" :width="90">
             <template #cell="{ record }">
               <span class="chip" :class="healthClass(record.healthStatus)">
                 <span class="dot"></span>{{ record.healthStatus || '未知' }}
               </span>
             </template>
           </a-table-column>
-          <a-table-column title="调用量" :width="95">
+          <a-table-column title="调用量" :width="90">
             <template #cell="{ record }"
               ><span class="mono">{{ record.calls.toLocaleString() }}</span></template
             >
@@ -142,27 +153,31 @@
           <a-table-column title="成功率" :width="85">
             <template #cell="{ record }">{{ record.successRate }}%</template>
           </a-table-column>
-          <a-table-column title="操作" :width="270" fixed="right">
+          <a-table-column title="操作" :width="250" fixed="right">
             <template #cell="{ record }">
-              <a-button size="mini" type="primary" @click="openDetail(record.id)">管理</a-button>
-              <a-button size="mini" style="margin-left: 6px" @click="checkHealth(record)"
-                >体检</a-button
-              >
-              <a-button
-                size="mini"
-                style="margin-left: 6px"
-                :status="record.status === '已上架' ? 'normal' : 'success'"
-                @click="toggleStatus(record)"
-              >
-                {{ record.status === '已上架' ? '下架' : '上架' }}
-              </a-button>
-              <a-button
-                size="mini"
-                status="danger"
-                style="margin-left: 6px"
-                @click="removeService(record)"
-                >删除</a-button
-              >
+              <!-- 组件与原子能力走各自的编辑页，MCP 服务在详情抽屉里管理 -->
+              <template v-if="record.source === 'MCP 服务'">
+                <a-button size="mini" type="primary" @click="openDetail(record.id)">管理</a-button>
+                <a-button size="mini" style="margin-left: 6px" @click="checkHealth(record)"
+                  >体检</a-button
+                >
+                <a-button
+                  size="mini"
+                  style="margin-left: 6px"
+                  :status="record.status === '已上架' ? 'normal' : 'success'"
+                  @click="toggleStatus(record)"
+                >
+                  {{ record.status === '已上架' ? '下架' : '上架' }}
+                </a-button>
+                <a-button
+                  size="mini"
+                  status="danger"
+                  style="margin-left: 6px"
+                  @click="removeService(record)"
+                  >删除</a-button
+                >
+              </template>
+              <a-button v-else size="mini" @click="goComponents">去组件管理</a-button>
             </template>
           </a-table-column>
         </template>
@@ -407,6 +422,7 @@ import {
   IconTool,
 } from '@arco-design/web-vue/es/icon'
 import { useRoute, useRouter } from 'vue-router'
+import { api } from '@/api'
 import { runtime } from '@/api/runtime'
 import type { McpInvokeResult, McpService, McpToolView } from '@/types'
 
@@ -418,19 +434,77 @@ const AUTHS: McpService['auth'][] = ['OAuth2', 'API Key', 'mTLS']
 const SYSTEMS = ['企业微信', '会议系统', 'OA 系统', '文档系统', 'CRM 系统', '工单系统', '其他']
 
 const services = ref<McpService[]>([])
+/**
+ * 组件与原子能力：与 MCP 服务同属「可被智能体引用的能力」，
+ * 在清单里合并展示并统一称为 MCP 服务，用来源标签区分数据归属。
+ * 数据仍由各自接口提供，不迁移到 MCP 服务表，避免丢失 category / engine 等专属字段。
+ */
+const components = ref<CapabilityRow[]>([])
 const loading = ref(true)
 const keyword = ref('')
+const source = ref<SourceFilter>('全部')
 
-/** 清单检索：服务名、系统、服务码三处命中任一即可 */
+/** 清单行：MCP 服务与组件统一成同一套列 */
+type SourceKind = 'MCP 服务' | '组件' | '原子能力'
+type SourceFilter = '全部' | SourceKind
+
+interface CapabilityRow {
+  /** 表格 row-key，前缀区分不同来源的 id */
+  key: string
+  id: string
+  source: SourceKind
+  name: string
+  /** MCP 服务为所属系统，组件为分类 */
+  group: string
+  transport: string
+  auth: string
+  tools: number
+  status: string
+  healthStatus?: McpService['healthStatus']
+  calls: number
+  successRate: number
+  owner: string
+  description: string
+}
+
+/** 把 MCP 服务映射为清单行 */
+function serviceRow(s: McpService): CapabilityRow {
+  return {
+    key: s.id,
+    id: s.id,
+    source: 'MCP 服务',
+    name: s.name,
+    group: s.system,
+    transport: s.transport,
+    auth: s.auth,
+    tools: s.tools,
+    status: s.status,
+    healthStatus: s.healthStatus,
+    calls: s.calls,
+    successRate: s.successRate,
+    owner: s.owner,
+    description: s.description || '',
+  }
+}
+
+/** 三类来源合并后的完整清单 */
+const rows = computed<CapabilityRow[]>(() => [
+  ...services.value.map(serviceRow),
+  ...components.value,
+])
+
+/** 清单检索：名称、所属系统/分类、服务码三处命中任一即可 */
 const filteredServices = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
-  if (!kw) return services.value
-  return services.value.filter(
-    (s) =>
-      s.name.toLowerCase().includes(kw) ||
-      (s.system || '').toLowerCase().includes(kw) ||
-      (s.code || '').toLowerCase().includes(kw),
-  )
+  return rows.value.filter((r) => {
+    if (source.value !== '全部' && r.source !== source.value) return false
+    if (!kw) return true
+    return (
+      r.name.toLowerCase().includes(kw) ||
+      r.group.toLowerCase().includes(kw) ||
+      r.description.toLowerCase().includes(kw)
+    )
+  })
 })
 
 const metrics = computed(() => {
@@ -440,8 +514,20 @@ const metrics = computed(() => {
   const avgSuccess = services.value.length
     ? services.value.reduce((sum, s) => sum + s.successRate, 0) / services.value.length
     : 0
-  return { online, tools, calls, avgSuccess: avgSuccess.toFixed(1) }
+  return {
+    online,
+    tools,
+    calls,
+    avgSuccess: avgSuccess.toFixed(1),
+    total: services.value.length + components.value.length,
+  }
 })
+
+/** 来源标签配色：MCP 服务为主色，组件与原子能力用中性色区分 */
+function sourceClass(s: SourceKind): string {
+  return s === 'MCP 服务' ? 'primary' : s === '组件' ? 'cyan' : 'purple'
+}
+
 
 function statusClass(s: string): string {
   return s === '已上架' ? 'success' : s === '调试中' ? 'warning' : ''
@@ -471,7 +557,45 @@ function prettyJson(value: unknown): string {
 async function loadAll() {
   loading.value = true
   try {
-    services.value = await runtime.listMcpServices()
+    // 三类能力并发拉取；组件侧失败不阻塞服务清单，避免一个接口异常导致整页空白
+    const [list, comps, atoms] = await Promise.all([
+      runtime.listMcpServices(),
+      api.listComponents().catch(() => []),
+      api.listAtoms().catch(() => []),
+    ])
+    services.value = list
+    components.value = [
+      ...comps.map((c) => ({
+        key: `c-${c.id}`,
+        id: c.id,
+        source: '组件' as const,
+        name: c.name,
+        group: c.category,
+        transport: '—',
+        auth: '—',
+        tools: 1,
+        status: c.status,
+        calls: c.calls,
+        successRate: c.successRate,
+        owner: '—',
+        description: c.description,
+      })),
+      ...atoms.map((a) => ({
+        key: `a-${a.id}`,
+        id: a.id,
+        source: '原子能力' as const,
+        name: a.name,
+        group: a.category,
+        transport: '—',
+        auth: '—',
+        tools: 1,
+        status: a.status,
+        calls: a.calls,
+        successRate: a.successRate,
+        owner: a.engine,
+        description: a.description,
+      })),
+    ]
   } catch (e) {
     Message.error((e as Error).message || 'MCP 服务清单加载失败')
   } finally {
@@ -496,6 +620,11 @@ function onAddSelect(value: string | number | Record<string, unknown> | undefine
     return
   }
   openCreate()
+}
+
+/** 组件行跳转到组件管理页做精细化编辑（组件详情不在本页抽屉内展开） */
+function goComponents() {
+  router.push('/developer/components')
 }
 
 /* ---------------- 新增 / 编辑服务 ---------------- */

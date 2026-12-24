@@ -15,7 +15,7 @@
       <!-- ================= 接入概览：只读看板，具体操作跳对应页面 ================= -->
       <a-tab-pane key="overview" title="接入概览">
         <div class="stats-grid">
-          <div class="panel ov-card" @click="go('/developer/mcp')">
+          <div class="panel ov-card" @click="go('/developer')">
             <div class="ov-k"><icon-link /> MCP 服务</div>
             <div class="ov-v">{{ mcpStats.totalServices }}<small>个</small></div>
             <div class="ov-sub">
@@ -664,7 +664,7 @@ const ENTRY_PATHS: EntryPath[] = [
   { title: '已有第三方应用（企微、飞书等）', desc: '去应用连接器授权，工具自动注册进网关', path: '/developer/connectors' },
   { title: '仓库里已有 MCP Server', desc: '去工具导入，粘贴仓库地址自动识别工具', path: '/developer/mcp-import' },
   { title: '要从零做一个 Server', desc: '去构建器，定义→评审→生成代码→注册', path: '/developer/mcp-builder' },
-  { title: '已有现成 MCP 服务', desc: '去 MCP 服务页手动填端点与鉴权', path: '/developer/mcp' }
+  { title: '已有现成 MCP 服务', desc: '去 MCP 服务页手动填端点与鉴权', path: '/developer' }
 ]
 
 /** MCP 接入规范：与 MCP 服务页的实际操作顺序保持一致 */

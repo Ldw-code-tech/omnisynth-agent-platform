@@ -677,7 +677,7 @@ function searchHitRoute(hit: ApiSearchHit) {
       return { path: '/knowledge' }
     case 'MCP 服务':
       // 带上命中的服务 ID，落地直接打开该服务详情，而不是让用户回列表再找
-      return { path: '/developer/mcp', query: { serviceId: hit.id } }
+      return { path: '/developer', query: { serviceId: hit.id } }
     case '用户':
       return { path: '/system/users' }
     case '公告':

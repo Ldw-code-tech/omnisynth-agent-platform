@@ -49,15 +49,12 @@ export const MENUS: MenuItem[] = [
     ]
   },
   {
-    // 开发者中心：控制台做接入盘点与导航，各能力页只保留一个入口，避免同一功能多页重复
+    // 开发者中心：MCP 服务清单即主页，承载全部接入方式。
+    // 连接器 / 工具导入 / Server 构建器不单独占菜单，统一从主页「添加服务」下拉进入，
+    // 避免用户在多个入口之间猜测该走哪条路径。
     key: 'developer', title: '开发者中心', path: '/developer', icon: 'icon-code', module: 'developer',
     children: [
-      { key: 'developer-console', title: '接入控制台', path: '/developer', icon: 'icon-apps', module: 'developer' },
-      { key: 'developer-mcp', title: 'MCP 服务', path: '/developer/mcp', icon: 'icon-link', module: 'developer' },
-      { key: 'developer-connectors', title: '应用连接器', path: '/developer/connectors', icon: 'icon-link', module: 'developer' },
-      { key: 'developer-mcp-import', title: '工具导入', path: '/developer/mcp-import', icon: 'icon-import', module: 'developer' },
-      { key: 'developer-mcp-builder', title: 'MCP Server 构建器', path: '/developer/mcp-builder', icon: 'icon-code', module: 'developer' },
-      { key: 'developer-components', title: '组件管理', path: '/developer/components', icon: 'icon-apps', module: 'developer' },
+      { key: 'developer-mcp', title: 'MCP 服务', path: '/developer', icon: 'icon-link', module: 'developer' },
       { key: 'developer-channels', title: '发布渠道', path: '/developer/channels', icon: 'icon-import', module: 'developer' },
       { key: 'developer-eval', title: '评测运营', path: '/developer/eval', icon: 'icon-check-circle', module: 'developer' }
     ]

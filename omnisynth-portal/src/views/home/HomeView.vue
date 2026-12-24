@@ -193,7 +193,7 @@ const quickLinks = computed(() => {
     { label: '知识库', path: '/knowledge', icon: IconBook, bg: '#fff7e8', color: '#ff7d00', module: 'knowledge' },
     // 模型管理已迁入系统管理，仅超级管理员可访问
     { label: '模型管理', path: '/system/models', icon: IconCloud, bg: '#f5e8ff', color: '#722ed1', module: 'system' },
-    { label: 'MCP 服务', path: '/developer/mcp', icon: IconLink, bg: '#e8fffb', color: '#13c2c2', module: 'developer' },
+    { label: 'MCP 服务', path: '/developer', icon: IconLink, bg: '#e8fffb', color: '#13c2c2', module: 'developer' },
     { label: '工作流', path: '/create/workflows', icon: IconBranch, bg: '#e8f3ff', color: '#165dff', module: 'create' }
   ]
   return list.filter(q => user.canAccess(q.module))

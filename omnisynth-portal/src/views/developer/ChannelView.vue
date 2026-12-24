@@ -3,6 +3,9 @@
     <div class="page-head">
       <div>
         <h1>发布渠道</h1>
+        <div class="small muted mt6">
+          把智能体嵌到别人的网页里：选应用和智能体 → 建渠道 → 复制一段代码贴到网站，访客即可直接对话
+        </div>
       </div>
       <div class="acts">
         <a-button :loading="loading" @click="loadAll">
@@ -11,25 +14,6 @@
         <a-button type="primary" @click="openCreate">
           <template #icon><icon-plus /></template>新建渠道
         </a-button>
-      </div>
-    </div>
-
-    <div class="stats">
-      <div class="stat-card">
-        <div class="k">渠道总数</div>
-        <div class="v">{{ channels.length }}<small>个</small></div>
-      </div>
-      <div class="stat-card">
-        <div class="k">启用中</div>
-        <div class="v">{{ enabledCount }}<small>个</small></div>
-      </div>
-      <div class="stat-card">
-        <div class="k">嵌入形态</div>
-        <div class="v">{{ embedCount }}<small>个</small></div>
-      </div>
-      <div class="stat-card">
-        <div class="k">累计调用</div>
-        <div class="v">{{ totalCalls.toLocaleString() }}<small>次</small></div>
       </div>
     </div>
 
@@ -94,11 +78,9 @@
               <span class="chip" :class="record.status === '启用' ? 'success' : 'warning'">{{ record.status }}</span>
             </template>
           </a-table-column>
-          <a-table-column title="更新时间" data-index="updatedAt" :width="150" />
-          <a-table-column title="操作" :width="300" fixed="right">
+          <a-table-column title="操作" :width="260" fixed="right">
             <template #cell="{ record }">
-              <a-button size="mini" type="primary" @click="openCode(record)">嵌入代码</a-button>
-              <a-button size="mini" style="margin-left: 6px" @click="openEdit(record)">编辑</a-button>
+              <a-button size="mini" type="primary" @click="openCode(record)">拿嵌入代码</a-button>
               <a-button
                 size="mini"
                 style="margin-left: 6px"
@@ -115,23 +97,20 @@
       <a-empty v-if="!loading && !channels.length" description="暂无渠道，点击「新建渠道」开始发布" />
     </div>
 
-    <!-- 新建 / 编辑 -->
+    <!-- 新建 -->
     <a-modal
       v-model:visible="formVisible"
-      :title="editingId ? '编辑渠道' : '新建渠道'"
-      :width="620"
+      title="新建渠道"
+      :width="560"
       :mask-closable="false"
+      ok-text="创建并获取代码"
       @ok="submit"
     >
       <a-form :model="form" layout="vertical">
         <a-form-item label="所属应用 / 智能体" required>
           <a-row :gutter="8">
             <a-col :span="12">
-              <a-select
-                v-model="form.appId"
-                placeholder="选择应用"
-                :disabled="!!editingId"
-              >
+              <a-select v-model="form.appId" placeholder="选择应用">
                 <a-option v-for="app in apps" :key="app.id" :value="app.id">{{ app.name }}</a-option>
               </a-select>
             </a-col>
@@ -141,7 +120,7 @@
               </a-select>
             </a-col>
           </a-row>
-          <div class="small muted mt6">渠道只能使用所属应用创建的 AppKey，智能体决定回答内容</div>
+          <div class="small muted mt6">渠道使用所属应用的 AppKey 鉴权，智能体决定回答内容</div>
         </a-form-item>
         <a-form-item label="渠道名称" required>
           <a-input v-model="form.name" placeholder="例如：官网在线助手" :max-length="120" show-word-limit />
@@ -151,26 +130,6 @@
             <a-radio value="embed">内嵌面板</a-radio>
             <a-radio value="widget">悬浮挂件</a-radio>
           </a-radio-group>
-        </a-form-item>
-        <a-form-item label="面板标题">
-          <a-input v-model="form.title" placeholder="默认使用渠道名称" :max-length="120" />
-        </a-form-item>
-        <a-form-item label="欢迎语">
-          <a-textarea v-model="form.greeting" placeholder="访客打开面板时展示的第一句话" :max-length="500" :auto-size="{ minRows: 2 }" />
-        </a-form-item>
-        <a-form-item label="域名白名单">
-          <a-select
-            v-model="form.allowedDomains"
-            mode="tags"
-            placeholder="输入域名后回车，例如 www.example.com"
-            allow-clear
-            allow-create
-          />
-          <div class="small muted mt6">留空表示不限制来源；填写 example.com 时自动放行其子域，不要带协议与端口</div>
-        </a-form-item>
-        <a-form-item label="主题色">
-          <a-input v-model="form.themeColor" placeholder="#165DFF" style="width: 160px" />
-          <span class="color-dot" :style="{ background: form.themeColor }" />
         </a-form-item>
       </a-form>
     </a-modal>
@@ -239,16 +198,12 @@ function goAppKeys(appId: string) {
 }
 
 const formVisible = ref(false)
-const editingId = ref('')
-const form = ref<{ appId: string; agentId: string; name: string; mode: string; title: string; greeting: string; themeColor: string; allowedDomains: string[] }>({
-  appId: '', agentId: '', name: '', mode: 'embed', title: '', greeting: '', themeColor: '#165DFF', allowedDomains: []
+const form = ref<{ appId: string; agentId: string; name: string; mode: string }>({
+  appId: '', agentId: '', name: '', mode: 'embed'
 })
 const codeVisible = ref(false)
 const activeChannel = ref<DevChannelView | null>(null)
 
-const enabledCount = computed(() => channels.value.filter(c => c.status === '启用').length)
-const embedCount = computed(() => channels.value.filter(c => c.mode === 'embed').length)
-const totalCalls = computed(() => channels.value.reduce((sum, c) => sum + c.calls, 0))
 const filtered = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
   if (!kw) return channels.value
@@ -277,39 +232,11 @@ async function loadAll() {
 }
 
 function openCreate() {
-  editingId.value = ''
-  form.value = {
-    appId: apps.value[0]?.id || '',
-    agentId: '',
-    name: '',
-    mode: 'embed',
-    title: '',
-    greeting: '',
-    themeColor: '#165DFF',
-    allowedDomains: []
-  }
+  form.value = { appId: apps.value[0]?.id || '', agentId: '', name: '', mode: 'embed' }
   formVisible.value = true
 }
 
-function openEdit(channel: DevChannelView) {
-  editingId.value = channel.id
-  form.value = {
-    appId: channel.appId,
-    agentId: channel.agentId || '',
-    name: channel.name,
-    mode: channel.mode || 'embed',
-    title: channel.title || '',
-    greeting: channel.greeting || '',
-    themeColor: channel.themeColor || '#165DFF',
-    allowedDomains: [...channel.allowedDomains]
-  }
-  formVisible.value = true
-}
-
-/**
- * 提交创建或更新：把表单收敛成后端契约字段，
- * 后端对模式、主题色、域名格式做二次校验，前端只做必填提示
- */
+/** 创建渠道后直接打开嵌入代码抽屉，让用户一步拿到可粘贴的代码 */
 async function submit() {
   const f = form.value
   const name = f.name.trim()
@@ -325,29 +252,15 @@ async function submit() {
     Message.warning('请填写渠道名称')
     return
   }
-  const payload: DevChannelPayload = {
-    agentId: f.agentId,
-    name,
-    mode: f.mode,
-    title: f.title.trim(),
-    greeting: f.greeting.trim(),
-    themeColor: f.themeColor.trim(),
-    allowedDomains: f.allowedDomains.map(d => d.trim()).filter(Boolean)
-  }
+  const payload: DevChannelPayload = { agentId: f.agentId, name, mode: f.mode }
   try {
-    if (editingId.value) {
-      const updated = await api.updateDevChannel(editingId.value, payload)
-      const index = channels.value.findIndex(c => c.id === updated.id)
-      if (index >= 0) channels.value[index] = updated
-      Message.success('渠道已更新')
-    } else {
-      const created = await api.createDevChannel({ ...payload, appId: f.appId })
-      channels.value = [created, ...channels.value]
-      Message.success('渠道已创建')
-    }
+    const created = await api.createDevChannel({ ...payload, appId: f.appId })
+    channels.value = [created, ...channels.value]
     formVisible.value = false
+    Message.success('渠道已创建，下面是可粘贴的嵌入代码')
+    openCode(created)
   } catch (e) {
-    Message.error((e as Error).message || '保存失败')
+    Message.error((e as Error).message || '创建失败')
   }
 }
 
@@ -411,12 +324,6 @@ async function copy(text: string) {
 
 <style scoped>
 .channel-page { display: flex; flex-direction: column; gap: 16px; }
-.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.stat-card { background: var(--color-bg-2); border: 1px solid var(--color-border-2); border-radius: 8px; padding: 14px 16px; }
-.stat-card .k { color: var(--color-text-3); font-size: 13px; }
-.stat-card .v { font-size: 24px; font-weight: 600; margin-top: 6px; }
-.stat-card .v small { font-size: 12px; color: var(--color-text-3); margin-left: 4px; font-weight: 400; }
-.stat-card .d { color: var(--color-text-3); font-size: 12px; margin-top: 4px; }
 .panel { background: var(--color-bg-2); border: 1px solid var(--color-border-2); border-radius: 8px; padding: 14px 16px; }
 .panel-h { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .row { display: flex; align-items: center; }
