@@ -3,9 +3,6 @@
     <div class="page-head">
       <div>
         <h1>MCP 服务</h1>
-        <div class="small muted mt6">
-          智能体能引用的一切能力都在这里：MCP 服务、组件、原子能力统一纳管，注册、看工具、调试、体检、上下架都在服务详情里完成
-        </div>
       </div>
       <div class="acts">
         <a-dropdown trigger="click" @select="onAddSelect">
@@ -38,42 +35,6 @@
         <a-button :loading="loading" @click="loadAll">
           <template #icon><icon-refresh /></template>刷新
         </a-button>
-      </div>
-    </div>
-
-    <!-- 指标卡：网关规模与调用健康度 -->
-    <div class="stats">
-      <div class="stat-card">
-        <div class="k">
-          服务总数
-          <div class="stat-icon"><icon-link /></div>
-        </div>
-        <div class="v">
-          {{ metrics.total }}<small>MCP {{ services.length }} · 组件 {{ components.length }}</small>
-        </div>
-      </div>
-      <div class="stat-card">
-        <div class="k">
-          已上架服务
-          <div class="stat-icon"><icon-check-circle /></div>
-        </div>
-        <div class="v">
-          {{ metrics.online }}<small>/ {{ services.length }}</small>
-        </div>
-      </div>
-      <div class="stat-card">
-        <div class="k">
-          工具总数
-          <div class="stat-icon"><icon-tool /></div>
-        </div>
-        <div class="v">{{ metrics.tools }}<small>个</small></div>
-      </div>
-      <div class="stat-card">
-        <div class="k">
-          调用量
-          <div class="stat-icon"><icon-thunderbolt /></div>
-        </div>
-        <div class="v">{{ metrics.calls.toLocaleString() }}<small>次</small></div>
       </div>
     </div>
 
@@ -509,22 +470,6 @@ const filteredServices = computed(() => {
       r.description.toLowerCase().includes(kw)
     )
   })
-})
-
-const metrics = computed(() => {
-  const online = services.value.filter((s) => s.status === '已上架').length
-  const tools = services.value.reduce((sum, s) => sum + s.tools, 0)
-  const calls = services.value.reduce((sum, s) => sum + s.calls, 0)
-  const avgSuccess = services.value.length
-    ? services.value.reduce((sum, s) => sum + s.successRate, 0) / services.value.length
-    : 0
-  return {
-    online,
-    tools,
-    calls,
-    avgSuccess: avgSuccess.toFixed(1),
-    total: services.value.length + components.value.length,
-  }
 })
 
 /** 来源标签配色：MCP 服务为主色，组件与原子能力用中性色区分 */
