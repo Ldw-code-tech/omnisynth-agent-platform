@@ -139,13 +139,14 @@ public final class ModelDtos {
     public record ChatMessage(String role, String content) {
     }
 
-    /** 调试台 / 试跑请求 */
+    /** 调试台 / 试跑请求；输出长度不由平台限制，由模型自身上下文窗口决定 */
     public record ChatRequest(
             String model,
             String prompt,
             String systemPrompt,
             Double temperature,
-            Integer maxTokens,
+            Double topP,
+            Double frequencyPenalty,
             List<String> knowledgeBaseIds,
             Integer topK
     ) {

@@ -157,7 +157,7 @@ public class EvalRunner {
             actual = modelRouterService.chat(agent.getModelId(),
                     agent.getPrompt() == null || agent.getPrompt().isBlank()
                             ? "你是企业智能助手，请用中文准确回答。" : agent.getPrompt(),
-                    testCase.getInputText(), null, 0, 0.2, 800);
+                    testCase.getInputText(), null, 0, 0.2);
         } catch (Exception error) {
             // 模型不可用：本条判为未通过，但如实记录原因，不用规则评分替模型「造」一个输出
             result.setLatencyMs((int) (System.currentTimeMillis() - startedAt));
@@ -241,7 +241,7 @@ public class EvalRunner {
                 + "\n\n【实际输出】\n" + nullSafe(actual);
         try {
             ModelDtos.ChatResult judgement = modelRouterService.chat(judgeModel, JUDGE_SYSTEM, prompt,
-                    null, 0, 0.0, 300);
+                    null, 0, 0.0);
             return parseVerdict(judgement == null ? "" : judgement.content());
         } catch (Exception error) {
             log.warn("LLM 评分不可用，降级为规则评分：{}", error.getMessage());

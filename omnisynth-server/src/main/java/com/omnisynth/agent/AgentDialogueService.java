@@ -64,7 +64,7 @@ public class AgentDialogueService {
         String prompt = toPrompt(history, request.attachments());
 
         ModelDtos.ChatResult result = modelRouterService.chat(
-                request.modelId(), system, prompt, List.of(), 0, 0.2, 1500);
+                request.modelId(), system, prompt, List.of(), 0, 0.2);
         return parse(result, request.modelId());
     }
 
@@ -90,7 +90,7 @@ public class AgentDialogueService {
             emitter.send(SseEmitter.event().name("start")
                     .data(Map.of("modelId", modelId == null ? "" : modelId), MediaType.APPLICATION_JSON));
             ModelDtos.ChatResult result = modelRouterService.streamChat(
-                    modelId, system, prompt, List.of(), 0, 0.2, 1500,
+                    modelId, system, prompt, List.of(), 0, 0.2,
                     new LiteLlmClient.StreamHandler() {
                         @Override
                         public void onThinking(String piece) {

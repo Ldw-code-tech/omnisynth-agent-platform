@@ -58,6 +58,7 @@ public class ChatSessionEntity {
     @Column(name = "top_p")
     private Double topP;
 
+    /** 历史字段：平台不再限制输出长度，该列保留仅兼容存量数据，读写均不使用 */
     private Integer maxTokens;
 
     private Double frequencyPenalty;

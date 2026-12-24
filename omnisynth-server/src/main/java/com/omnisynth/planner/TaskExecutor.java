@@ -762,85 +762,58 @@ public class TaskExecutor {
         }
     }
 
-    /**
-     * 模型步骤输出预算梯度：推理模型的思考链同样计入 max_tokens，
-     * 单次固定预算在长输入步骤下会被思考链吃光、正文被截断为空，
-     * 因此正文为空时逐级放大预算重试。
-     *
-     * <p>平台不再对输出长度设固定上限，梯度只用于「先省后用」地试探，
-     * 最后一档之后继续按倍数放大，直到产出正文。</p>
-     */
-    private static final int[] MODEL_STEP_MAX_TOKENS = {8000, 16000, 32000, 64000, 128000};
-
     /** 模型生成步骤：占位符替换后调用模型路由，Token 计入任务预算 */
     private ToolResult runModel(MutableContext ctx, TaskPlan.PlanStep step, Map<String, String> outputs) {
         String prompt = step.prompt() == null || step.prompt().isBlank() ? DEFAULT_MODEL_PROMPT : step.prompt();
         String rendered = render(prompt, step, outputs);
         String system = "你是任务执行助手，正在完成自主规划任务中的第「" + step.title() + "」步。"
                 + "请精简思考过程，直接输出这一步的成果，不要输出与任务无关的解释。";
-        // trace 累计（T-M10-02）：一步内可能因空产物放大预算重试多次，
-        // Token 需跨轮次累加，trace 只写最终一条，避免同一节点被多次覆盖成最后一轮
-        long promptTokens = 0;
-        long completionTokens = 0;
         String lastModel = step.modelRef();
         String lastError = null;
         try {
-            long tokens = 0;
-            for (int i = 0; i < MODEL_STEP_MAX_TOKENS.length; i++) {
-                int maxTokens = MODEL_STEP_MAX_TOKENS[i];
-                ModelDtos.ChatResult result = modelRouterService.chat(
-                        step.modelRef(), system, rendered, step.knowledgeIdsOrEmpty(), 5, 0.3, maxTokens);
-                long used = result.usage() == null ? 0 : result.usage().totalTokens();
-                tokens += used;
-                if (result.usage() != null) {
-                    promptTokens += result.usage().promptTokens();
-                    completionTokens += result.usage().completionTokens();
-                }
-                if (result.modelName() != null && !result.modelName().isBlank()) {
-                    lastModel = result.modelName();
-                }
-                ExecutionEntity fresh = taskStore.require(ctx.taskId);
-                state.addTokens(fresh, used);
-
-                // Token 实时护栏（T-M2-07）：本次调用可能刚好把预算用穿，
-                // 此时不应再进入下一步（下一步可能还要调模型/工具），
-                // 立即以业务异常终止，由主循环统一收口为「预算耗尽」。
-                TaskBudget config = assembler.readBudget(fresh);
-                TaskBudgetGuard.BudgetVerdict verdict = budgetGuard.checkTokens(fresh, config);
-                if (verdict.exhausted()) {
-                    throw BizException.conflict(verdict.reason());
-                }
-                // 超时护栏（T-M2-07）：模型调用是耗时最长的一环，返回后立即复查，
-                // 避免任务在「每次调用都很慢但都没报错」的情况下无限拖长。
-                TaskBudgetGuard.BudgetVerdict timeout = budgetGuard.checkTimeout(fresh, config);
-                if (timeout.exhausted()) {
-                    throw BizException.conflict(timeout.reason());
-                }
-
-                String content = result.content() == null ? "" : result.content().strip();
-                if (!content.isEmpty()) {
-                    trace(ctx, step.stepId(), com.omnisynth.engine.TraceCollector.TraceCall.model(
-                            lastModel, promptTokens, completionTokens, rendered, content, null, null));
-                    return ToolResult.of(content, List.of(),
-                            Map.of("model", result.modelName() == null ? "" : result.modelName(),
-                                    "tokens", tokens, "maxTokens", maxTokens));
-                }
-                // 空产物绝不能当成功写库：下游步骤会据「上游有输出」继续推进，
-                // 最终交付一份全是占位符的报告，且失败点被推到很远的地方难以定位。
-                boolean hasThinking = result.thinking() != null && !result.thinking().isBlank();
-                if (!hasThinking) {
-                    // 没有思考链却空响应，多半是上游瞬时异常，交给外层重试
-                    throw ToolException.retryable("模型步骤产出为空（模型未返回内容），请重试");
-                }
-                if (i < MODEL_STEP_MAX_TOKENS.length - 1) {
-                    log.warn("模型步骤正文为空（仅返回思考），放大输出预算重试：taskId={} stepId={} 当前预算={}",
-                            ctx.taskId, step.stepId(), maxTokens);
-                }
+            // 平台不设输出长度上限：请求里不带 max_tokens，能输出多长由模型自身上下文窗口决定
+            ModelDtos.ChatResult result = modelRouterService.chat(
+                    step.modelRef(), system, rendered, step.knowledgeIdsOrEmpty(), 5, 0.3);
+            long used = result.usage() == null ? 0 : result.usage().totalTokens();
+            long promptTokens = result.usage() == null ? 0 : result.usage().promptTokens();
+            long completionTokens = result.usage() == null ? 0 : result.usage().completionTokens();
+            if (result.modelName() != null && !result.modelName().isBlank()) {
+                lastModel = result.modelName();
             }
-            // 思考链把最大预算也吃光仍无正文：同参数重试无意义，直接判失败（仍可走降级）
-            throw ToolException.fatal("模型步骤产出为空（模型仅返回思考过程，输出预算已放大至 "
-                    + MODEL_STEP_MAX_TOKENS[MODEL_STEP_MAX_TOKENS.length - 1]
-                    + " 仍未产出正文），请简化该步骤要求或更换模型");
+            ExecutionEntity fresh = taskStore.require(ctx.taskId);
+            state.addTokens(fresh, used);
+
+            // Token 实时护栏（T-M2-07）：本次调用可能刚好把预算用穿，
+            // 此时不应再进入下一步（下一步可能还要调模型/工具），
+            // 立即以业务异常终止，由主循环统一收口为「预算耗尽」。
+            TaskBudget config = assembler.readBudget(fresh);
+            TaskBudgetGuard.BudgetVerdict verdict = budgetGuard.checkTokens(fresh, config);
+            if (verdict.exhausted()) {
+                throw BizException.conflict(verdict.reason());
+            }
+            // 超时护栏（T-M2-07）：模型调用是耗时最长的一环，返回后立即复查，
+            // 避免任务在「每次调用都很慢但都没报错」的情况下无限拖长。
+            TaskBudgetGuard.BudgetVerdict timeout = budgetGuard.checkTimeout(fresh, config);
+            if (timeout.exhausted()) {
+                throw BizException.conflict(timeout.reason());
+            }
+
+            String content = result.content() == null ? "" : result.content().strip();
+            if (!content.isEmpty()) {
+                trace(ctx, step.stepId(), com.omnisynth.engine.TraceCollector.TraceCall.model(
+                        lastModel, promptTokens, completionTokens, rendered, content, null, null));
+                return ToolResult.of(content, List.of(),
+                        Map.of("model", result.modelName() == null ? "" : result.modelName(),
+                                "tokens", used));
+            }
+            // 空产物绝不能当成功写库：下游步骤会据「上游有输出」继续推进，
+            // 最终交付一份全是占位符的报告，且失败点被推到很远的地方难以定位。
+            boolean hasThinking = result.thinking() != null && !result.thinking().isBlank();
+            if (!hasThinking) {
+                // 没有思考链却空响应，多半是上游瞬时异常，交给外层重试
+                throw ToolException.retryable("模型步骤产出为空（模型未返回内容），请重试");
+            }
+            throw ToolException.fatal("模型步骤产出为空（模型仅返回思考过程），请简化该步骤要求或更换模型");
         } catch (BizException e) {
             // 控制闸触顶是确定性终止，不参与重试
             lastError = e.getMessage();

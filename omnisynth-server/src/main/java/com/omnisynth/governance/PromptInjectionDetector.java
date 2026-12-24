@@ -176,7 +176,7 @@ public class PromptInjectionDetector {
             String snippet = text.length() > 2000 ? text.substring(0, 2000) : text;
             LiteLlmClient.LlmCompletion completion = llmClient.chat(model, List.of(
                     new ModelDtos.ChatMessage("system", system),
-                    new ModelDtos.ChatMessage("user", snippet)), 0.0, 200);
+                    new ModelDtos.ChatMessage("user", snippet)), 0.0, null);
             String content = completion.content() == null ? "" : completion.content().strip();
             // 兼容模型返回 ```json 包裹的情况
             int start = content.indexOf('{');

@@ -566,7 +566,6 @@ export const runtime = {
     prompt: string
     systemPrompt?: string
     temperature?: number
-    maxTokens?: number
     knowledgeBaseIds?: string[]
     topK?: number
   }) {

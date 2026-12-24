@@ -1121,8 +1121,6 @@ public class OmniProperties {
         private String defaultModel = "m-3";
         /** 单次调用超时（毫秒） */
         private int timeoutMs = 20000;
-        /** 默认最大输出 tokens：需覆盖推理模型的思考链，过小会导致正文为空 */
-        private int maxTokens = 8192;
         /** 默认温度 */
         private double temperature = 0.3;
         /** 演示模式下的模拟延迟（毫秒），让前端进度更接近真实调用 */
@@ -1168,14 +1166,6 @@ public class OmniProperties {
 
         public void setTimeoutMs(int timeoutMs) {
             this.timeoutMs = timeoutMs;
-        }
-
-        public int getMaxTokens() {
-            return maxTokens;
-        }
-
-        public void setMaxTokens(int maxTokens) {
-            this.maxTokens = maxTokens;
         }
 
         public double getTemperature() {

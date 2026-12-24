@@ -219,7 +219,6 @@ public class ChatService {
         // 生成参数随会话落地：后续每条消息都按这份参数调用模型
         entity.setTemperature(request.temperature());
         entity.setTopP(request.topP());
-        entity.setMaxTokens(request.maxTokens());
         entity.setFrequencyPenalty(request.frequencyPenalty());
         sessionRepository.save(entity);
         auditService.success("新建会话", entity.getTitle(), "会话", entity.getId());
@@ -302,7 +301,7 @@ public class ChatService {
      */
     private GenerationParams generationParamsOf(ChatSessionEntity session) {
         return new GenerationParams(session.getTemperature(), session.getTopP(),
-                session.getMaxTokens(), session.getFrequencyPenalty());
+                null, session.getFrequencyPenalty());
     }
 
     /* ============================================================

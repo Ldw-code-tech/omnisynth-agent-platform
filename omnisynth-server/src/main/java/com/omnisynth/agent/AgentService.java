@@ -402,7 +402,6 @@ public class AgentService {
         config.put("knowledgeIds", readStringList(entity.getKnowledgeIdsJson()));
         config.put("temperature", entity.getTemperature());
         config.put("topP", entity.getTopP());
-        config.put("maxTokens", entity.getMaxTokens());
         config.put("frequencyPenalty", entity.getFrequencyPenalty());
         return config;
     }
@@ -434,7 +433,6 @@ public class AgentService {
         // 老快照没有生成参数字段，回滚时按 null 处理即可（走平台默认值）
         entity.setTemperature(num(config.get("temperature")));
         entity.setTopP(num(config.get("topP")));
-        entity.setMaxTokens(intOrNull(config.get("maxTokens")));
         entity.setFrequencyPenalty(num(config.get("frequencyPenalty")));
         entity.setUpdatedAt(LocalDateTime.now());
     }
@@ -587,9 +585,6 @@ public class AgentService {
         if (request.topP() != null) {
             entity.setTopP(request.topP());
         }
-        if (request.maxTokens() != null) {
-            entity.setMaxTokens(request.maxTokens());
-        }
         if (request.frequencyPenalty() != null) {
             entity.setFrequencyPenalty(request.frequencyPenalty());
         }
@@ -688,7 +683,6 @@ public class AgentService {
                 entity.getApiKeyRef() != null && !entity.getApiKeyRef().isBlank(),
                 entity.getTemperature(),
                 entity.getTopP(),
-                entity.getMaxTokens(),
                 entity.getFrequencyPenalty());
     }
 

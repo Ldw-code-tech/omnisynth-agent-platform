@@ -64,7 +64,7 @@ public class WorkflowGeneratorService {
         int limit = maxNodes <= 0 ? MAX_NODES : Math.min(maxNodes, MAX_NODES);
 
         ModelDtos.ChatResult result = modelRouterService.chat(
-                modelRef, systemPrompt(limit), userPrompt(goal, name), List.of(), 0, 0.2, 6000);
+                modelRef, systemPrompt(limit), userPrompt(goal, name), List.of(), 0, 0.2);
         String raw = result.content() == null ? "" : result.content();
 
         WorkflowDsl dsl = parse(raw, goal, name);

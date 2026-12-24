@@ -514,7 +514,7 @@ public class DispatchService {
                 + "\n任务描述：" + text + "\n\n请按约定只输出 JSON。";
 
         ModelDtos.ChatResult result = modelRouterService.chat(
-                request.modelId(), system, prompt, List.of(), 0, 0.2, 1500);
+                request.modelId(), system, prompt, List.of(), 0, 0.2);
 
         com.fasterxml.jackson.databind.JsonNode node = readPayloadJson(result.content());
         if (node == null || !node.path("payload").isObject() || node.path("payload").isEmpty()) {

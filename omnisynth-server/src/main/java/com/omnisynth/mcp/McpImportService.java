@@ -160,7 +160,7 @@ public class McpImportService {
                             + "\"inputSchema\":{\"type\":\"object\",\"properties\":{},\"required\":[]}}]}。"
                             + "若仓库不是 MCP/工具类项目，tools 返回空数组。",
                     buildRepoPrompt(context),
-                    null, 0, 0.1, 4000);
+                    null, 0, 0.1);
             String json = McpImportParser.extractJson(chat.content());
             McpImportParser.LlmParseResult parsed = McpImportParser.parseLlmJson(json);
             if (parsed.hasTools()) {

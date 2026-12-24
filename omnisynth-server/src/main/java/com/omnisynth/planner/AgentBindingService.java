@@ -197,34 +197,30 @@ public class AgentBindingService {
                 {"agentId":"智能体 id 或 null","reason":"不超过 30 字的推荐理由"}
                 """;
         try {
-            // 推理模型的思考链同样计入 max_tokens：预算过小会只返回思考、正文为空，
-            // 因此先给小预算（响应快），正文为空或解析失败时放大预算再试
-            int[] budgets = {2000, 8000, 32000, 128000};
-            for (int maxTokens : budgets) {
-                ModelDtos.ChatResult result = modelRouterService.chat(
-                        null, system, goal, List.of(), 0, 0.2, maxTokens);
-                String content = result.content() == null ? "" : result.content().strip();
-                if (content.isEmpty()) {
-                    log.info("智能体推荐正文为空（仅返回思考），放大输出预算重试：maxTokens={}", maxTokens);
-                    continue;
-                }
-                JsonNode root = parseJson(content);
-                if (root == null) {
-                    continue;
-                }
-                String agentId = root.path("agentId").asText("").strip();
-                if (agentId.isEmpty() || "null".equalsIgnoreCase(agentId)) {
-                    return Optional.empty();
-                }
-                AgentEntity agent = agentRepository.findById(agentId).orElse(null);
-                if (agent == null || !BINDABLE_STATUS.contains(agent.getStatus())) {
-                    return Optional.empty();
-                }
-                return Optional.of(new TaskDtos.AgentRecommendView(
-                        agent.getId(), agent.getName(),
-                        root.path("reason").asText("与目标匹配")));
+            // 平台不设输出长度上限：单次调用即可，输出多长由模型自身上下文窗口决定。
+            // 正文为空说明模型只回了思考过程，重试同样无意义，直接按「无匹配」处理
+            ModelDtos.ChatResult result = modelRouterService.chat(
+                    null, system, goal, List.of(), 0, 0.2);
+            String content = result.content() == null ? "" : result.content().strip();
+            if (content.isEmpty()) {
+                log.info("智能体推荐正文为空（仅返回思考），按无匹配处理");
+                return Optional.empty();
             }
-            return Optional.empty();
+            JsonNode root = parseJson(content);
+            if (root == null) {
+                return Optional.empty();
+            }
+            String agentId = root.path("agentId").asText("").strip();
+            if (agentId.isEmpty() || "null".equalsIgnoreCase(agentId)) {
+                return Optional.empty();
+            }
+            AgentEntity agent = agentRepository.findById(agentId).orElse(null);
+            if (agent == null || !BINDABLE_STATUS.contains(agent.getStatus())) {
+                return Optional.empty();
+            }
+            return Optional.of(new TaskDtos.AgentRecommendView(
+                    agent.getId(), agent.getName(),
+                    root.path("reason").asText("与目标匹配")));
         } catch (Exception e) {
             log.warn("智能体推荐失败（忽略并返回空）：{}", e.getMessage());
             return Optional.empty();

@@ -139,13 +139,12 @@ public class PlannerService {
         com.omnisynth.chat.FileRefContextInjector.Injected goalInjected =
                 fileRefContextInjector.inject(task.getWorkspaceId(), task.getGoal(), null);
 
-        // 输出预算要覆盖推理模型的思考链：思考内容同样计入 max_tokens，
-        // 预算不足会让 JSON 计划被截断，表现为「模型未输出可执行的结构化步骤计划」
+        // 平台不设输出长度上限：不带 max_tokens，计划能写多长由模型自身上下文窗口决定
         ModelDtos.ChatResult result = modelRouterService.chat(
                 effectiveModel,
                 systemPrompt(stepLimit, kbs, taskStore.outputFormat(task), agent, mcpTools),
                 userPrompt(goalInjected.augmented(), taskStore.outputFormat(task)),
-                List.of(), 0, 0.2, 32000);
+                List.of(), 0, 0.2);
 
         // Token 计量：规划消耗同样计入任务预算（T-M2-07 口径：任务全链路的模型消耗都算）
         long tokens = result.usage() == null ? 0 : result.usage().totalTokens();

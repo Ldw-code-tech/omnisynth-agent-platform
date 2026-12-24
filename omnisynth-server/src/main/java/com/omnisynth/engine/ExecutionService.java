@@ -859,10 +859,9 @@ public class ExecutionService {
         String system = systemPromptOf(node, nodeType);
         int topK = intConfig(node, "topK", properties.getKnowledge().getDefaultTopK());
         Double temperature = doubleConfig(node, "temperature");
-        Integer maxTokens = intConfigObject(node, "maxTokens");
         long start = System.currentTimeMillis();
         ModelDtos.ChatResult result = modelRouterService.chat(
-                modelRef, system, prompt, knowledgeIds(node), topK, temperature, maxTokens);
+                modelRef, system, prompt, knowledgeIds(node), topK, temperature);
         String modelName = result.modelName() == null || result.modelName().isBlank() ? modelRef : result.modelName();
         long promptTokens = result.usage() == null ? 0 : result.usage().promptTokens();
         long completionTokens = result.usage() == null ? 0 : result.usage().completionTokens();
@@ -908,22 +907,6 @@ public class ExecutionService {
         if (value instanceof String text) {
             try {
                 return Double.parseDouble(text.trim());
-            } catch (NumberFormatException ignored) {
-                return null;
-            }
-        }
-        return null;
-    }
-
-    /** 读取可选整数配置，非法值返回 null 由路由层使用默认值 */
-    private Integer intConfigObject(WorkflowDsl.DslNode node, String key) {
-        Object value = node.config() == null ? null : node.config().get(key);
-        if (value instanceof Number number) {
-            return number.intValue();
-        }
-        if (value instanceof String text) {
-            try {
-                return Integer.parseInt(text.trim());
             } catch (NumberFormatException ignored) {
                 return null;
             }

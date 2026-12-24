@@ -176,11 +176,6 @@
                   <b>生成参数</b>
                   <span class="small muted">调好后点「保存草稿」存下来，试运行即按当前参数调用模型</span>
                 </div>
-                <!-- 长度上限是最常改的一项，留在高级选项外直接可见 -->
-                <div class="param-row">
-                  <span>最大 Token</span>
-                  <a-input-number v-model="params.maxTokens" :min="256" :step="256" class="flex1" />
-                </div>
                 <!-- 其余三项属于调优项，收起避免干扰；展开状态不参与保存 -->
                 <div class="adv-toggle" @click="advancedOpen = !advancedOpen">
                   <icon-down :class="{ rotated: advancedOpen }" />
@@ -780,7 +775,6 @@ async function persistAgent(customVersionValue?: string): Promise<Agent | null> 
       // 生成参数跟随智能体保存，刷新或换设备回来看还是这套调参
       temperature: params.temperature,
       topP: params.topP,
-      maxTokens: params.maxTokens,
       frequencyPenalty: params.frequencyPenalty
     })
     agent.value = updated
@@ -798,7 +792,6 @@ const currentModel = computed(() => models.value.find(m => m.id === selectedMode
 const params = reactive({
   temperature: 0.7,
   topP: 0.9,
-  maxTokens: 2048,
   frequencyPenalty: 0
 })
 /** 高级选项（Temperature / Top P / 频率惩罚）是否展开，纯界面状态，不落库 */
@@ -1003,10 +996,9 @@ async function runDebug() {
       agentName: agent.value.name,
       modelId: selectedModelId.value || undefined,
       knowledgeBaseIds: knowledgeIds.value,
-      // 生成参数随会话下发：调温、改长度后再次试运行会真实生效
+      // 生成参数随会话下发：调温、改采样后再次试运行会真实生效（输出长度由模型自身决定）
       temperature: params.temperature,
       topP: params.topP,
-      maxTokens: params.maxTokens,
       frequencyPenalty: params.frequencyPenalty
     })
     const result = await api.chatReply(session.id, input)
@@ -1183,7 +1175,6 @@ function applyAgentDetail(detail: Agent) {
   // 生成参数回填：后端为空说明该智能体没调过参，保持界面默认值即可
   if (detail.temperature != null) params.temperature = detail.temperature
   if (detail.topP != null) params.topP = detail.topP
-  if (detail.maxTokens != null) params.maxTokens = detail.maxTokens
   if (detail.frequencyPenalty != null) params.frequencyPenalty = detail.frequencyPenalty
 }
 
