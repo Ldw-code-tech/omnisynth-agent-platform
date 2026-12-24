@@ -52,6 +52,16 @@ public class ChatSessionEntity {
     @Column(columnDefinition = "TEXT")
     private String kbIdsJson;
 
+    /** 生成参数：为空表示走平台默认值，持久化后本会话每条消息都按此调用模型 */
+    private Double temperature;
+
+    @Column(name = "top_p")
+    private Double topP;
+
+    private Integer maxTokens;
+
+    private Double frequencyPenalty;
+
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;

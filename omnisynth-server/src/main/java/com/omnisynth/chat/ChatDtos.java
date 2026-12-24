@@ -1,5 +1,9 @@
 package com.omnisynth.chat;
 
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
@@ -65,13 +69,29 @@ public final class ChatDtos {
                               String updatedAt, String status, List<MessageView> messages) {
     }
 
+    /**
+     * 建会话请求。
+     *
+     * <p>生成参数（温度 / Top P / 最大 Token / 频率惩罚）随会话一起落下，
+     * 后续每条消息都按这份参数调用模型，这样工作台「调参 → 再试运行」才有实际效果。
+     * 传 null 表示走平台默认值。</p>
+     */
     public record SessionRequest(
             String agentId,
             @Size(max = 120) String agentName,
             @Size(max = 160) String title,
             @Size(max = 120) String modelId,
-            List<String> knowledgeBaseIds
+            List<String> knowledgeBaseIds,
+            @DecimalMin("0.0") @DecimalMax("2.0") Double temperature,
+            @DecimalMin("0.0") @DecimalMax("1.0") Double topP,
+            @Min(1) @Max(32768) Integer maxTokens,
+            @DecimalMin("-2.0") @DecimalMax("2.0") Double frequencyPenalty
     ) {
+        /** 兼容旧调用：只带会话基本信息，生成参数走平台默认 */
+        public SessionRequest(String agentId, String agentName, String title, String modelId,
+                              List<String> knowledgeBaseIds) {
+            this(agentId, agentName, title, modelId, knowledgeBaseIds, null, null, null, null);
+        }
     }
 
     /**

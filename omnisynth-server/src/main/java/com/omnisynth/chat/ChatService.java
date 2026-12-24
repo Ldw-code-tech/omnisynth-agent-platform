@@ -9,6 +9,7 @@ import com.omnisynth.common.ActorContext;
 import com.omnisynth.common.BizException;
 import com.omnisynth.common.Ids;
 import com.omnisynth.governance.GovernanceService;
+import com.omnisynth.model.GenerationParams;
 import com.omnisynth.model.ModelDtos;
 import com.omnisynth.model.ModelRouterService;
 import com.omnisynth.model.LiteLlmClient;
@@ -215,6 +216,11 @@ public class ChatService {
             entity.setModelId(request.modelId().trim());
         }
         entity.setKbIdsJson(write(request.knowledgeBaseIds()));
+        // 生成参数随会话落地：后续每条消息都按这份参数调用模型
+        entity.setTemperature(request.temperature());
+        entity.setTopP(request.topP());
+        entity.setMaxTokens(request.maxTokens());
+        entity.setFrequencyPenalty(request.frequencyPenalty());
         sessionRepository.save(entity);
         auditService.success("新建会话", entity.getTitle(), "会话", entity.getId());
         return toView(entity);
@@ -280,7 +286,7 @@ public class ChatService {
                 List.of(new ModelDtos.ChatMessage("user", injected.augmented())), composed.imageDataUrls(), vision);
         ModelDtos.ChatResult result = modelRouterService.chatMessages(
                 updated.getModelId(), promptWithMemory(updated, question), messages, question,
-                readList(updated.getKbIdsJson()), 5, null, null);
+                readList(updated.getKbIdsJson()), 5, generationParamsOf(updated));
         ChatMessageEntity assistant = appendMessage(sessionId, "assistant", result.content(),
                 result.usage() == null ? 0 : result.usage().totalTokens(), result.latencyMs());
         assistant.setThinking(result.thinking());
@@ -289,6 +295,14 @@ public class ChatService {
         captureMemory(updated, question);
         return new ChatDtos.ReplyView(sessionId, toMessageView(assistant),
                 assistant.getTokens(), assistant.getLatencyMs());
+    }
+
+    /**
+     * 取会话上保存的生成参数：任一项为空都按平台默认处理，存量会话不受影响。
+     */
+    private GenerationParams generationParamsOf(ChatSessionEntity session) {
+        return new GenerationParams(session.getTemperature(), session.getTopP(),
+                session.getMaxTokens(), session.getFrequencyPenalty());
     }
 
     /* ============================================================
@@ -336,7 +350,7 @@ public class ChatService {
 
         ModelDtos.ChatResult result = modelRouterService.chat(
                 session.getModelId(), promptWithMemory(session, question), question,
-                readList(session.getKbIdsJson()), 5, null, null);
+                readList(session.getKbIdsJson()), 5, generationParamsOf(session));
         target.setContent(result.content());
         target.setThinking(result.thinking());
         target.setTokens(result.usage() == null ? 0 : result.usage().totalTokens());
@@ -492,7 +506,7 @@ public class ChatService {
             // 真实逐 token 流式：上游增量直接转发给前端，不再整包取回后回放
             ModelDtos.ChatResult result = modelRouterService.streamChatMessages(
                     updated.getModelId(), promptWithMemory(updated, question), messages, question,
-                    readList(updated.getKbIdsJson()), 5, null, null,
+                    readList(updated.getKbIdsJson()), 5, generationParamsOf(updated),
                     new LiteLlmClient.StreamHandler() {
                         @Override
                         public void onThinking(String piece) {

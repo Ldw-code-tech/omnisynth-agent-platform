@@ -359,6 +359,12 @@ public class ModelRouterService {
         return chatMessages(modelRef, systemPrompt, null, prompt, kbIds, topK, temperature, maxTokens);
     }
 
+    /** 单轮聊天入口（可指定完整生成参数） */
+    public ModelDtos.ChatResult chat(String modelRef, String systemPrompt, String prompt,
+                                     List<String> kbIds, int topK, GenerationParams params) {
+        return chatMessages(modelRef, systemPrompt, null, prompt, kbIds, topK, params);
+    }
+
     /**
      * 多模态聊天入口（T-M5-01 / T-M5-03）。
      *
@@ -371,6 +377,22 @@ public class ModelRouterService {
                                              List<ModelDtos.ChatMessage> userMessages, String prompt,
                                              List<String> kbIds, int topK,
                                              Double temperature, Integer maxTokens) {
+        return chatMessages(modelRef, systemPrompt, userMessages, prompt, kbIds, topK,
+                GenerationParams.of(temperature, maxTokens));
+    }
+
+    /**
+     * 多模态聊天入口（可指定完整生成参数）。
+     *
+     * <p>{@code userMessages} 允许调用方自带用户消息（可含图片内容数组），
+     * 传 null 时按「提示词 + 知识引用」自动拼装。</p>
+     *
+     * @param params 温度、Top P、最大 Token、频率惩罚；未指定的项走平台默认
+     */
+    public ModelDtos.ChatResult chatMessages(String modelRef, String systemPrompt,
+                                             List<ModelDtos.ChatMessage> userMessages, String prompt,
+                                             List<String> kbIds, int topK,
+                                             GenerationParams params) {
         // 计量与配额：先过租户配额再真正调用；计数在前，后续调用失败不回滚（一次调用即一次计量）
         tenantQuotaService.consume();
 
@@ -393,7 +415,7 @@ public class ModelRouterService {
             LlmModelEntity model = candidates.get(i);
             attempted.add(model.getName());
             try {
-                LiteLlmClient.LlmCompletion completion = llmClient.chat(model, messages, temperature, maxTokens);
+                LiteLlmClient.LlmCompletion completion = llmClient.chat(model, messages, params);
                 recordOutcome(model, completion.latencyMs(), true,
                         completion.promptTokens(), completion.completionTokens());
                 auditService.success("调用大模型", model.getName(), "模型",
@@ -430,6 +452,13 @@ public class ModelRouterService {
                 temperature, maxTokens, handler);
     }
 
+    /** 流式聊天入口（可指定完整生成参数） */
+    public ModelDtos.ChatResult streamChat(String modelRef, String systemPrompt, String prompt,
+                                           List<String> kbIds, int topK, GenerationParams params,
+                                           LiteLlmClient.StreamHandler handler) {
+        return streamChatMessages(modelRef, systemPrompt, null, prompt, kbIds, topK, params, handler);
+    }
+
     /**
      * 多模态流式聊天入口（T-M5-01 / T-M5-03）：与 {@link #streamChat} 同源，
      * 但允许调用方自带用户消息（含图片内容数组）。
@@ -438,6 +467,16 @@ public class ModelRouterService {
                                                    List<ModelDtos.ChatMessage> userMessages, String prompt,
                                                    List<String> kbIds, int topK,
                                                    Double temperature, Integer maxTokens,
+                                                   LiteLlmClient.StreamHandler handler) {
+        return streamChatMessages(modelRef, systemPrompt, userMessages, prompt, kbIds, topK,
+                GenerationParams.of(temperature, maxTokens), handler);
+    }
+
+    /** 多模态流式聊天入口（可指定完整生成参数） */
+    public ModelDtos.ChatResult streamChatMessages(String modelRef, String systemPrompt,
+                                                   List<ModelDtos.ChatMessage> userMessages, String prompt,
+                                                   List<String> kbIds, int topK,
+                                                   GenerationParams params,
                                                    LiteLlmClient.StreamHandler handler) {
         tenantQuotaService.consume();
 
@@ -460,7 +499,7 @@ public class ModelRouterService {
             boolean[] firstPiece = new boolean[]{true};
             try {
                 LiteLlmClient.LlmCompletion completion = llmClient.stream(model, messages,
-                        temperature, maxTokens, new LiteLlmClient.StreamHandler() {
+                        params, new LiteLlmClient.StreamHandler() {
                             @Override
                             public void onThinking(String piece) {
                                 emitted[0] = true;

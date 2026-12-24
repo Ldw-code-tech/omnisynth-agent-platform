@@ -759,7 +759,12 @@ async function runDebug() {
       agentId: agent.value.id,
       agentName: agent.value.name,
       modelId: selectedModelId.value || undefined,
-      knowledgeBaseIds: knowledgeIds.value
+      knowledgeBaseIds: knowledgeIds.value,
+      // 生成参数随会话下发：调温、改长度后再次试运行会真实生效
+      temperature: params.temperature,
+      topP: params.topP,
+      maxTokens: params.maxTokens,
+      frequencyPenalty: params.frequencyPenalty
     })
     const result = await api.chatReply(session.id, input)
     const replies = result.session.messages.filter(m => m.role === 'assistant')

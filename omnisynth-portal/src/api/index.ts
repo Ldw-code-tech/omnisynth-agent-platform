@@ -2198,6 +2198,11 @@ export const api = {
     title?: string
     modelId?: string
     knowledgeBaseIds?: string[]
+    /** 生成参数：随会话落地，本会话每条消息都按此调用模型；不传走平台默认 */
+    temperature?: number
+    topP?: number
+    maxTokens?: number
+    frequencyPenalty?: number
   }): Promise<ChatSession> {
     const row = await request<Parameters<typeof toSession>[0]>('/v1/chat/sessions', { method: 'POST', body: payload })
     return toSession(row)
