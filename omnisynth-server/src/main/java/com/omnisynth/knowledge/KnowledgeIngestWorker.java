@@ -240,15 +240,19 @@ public class KnowledgeIngestWorker {
         syncVectors(kb, saved);
 
         long cost = System.currentTimeMillis() - start;
-        transactionTemplate.executeWithoutResult(status -> docRepository.findById(docId)
-                .ifPresent(entity -> {
-                    entity.setProgress(100);
-                    entity.setParseCostMs(cost);
-                    docRepository.save(entity);
-                }));
-        // ---- 阶段：完成 ----
-        stageLog.append(docId, KnowledgeStageLog.STAGE_DONE, cost,
-                "入库完成，耗时 " + cost + "ms");
+        // ---- 阶段：完成（与文档置完成同一事务提交，避免先见「已完成」后见时间线）----
+        transactionTemplate.executeWithoutResult(status -> {
+            checkCancelled(taskId);
+            docRepository.findById(docId).ifPresent(entity -> {
+                entity.setStatus("已完成");
+                entity.setProgress(100);
+                entity.setParseCostMs(cost);
+                entity.setParsedAt(LocalDateTime.now());
+                docRepository.save(entity);
+                stageLog.append(docId, KnowledgeStageLog.STAGE_DONE, cost,
+                        "入库完成，耗时 " + cost + "ms");
+            });
+        });
         log.info("知识文档入库完成：doc={} 策略={} 文本切片={} 图片切片={} 耗时={}ms",
                 docId, strategy, items.size(), imagePlans.size(), cost);
     }
@@ -404,11 +408,11 @@ public class KnowledgeIngestWorker {
         }
         chunkRepository.saveAll(chunks);
 
-        // 父块不计入文档切片数（T-KB-14）
+        // 父块不计入文档切片数（T-KB-14）；完成状态与「完成」阶段打点在落库后的收尾事务统一提交
         doc.setChunks(chunks.size() - parentCount);
-        doc.setStatus("已完成");
+        doc.setStatus("处理中");
         doc.setErrorMessage(null);
-        doc.setProgress(100);
+        doc.setProgress(99);
         doc.setChunkStrategy(strategy);
         doc.setChunkSize(size);
         doc.setChunkOverlap(overlap);
