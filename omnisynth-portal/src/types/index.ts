@@ -1194,6 +1194,10 @@ export interface KnowledgeDocView {
   folderId?: string
   metadata?: Record<string, string>
   tags?: KnowledgeTagView[]
+  /** ---- T-KB-15 追加：文档行「疑似卡住」标记与停留阶段 ---- */
+  stalled?: boolean
+  currentStage?: string
+  stalledMinutes?: number
 }
 
 /** 知识库文件夹（T-KB-06）：path 为完整路径，docCount 为直属文档数 */
@@ -1332,6 +1336,9 @@ export interface KnowledgeParseJob {
   stageLog?: KnowledgeStageEntry[]
   queued?: boolean
   stalled?: boolean
+  /** ---- 原型还原追加：任务尝试次数 ---- */
+  attempts?: number
+  maxAttempts?: number
 }
 
 /** 知识库任务视图（T-KB-16）：上传任务面板数据源 */

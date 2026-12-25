@@ -129,7 +129,11 @@ public final class KnowledgeDtos {
             /* ---- T-KB-06 追加：治理字段 ---- */
             String folderId,
             java.util.Map<String, String> metadata,
-            java.util.List<TagView> tags
+            java.util.List<TagView> tags,
+            /* ---- T-KB-15 追加：文档行「疑似卡住」标记与停留阶段 ---- */
+            boolean stalled,
+            String currentStage,
+            long stalledMinutes
     ) {
     }
 
@@ -613,7 +617,10 @@ public final class KnowledgeDtos {
             /* ---- T-KB-15 追加：阶段时间线、排队中与疑似卡住派生状态 ---- */
             List<StageEntry> stageLog,
             boolean queued,
-            boolean stalled
+            boolean stalled,
+            /* ---- 原型还原追加：任务尝试次数 ---- */
+            int attempts,
+            int maxAttempts
     ) {
     }
 

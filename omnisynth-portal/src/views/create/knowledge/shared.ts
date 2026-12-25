@@ -49,6 +49,56 @@ export function docStatusClass(status: string): string {
   return status === '已完成' ? 'success' : status === '失败' ? 'danger' : 'warning'
 }
 
+/** 字节转可读体积：文档行与上传任务面板统一展示口径 */
+export function formatBytes(bytes?: number): string {
+  const value = bytes ?? 0
+  if (!value) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let size = value
+  let unit = 0
+  while (size >= 1024 && unit < units.length - 1) {
+    size /= 1024
+    unit += 1
+  }
+  return `${size.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`
+}
+
+/** 短时间文案：今天 10:12 / 昨天 18:03 / 12-20 09:30，用于文档行与卡片脚注 */
+export function formatShortTime(value?: string): string {
+  if (!value) return '—'
+  const date = new Date(value.replace(' ', 'T'))
+  if (Number.isNaN(date.getTime())) return value
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const hm = `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  const now = new Date()
+  const sameDay = date.getFullYear() === now.getFullYear()
+    && date.getMonth() === now.getMonth()
+    && date.getDate() === now.getDate()
+  if (sameDay) return `今天 ${hm}`
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
+  if (date.getFullYear() === yesterday.getFullYear()
+    && date.getMonth() === yesterday.getMonth()
+    && date.getDate() === yesterday.getDate()) {
+    return `昨天 ${hm}`
+  }
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${hm}`
+}
+
+/** 解析阶段展示名：与原型时间线阶段文案保持一致 */
+const STAGE_LABELS: Record<string, string> = {
+  受理: '受理上传',
+  解析: '解析正文',
+  切分: '切分切片',
+  向量化: '生成向量',
+  完成: '完成入库',
+  停止: '停止解析'
+}
+
+export function stageLabel(stage?: string): string {
+  if (!stage) return '—'
+  return STAGE_LABELS[stage] ?? stage
+}
+
 /** 转义 HTML：文档内容可能包含尖括号等字符，高亮前必须转义，避免 XSS */
 function escapeHtml(value: string): string {
   return value

@@ -17,9 +17,17 @@
       </div>
 
       <a-tabs v-model:active-key="ingestTab" class="mt8" size="small">
-        <!-- 本地上传（T-KB-16）：支持多选，最多 3 个并发上传，进度在右下角上传任务面板查看 -->
+        <!-- 本地上传（T-KB-16 原型还原）：自定义拖拽区 + 多选，最多 3 个并发上传，进度在右下角上传任务面板查看 -->
         <a-tab-pane key="upload" title="本地上传">
-          <a-upload draggable multiple :auto-upload="false" :file-list="pendingFiles" @change="onFilePick" />
+          <a-upload draggable multiple :auto-upload="false" :file-list="pendingFiles" @change="onFilePick">
+            <template #upload-button>
+              <div class="upload-zone">
+                <icon-upload :size="22" />
+                <div class="mt8"><b>点击或拖拽文件到此处上传</b></div>
+                <div class="small muted mt4">支持一次选择多个文件，单个文件不超过 200 MB</div>
+              </div>
+            </template>
+          </a-upload>
           <div class="row between mt8">
             <span class="small muted">
               支持多选 · 最多 3 个并发上传，进度与解析状态在右下角「上传任务」查看
@@ -231,12 +239,16 @@
                 />
                 {{ d.fileName }}
               </b>
-              <span class="chip" :class="docStatusClass(d.status)">{{ d.status }}</span>
+              <span v-if="d.stalled" class="chip danger">疑似卡住</span>
+              <span v-else class="chip" :class="docStatusClass(d.status)">{{ d.status }}</span>
             </div>
             <span class="small muted">
-              {{ d.fileType }} · {{ d.sizeBytes }} B · {{ d.chunks }} 段 ·
-              {{ sourceTypeLabel(d.sourceType) }} · v{{ d.versionNo ?? 1 }} · {{ d.uploadedAt }}
+              {{ d.fileType }} · {{ formatBytes(d.sizeBytes) }} · {{ d.chunks }} 段 ·
+              {{ sourceTypeLabel(d.sourceType) }} · v{{ d.versionNo ?? 1 }} · {{ formatShortTime(d.uploadedAt) }}
             </span>
+            <div v-if="d.stalled" class="small warn-text mt4">
+              已 {{ d.stalledMinutes ?? 0 }} 分钟无进展 · 停在「{{ stageLabel(d.currentStage) }}」阶段
+            </div>
             <div v-if="d.tags?.length" class="tag-row mt8">
               <span v-for="t in d.tags" :key="t.id" class="chip">{{ t.name }}</span>
             </div>
@@ -248,6 +260,7 @@
             <div
               v-if="d.status === '处理中' || ((d.progress ?? 0) > 0 && d.status !== '已完成')"
               class="bar thin mt8"
+              :class="{ warn: d.stalled }"
             >
               <i :style="{ width: `${Math.min(100, d.progress ?? 0)}%` }"></i>
             </div>
@@ -366,7 +379,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { Message, Modal } from '@arco-design/web-vue'
 import type { FileItem } from '@arco-design/web-vue'
-import { IconFile } from '@arco-design/web-vue/es/icon'
+import { IconFile, IconUpload } from '@arco-design/web-vue/es/icon'
 import { runtime } from '@/api/runtime'
 import type {
   ChunkPreviewResult,
@@ -378,7 +391,15 @@ import type {
   KnowledgeSourceItem,
   KnowledgeTagView
 } from '@/types'
-import { STRATEGIES, docStatusClass, sourceTypeLabel, strategyLabel } from './shared'
+import {
+  STRATEGIES,
+  docStatusClass,
+  formatBytes,
+  formatShortTime,
+  sourceTypeLabel,
+  stageLabel,
+  strategyLabel
+} from './shared'
 import KnowledgeChunkDrawer from './KnowledgeChunkDrawer.vue'
 import ParseTimelineModal from './ParseTimelineModal.vue'
 import { useUploadTasks } from './uploadTasks'
@@ -1044,8 +1065,28 @@ async function exportDocs(docIds: string[]) {
   color: #f53f3f;
   font-size: 11.5px;
 }
+.warn-text {
+  color: #ff7d00;
+  font-size: 11.5px;
+}
 .bar.thin {
   height: 4px;
+}
+.bar.thin.warn i {
+  background: #ff7d00;
+}
+/* 上传拖拽区（原型视图②）：自定义图标与容量提示 */
+.upload-zone {
+  padding: 22px 12px;
+  text-align: center;
+  color: var(--ink-2, #4e5969);
+  border: 1px dashed var(--line-2, #e5e6eb);
+  border-radius: 8px;
+  background: var(--fill-1, #f7f8fa);
+  transition: border-color 0.15s ease;
+}
+.upload-zone:hover {
+  border-color: var(--primary-6, #165dff);
 }
 /* 文档区左右分栏：左侧文件夹树，右侧文档列表 */
 .doc-layout {

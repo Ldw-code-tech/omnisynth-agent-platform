@@ -240,7 +240,7 @@ export const runtime = {
    */
   listKnowledgeBases(params?: {
     scope?: 'all' | 'mine' | 'favorite' | 'recent'
-    sort?: 'updatedAt' | 'createdAt' | 'name'
+    sort?: 'updatedAt' | 'createdAt' | 'name' | 'visitedAt'
     order?: 'desc' | 'asc'
   }) {
     const query = new URLSearchParams()

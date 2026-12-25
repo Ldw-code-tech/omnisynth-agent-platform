@@ -69,38 +69,62 @@
       />
     </div>
 
-    <!-- 列表筛选与排序（T-KB-18）：范围（全部 / 我负责的 / 收藏 / 最近访问）+ 排序字段与方向 -->
-    <div class="list-toolbar">
-      <a-radio-group v-model="scope" type="button" size="small" @change="reload">
-        <a-radio value="all">全部</a-radio>
-        <a-radio value="mine">我负责的</a-radio>
-        <a-radio value="favorite">收藏</a-radio>
-        <a-radio value="recent">最近访问</a-radio>
-      </a-radio-group>
-      <div class="row gap8">
-        <a-select v-model="sort" size="small" style="width: 140px" @change="reload">
-          <a-option v-if="scope === 'recent'" value="visitedAt">按访问时间</a-option>
-          <a-option value="updatedAt">按更新时间</a-option>
-          <a-option value="createdAt">按创建时间</a-option>
-          <a-option value="name">按名称</a-option>
-        </a-select>
-        <a-button size="small" @click="toggleOrder">
-          {{ order === 'desc' ? '降序 ↓' : '升序 ↑' }}
-        </a-button>
+    <!-- 列表区域（T-KB-18 原型还原）：左侧空间筛选栏 + 右侧卡片视图 -->
+    <div class="kb-layout">
+      <aside class="kb-side">
+        <div class="kb-side-title">空间</div>
+        <div
+          v-for="s in SCOPES"
+          :key="s.value"
+          class="kb-space"
+          :class="{ active: scope === s.value }"
+          @click="switchScope(s.value)"
+        >
+          <span>{{ s.label }}</span>
+          <span class="kb-count">{{ scopeCounts[s.value] }}</span>
+        </div>
+      </aside>
+      <div class="kb-main">
+        <div class="row between kb-main-head">
+          <div>
+            <b>{{ currentScopeLabel }}</b>
+            <span class="small muted"> 共 {{ list.length }} 个</span>
+          </div>
+          <div class="row gap8">
+            <a-select v-model="sort" size="small" style="width: 150px" @change="reload">
+              <a-option v-if="scope === 'recent'" value="visitedAt">排序：访问时间</a-option>
+              <a-option value="updatedAt">排序：更新时间</a-option>
+              <a-option value="createdAt">排序：创建时间</a-option>
+              <a-option value="name">排序：名称</a-option>
+            </a-select>
+            <a-button size="small" @click="toggleOrder">
+              {{ order === 'desc' ? '↓ 降序' : '↑ 升序' }}
+            </a-button>
+          </div>
+        </div>
+        <a-spin :loading="loading" style="width: 100%">
+          <div v-if="list.length" class="kb-grid">
+            <KnowledgeCard
+              v-for="kb in list"
+              :key="kb.id"
+              :kb="kb"
+              :visited-mode="scope === 'recent'"
+              @test="openTest"
+              @docs="openDocs"
+              @detail="openDetail"
+              @edit="openCreate"
+              @remove="removeKb"
+              @favorite="toggleFavorite"
+            />
+          </div>
+          <div v-else-if="!loading" class="kb-empty">
+            <icon-book :size="28" />
+            <div class="mt8">当前筛选下暂无知识库</div>
+            <div class="small muted mt4">切换左侧空间，或点击右上角「新建知识库」开始沉淀知识资产</div>
+          </div>
+        </a-spin>
       </div>
     </div>
-
-    <!-- 知识库列表：展示归属、文档/切片规模、检索方式、可见性与绑定智能体 -->
-    <KnowledgeTable
-      :list="list"
-      :loading="loading"
-      @test="openTest"
-      @docs="openDocs"
-      @edit="openCreate"
-      @detail="openDetail"
-      @remove="removeKb"
-      @favorite="toggleFavorite"
-    />
 
     <!-- 新建 / 编辑知识库：切分策略、向量后端、数据分级与访问白名单 -->
     <KnowledgeFormModal
@@ -164,13 +188,13 @@
  * 降级说明：向量后端不可用时后端自动回退内置内存实现，前端仅展示状态，不阻断检索。
  * 结构说明：页面拆分为 knowledge/ 下的表格、表单弹窗与四个抽屉组件，本文件只保留列表加载与开关状态。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { Message, Modal } from '@arco-design/web-vue'
 import { IconBook, IconFile, IconPlus, IconStorage, IconThunderbolt, IconTool } from '@arco-design/web-vue/es/icon'
 import { api } from '@/api'
 import { runtime, runtimeAvailable } from '@/api/runtime'
 import type { KnowledgeBase, KnowledgeQuota } from '@/types'
-import KnowledgeTable from './knowledge/KnowledgeTable.vue'
+import KnowledgeCard from './knowledge/KnowledgeCard.vue'
 import KnowledgeFormModal from './knowledge/KnowledgeFormModal.vue'
 import KnowledgeTestDrawer from './knowledge/KnowledgeTestDrawer.vue'
 import KnowledgeDocDrawer from './knowledge/KnowledgeDocDrawer.vue'
@@ -205,10 +229,20 @@ const detailKb = ref<KnowledgeBase | null>(null)
 const opsVisible = ref(false)
 // 知识库配额用量（T-KB-08）：存储 / 文档数 / 今日检索次数
 const quota = ref<KnowledgeQuota | null>(null)
-// 列表筛选与排序（T-KB-18）：范围 / 排序字段 / 方向
-const scope = ref<'all' | 'mine' | 'favorite' | 'recent'>('all')
+// 列表筛选与排序（T-KB-18）：左侧空间筛选栏 + 排序字段与方向
+type KbScope = 'all' | 'mine' | 'favorite' | 'recent'
+const SCOPES: { value: KbScope; label: string }[] = [
+  { value: 'all', label: '全部知识库' },
+  { value: 'mine', label: '我的' },
+  { value: 'favorite', label: '★ 收藏' },
+  { value: 'recent', label: '最近访问' }
+]
+const scope = ref<KbScope>('all')
 const sort = ref<'updatedAt' | 'createdAt' | 'name' | 'visitedAt'>('updatedAt')
 const order = ref<'desc' | 'asc'>('desc')
+// 左侧空间数量徽标：与当前列表同口径统计
+const scopeCounts = reactive<Record<KbScope, number>>({ all: 0, mine: 0, favorite: 0, recent: 0 })
+const currentScopeLabel = computed(() => SCOPES.find(s => s.value === scope.value)?.label ?? '全部知识库')
 // 上传任务队列（T-KB-16）：挂载时从后端恢复未完成任务
 const { syncFromServer: syncUploadTasks } = useUploadTasks()
 
@@ -254,16 +288,57 @@ async function reload() {
       const effectiveSort = scope.value === 'recent' ? 'visitedAt' : sort.value
       list.value = await runtime.listKnowledgeBases({
         scope: scope.value,
-        sort: effectiveSort as 'updatedAt' | 'createdAt' | 'name',
+        sort: effectiveSort,
         order: order.value
       })
     } else {
       list.value = await mockFilteredList()
     }
+    await refreshScopeCounts()
   } catch (e) {
     Message.error((e as Error).message || '知识库列表刷新失败')
   }
   await loadQuota()
+}
+
+/** 切换空间：最近访问默认按访问时间，其余回到更新时间 */
+function switchScope(next: KbScope) {
+  if (scope.value === next) return
+  scope.value = next
+  if (next === 'recent') sort.value = 'visitedAt'
+  else if (sort.value === 'visitedAt') sort.value = 'updatedAt'
+  void reload()
+}
+
+/** 刷新左侧空间数量徽标：当前空间复用列表长度，其余空间并行计数 */
+async function refreshScopeCounts() {
+  if (!serverMode.value) {
+    try {
+      const raw = await api.listKnowledge()
+      scopeCounts.all = raw.length
+      scopeCounts.mine = raw.filter(k => k.owner === '王主任').length
+      scopeCounts.favorite = raw.filter(k => k.favorite).length
+      scopeCounts.recent = raw.filter(k => k.visitedAt).length
+    } catch {
+      // 计数失败不影响列表展示
+    }
+    return
+  }
+  const baseSort = sort.value === 'visitedAt' ? 'updatedAt' : sort.value
+  const results = await Promise.all(SCOPES.map(async s => {
+    if (s.value === scope.value) return { sc: s.value, count: list.value.length }
+    try {
+      const rows = await runtime.listKnowledgeBases({
+        scope: s.value,
+        sort: s.value === 'recent' ? 'visitedAt' : baseSort,
+        order: order.value
+      })
+      return { sc: s.value, count: rows.length }
+    } catch {
+      return { sc: s.value, count: 0 }
+    }
+  }))
+  for (const r of results) scopeCounts[r.sc] = r.count
 }
 
 /** 演示模式下的筛选与排序：仅做本地过滤，保持与后端一致的口径 */
@@ -381,9 +456,10 @@ onMounted(async () => {
     if (serverMode.value) {
       list.value = await runtime.listKnowledgeBases({
         scope: scope.value,
-        sort: sort.value as 'updatedAt' | 'createdAt' | 'name',
+        sort: sort.value,
         order: order.value
       })
+      await refreshScopeCounts()
       // 文件类型清单用于上传提示，失败不影响主流程
       fileTypes.value = await runtime.listKnowledgeFileTypes().catch(() => [])
       await loadQuota()
@@ -391,6 +467,7 @@ onMounted(async () => {
       void syncUploadTasks()
     } else {
       list.value = await api.listKnowledge()
+      await refreshScopeCounts()
     }
   } catch (e) {
     Message.error((e as Error).message || '知识库列表加载失败')
@@ -408,12 +485,90 @@ onMounted(async () => {
   padding: 10px 14px;
   margin-bottom: 12px;
 }
-.list-toolbar {
+/* 列表区域（T-KB-18 原型还原）：左侧空间筛选栏 + 右侧卡片网格 */
+.kb-layout {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+.kb-side {
+  width: 168px;
+  flex: none;
+  border: 1px solid var(--line-2, #e5e6eb);
+  background: var(--fill-1, #f7f8fa);
+  border-radius: 10px;
+  padding: 10px 8px;
+}
+.kb-side-title {
+  font-size: 11.5px;
+  color: var(--ink-3, var(--ink-2, #86909c));
+  padding: 2px 8px 6px;
+}
+.kb-space {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--ink-2, #4e5969);
+  cursor: pointer;
+  user-select: none;
+}
+.kb-space:hover {
+  background: var(--fill-2, #f2f3f5);
+}
+.kb-space.active {
+  background: var(--primary-1, #e8f3ff);
+  color: var(--primary-6, #165dff);
+  font-weight: 600;
+}
+.kb-count {
+  min-width: 20px;
+  text-align: center;
+  font-size: 11px;
+  line-height: 16px;
+  border-radius: 9px;
+  padding: 0 6px;
+  background: var(--fill-2, #f2f3f5);
+  color: var(--ink-2, #4e5969);
+}
+.kb-space.active .kb-count {
+  background: var(--primary-6, #165dff);
+  color: #fff;
+}
+.kb-main {
+  flex: 1;
+  min-width: 0;
+}
+.kb-main-head {
   margin-bottom: 10px;
-  flex-wrap: wrap;
+}
+.kb-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+}
+.kb-empty {
+  border: 1px dashed var(--line-2, #e5e6eb);
+  border-radius: 10px;
+  padding: 36px 16px;
+  text-align: center;
+  color: var(--ink-2, #4e5969);
+}
+@media (max-width: 900px) {
+  .kb-layout {
+    flex-direction: column;
+  }
+  .kb-side {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .kb-side-title {
+    display: none;
+  }
 }
 </style>

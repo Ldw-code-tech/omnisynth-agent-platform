@@ -107,7 +107,7 @@
               v-model="selectedDocIds"
               multiple
               allow-clear
-              placeholder="来源文档（可多选）"
+              :placeholder="selectedDocIds.length ? '来源文档（可多选）' : `来源文档：全部（${imageFacets.length}）`"
               size="small"
               style="min-width: 180px; max-width: 280px"
               @change="searchImages"
@@ -136,13 +136,18 @@
                 </div>
                 <div class="gallery-desc" :title="img.imageDesc">{{ img.imageDesc || '暂无描述' }}</div>
                 <div v-if="img.ocrText" class="gallery-ocr" :title="img.ocrText">OCR：{{ img.ocrText }}</div>
-                <div class="small muted">
-                  {{ img.docName }}<template v-if="img.page"> · 第 {{ img.page }} 页</template>
+                <div class="small muted row between gallery-meta">
+                  <span class="gallery-src">
+                    {{ img.docName }}<template v-if="img.page"> · 第 {{ img.page }} 页</template>
+                  </span>
+                  <span class="gallery-edit" title="点击查看并编辑描述 / OCR">✎</span>
                 </div>
               </div>
             </div>
             <div ref="imageSentinel" class="sentinel small muted">
-              <template v-if="imageHasMore">下滑加载更多…</template>
+              <template v-if="imageHasMore">
+                ↓ 滚动到底自动加载下一页（已展示 {{ images.length }} / {{ imageTotal }}）
+              </template>
               <template v-else-if="images.length">已加载全部 {{ imageTotal }} 张</template>
             </div>
           </a-spin>
@@ -413,6 +418,25 @@ watch(
 }
 .gallery-item:hover {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.1);
+}
+.gallery-meta {
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.gallery-src {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gallery-edit {
+  flex: none;
+  font-size: 12px;
+  color: var(--ink-3, #86909c);
+}
+.gallery-item:hover .gallery-edit {
+  color: var(--primary-6, #165dff);
 }
 .wrap {
   flex-wrap: wrap;

@@ -21,6 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -515,19 +516,66 @@ public class KnowledgeService {
         return toParseJob(doc);
     }
 
-    /** 文档 → 解析任务视图：补齐时间线、排队中与「疑似卡住」派生状态（T-KB-15） */
+    /** 文档 → 解析任务视图：补齐时间线、排队中、「疑似卡住」与尝试次数（T-KB-15） */
     private KnowledgeDtos.ParseJobView toParseJob(KnowledgeDocEntity doc) {
-        LocalDateTime last = doc.getLastStageAt() != null ? doc.getLastStageAt()
-                : (doc.getParsedAt() != null ? doc.getParsedAt() : doc.getUploadedAt());
-        boolean stalled = "处理中".equals(doc.getStatus()) && last != null
-                && last.isBefore(LocalDateTime.now().minusMinutes(stalledMinutes));
-        boolean queued = "待处理".equals(doc.getStatus());
+        KnowledgeTaskEntity task = latestTaskOf(doc.getId());
+        int attempts = task == null ? 0 : task.getAttempts();
+        int maxAttempts = task == null ? 0 : task.getMaxAttempts();
         return new KnowledgeDtos.ParseJobView(
                 doc.getId(), doc.getKbId(), doc.getFileName(), doc.getStatus(),
                 stageOf(doc), doc.getProgress(), doc.getParseCostMs(),
                 doc.getErrorMessage(), "失败".equals(doc.getStatus()),
                 fmt(doc.getParsedAt() == null ? doc.getUploadedAt() : doc.getParsedAt()),
-                stageLog.entriesOf(doc), queued, stalled);
+                stageLog.entriesOf(doc), "待处理".equals(doc.getStatus()), isStalled(doc),
+                attempts, maxAttempts);
+    }
+
+    /** 某文档最近一次解析任务：用于展示尝试次数 */
+    private KnowledgeTaskEntity latestTaskOf(String docId) {
+        KnowledgeTaskEntity latest = null;
+        for (KnowledgeTaskEntity task : taskRepository.findByDocId(docId)) {
+            if (latest == null || (task.getCreatedAt() != null
+                    && (latest.getCreatedAt() == null || task.getCreatedAt().isAfter(latest.getCreatedAt())))) {
+                latest = task;
+            }
+        }
+        return latest;
+    }
+
+    /** 最近一次阶段活动时间：阶段打点优先，其次解析时间与上传时间 */
+    private LocalDateTime lastActivityOf(KnowledgeDocEntity doc) {
+        return doc.getLastStageAt() != null ? doc.getLastStageAt()
+                : (doc.getParsedAt() != null ? doc.getParsedAt() : doc.getUploadedAt());
+    }
+
+    /** 疑似卡住：处理中且超过阈值分钟没有任何阶段进展 */
+    private boolean isStalled(KnowledgeDocEntity doc) {
+        LocalDateTime last = lastActivityOf(doc);
+        return "处理中".equals(doc.getStatus()) && last != null
+                && last.isBefore(LocalDateTime.now().minusMinutes(stalledMinutes));
+    }
+
+    /** 距最近一次阶段活动的分钟数：文档行提示「已 X 分钟无进展」 */
+    private long stalledMinutesOf(KnowledgeDocEntity doc) {
+        LocalDateTime last = lastActivityOf(doc);
+        if (last == null) {
+            return 0;
+        }
+        return Math.max(0, Duration.between(last, LocalDateTime.now()).toMinutes());
+    }
+
+    /** 当前停留阶段：优先进行中的阶段，其次最后一个已记录阶段，无时间线回退状态推导 */
+    private String currentStageOf(KnowledgeDocEntity doc) {
+        List<KnowledgeDtos.StageEntry> entries = stageLog.entriesOf(doc);
+        if (entries != null && !entries.isEmpty()) {
+            for (int i = entries.size() - 1; i >= 0; i--) {
+                if (KnowledgeStageLog.STATUS_RUNNING.equals(entries.get(i).status())) {
+                    return entries.get(i).stage();
+                }
+            }
+            return entries.get(entries.size() - 1).stage();
+        }
+        return stageOf(doc);
     }
 
     /**
@@ -2384,7 +2432,8 @@ public class KnowledgeService {
                 doc.getErrorMessage(), doc.getSourceType(), doc.getSourceUri(),
                 doc.getProgress(), doc.getParseCostMs(), doc.getVersionNo(),
                 doc.getChunkStrategy(), doc.getEmbeddingModel(), fmt(doc.getParsedAt()),
-                doc.getFolderId(), governanceService.metadataOf(doc), tags);
+                doc.getFolderId(), governanceService.metadataOf(doc), tags,
+                isStalled(doc), currentStageOf(doc), stalledMinutesOf(doc));
     }
 
     /** 解析任务阶段文案：由状态与进度推导，供前端进度条展示 */
