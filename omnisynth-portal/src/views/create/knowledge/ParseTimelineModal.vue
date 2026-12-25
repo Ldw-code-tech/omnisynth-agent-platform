@@ -77,8 +77,19 @@
           </a-button>
         </div>
 
+        <!-- 历史数据（无阶段明细）：已完成按最终状态展示，失败仅展示错误 -->
+        <div v-if="!entries.length" class="alert-card mt10">
+          <div class="small muted">
+            {{
+              job.status === '已完成'
+                ? '该文档为历史数据，解析时未记录阶段明细，以下按最终状态展示。'
+                : '该文档为历史数据，解析时未记录阶段明细，仅展示最终状态与错误信息。'
+            }}
+          </div>
+        </div>
+
         <!-- 阶段时间线：受理上传 → 解析正文 → 切分切片 → 生成向量 → 完成入库（未执行阶段显示占位） -->
-        <div class="timeline mt12">
+        <div v-if="steps.length" class="timeline mt12">
           <div v-for="(row, idx) in steps" :key="row.key" class="stage-row" :class="row.status">
             <div class="stage-dot" :class="row.status">
               <span v-if="row.status === 'done'">✓</span>
@@ -98,7 +109,9 @@
                       ? '—'
                       : row.status === 'running'
                         ? '进行中…'
-                        : formatCost(row.costMs ?? 0)
+                        : row.costMs
+                          ? formatCost(row.costMs)
+                          : '—'
                   }}
                 </span>
               </div>
@@ -210,6 +223,16 @@ const attemptText = computed(() => {
  * 同阶段重复记录取最后一条，未执行阶段以「未开始」占位。
  */
 const steps = computed<StepRow[]>(() => {
+  // 历史文档无阶段明细：已完成按最终状态五步全「完成」展示，失败仅展示错误卡片
+  if (!entries.value.length) {
+    if (job.value?.status !== '已完成') return []
+    return STEPS.map(stage => ({
+      key: stage,
+      stage,
+      label: stageLabel(stage),
+      status: 'done' as StepStatus
+    }))
+  }
   const map = new Map<string, KnowledgeStageEntry>()
   for (const entry of entries.value) map.set(entry.stage, entry)
   const rows: StepRow[] = STEPS.map(stage => {
