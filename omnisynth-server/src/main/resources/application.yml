@@ -129,6 +129,13 @@ omnisynth:
     milvus-collection-prefix: ${OMNI_KB_MILVUS_PREFIX:omni_kb_}
     # Milvus 健康探测缓存秒数，避免每次检索都探活
     milvus-health-seconds: ${OMNI_KB_MILVUS_HEALTH_SECONDS:30}
+    # pgvector 向量后端（T-KB-14）：jdbc:postgresql://pgvector:5432/omnisynth；留空或不可达自动降级 memory
+    pgvector-url: ${OMNI_KB_PGVECTOR_URL:}
+    pgvector-user: ${OMNI_KB_PGVECTOR_USER:omnisynth}
+    pgvector-password: ${OMNI_KB_PGVECTOR_PASSWORD:}
+    pgvector-table: ${OMNI_KB_PGVECTOR_TABLE:omni_kb_vector}
+    # 图片描述视觉模型（T-KB-13）：模型 ID / 别名；留空时图片仅 OCR + 文件名降级描述
+    vision-model: ${OMNI_KB_VISION_MODEL:}
     # 扫描件 OCR 兜底服务（T-M17-05）：留空则扫描 PDF 仅提示无文本层
     ocr-url: ${OMNI_KB_OCR_URL:}
     ocr-lang: ${OMNI_KB_OCR_LANG:chi_sim+eng}

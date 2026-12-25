@@ -35,17 +35,21 @@ public class VectorStoreRouter {
 
     private final MemoryVectorStore memoryVectorStore;
     private final MilvusVectorStore milvusVectorStore;
+    /** pgvector 后端（T-KB-14）：万级切片以内不装 Milvus 的替代方案 */
+    private final PgVectorStore pgVectorStore;
     private final OmniProperties properties;
     private final EmbeddingClient embeddingClient;
     private final KnowledgeChunkRepository chunkRepository;
 
     public VectorStoreRouter(MemoryVectorStore memoryVectorStore,
                             MilvusVectorStore milvusVectorStore,
+                            PgVectorStore pgVectorStore,
                             OmniProperties properties,
                             EmbeddingClient embeddingClient,
                             KnowledgeChunkRepository chunkRepository) {
         this.memoryVectorStore = memoryVectorStore;
         this.milvusVectorStore = milvusVectorStore;
+        this.pgVectorStore = pgVectorStore;
         this.properties = properties;
         this.embeddingClient = embeddingClient;
         this.chunkRepository = chunkRepository;
@@ -60,11 +64,17 @@ public class VectorStoreRouter {
         String wanted = kb != null && kb.getVectorBackend() != null && !kb.getVectorBackend().isBlank()
                 ? kb.getVectorBackend()
                 : properties.getKnowledge().getVectorBackend();
-        if ("milvus".equalsIgnoreCase(wanted) && milvusVectorStore.available()) {
-            return milvusVectorStore;
-        }
         if ("milvus".equalsIgnoreCase(wanted)) {
-            log.debug("Milvus 不可用，知识库 {} 降级为内存向量库", kb == null ? "-" : kb.getId());
+            if (milvusVectorStore.available()) {
+                return milvusVectorStore;
+            }
+            log.debug("Milvus 不可用，知识库 {} 降级", kb == null ? "-" : kb.getId());
+        }
+        if ("pgvector".equalsIgnoreCase(wanted)) {
+            if (pgVectorStore.available()) {
+                return pgVectorStore;
+            }
+            log.debug("pgvector 不可用，知识库 {} 降级为内存向量库", kb == null ? "-" : kb.getId());
         }
         return memoryVectorStore;
     }
@@ -102,9 +112,16 @@ public class VectorStoreRouter {
     public KnowledgeDtos.VectorBackendView status() {
         String configured = properties.getKnowledge().getVectorBackend();
         boolean milvusUp = milvusVectorStore.available();
+        boolean pgUp = pgVectorStore.available();
+        String effective = "memory";
+        if ("milvus".equalsIgnoreCase(configured) && milvusUp) {
+            effective = "milvus";
+        } else if ("pgvector".equalsIgnoreCase(configured) && pgUp) {
+            effective = "pgvector";
+        }
         long pending = chunkRepository.countByEmbeddingIsNotNull();
         return new KnowledgeDtos.VectorBackendView(
-                "milvus".equalsIgnoreCase(configured) && milvusUp ? "milvus" : "memory",
+                effective,
                 configured,
                 milvusUp,
                 properties.getKnowledge().getMilvusUrl(),
@@ -113,7 +130,9 @@ public class VectorStoreRouter {
                 properties.getKnowledge().getEmbeddingModel(),
                 embeddingClient.isMock(),
                 pending,
-                LocalDateTime.now().format(TIME_FMT));
+                LocalDateTime.now().format(TIME_FMT),
+                pgUp,
+                properties.getKnowledge().getPgvectorUrl());
     }
 
     /** 批量写入向量到指定后端，失败不影响主流程 */

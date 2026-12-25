@@ -61,6 +61,13 @@
             <artifactId>mysql-connector-j</artifactId>
             <scope>runtime</scope>
         </dependency>
+        <!-- T-KB-14：pgvector 向量后端（万级切片以内替代 Milvus），直连 JDBC 不走主数据源 -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <version>42.7.4</version>
+            <scope>runtime</scope>
+        </dependency>
         <!-- 安全框架：无状态 JWT 鉴权、方法级权限与密码加密 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

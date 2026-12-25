@@ -2,6 +2,9 @@ package com.omnisynth.knowledge;
 
 import com.omnisynth.common.ApiResult;
 import jakarta.validation.Valid;
+import org.springframework.http.CacheControl;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -15,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -222,6 +226,27 @@ public class KnowledgeController {
             @PathVariable String chunkId,
             @RequestBody KnowledgeDtos.ChunkRollbackRequest request) {
         return ApiResult.ok(chunkEditService.rollback(chunkId, request));
+    }
+
+    /* ============================================================
+     * 图片画廊（T-KB-13）
+     * ============================================================ */
+
+    /** 图片列表：支持按描述 / OCR / 文档名过滤 */
+    @GetMapping("/{id}/images")
+    public ApiResult<List<KnowledgeDtos.ImageItem>> images(@PathVariable String id,
+                                                           @RequestParam(required = false) String q) {
+        return ApiResult.ok(knowledgeService.listImages(id, q));
+    }
+
+    /** 图片原图：前端以带 token 的地址直接引用（缩略图 / 大图预览） */
+    @GetMapping("/{id}/images/{chunkId}/raw")
+    public ResponseEntity<byte[]> imageRaw(@PathVariable String id, @PathVariable String chunkId) {
+        KnowledgeService.ImageBinary image = knowledgeService.imageBinary(id, chunkId);
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(image.mimeType()))
+                .cacheControl(CacheControl.maxAge(Duration.ofHours(1)).cachePrivate())
+                .body(image.bytes());
     }
 
     /* ============================================================

@@ -35,6 +35,7 @@
         <a-form-item label="向量后端">
           <a-select v-model="form.vectorBackend">
             <a-option value="memory">内置内存（默认，免部署）</a-option>
+            <a-option value="pgvector">pgvector（万级切片以内推荐，免装 Milvus）</a-option>
             <a-option value="milvus">Milvus（需配置服务地址）</a-option>
           </a-select>
         </a-form-item>
@@ -66,6 +67,12 @@
       </a-form-item>
       <a-form-item label="授权角色（逗号分隔，留空表示不限）">
         <a-input v-model="form.allowedRoles" placeholder="例如：admin,auditor" allow-clear />
+      </a-form-item>
+      <a-form-item label="父子块检索">
+        <div class="row gap8">
+          <a-switch v-model="form.parentChild" size="small" />
+          <span class="small muted">开启后入库额外生成父块，命中子块时返回父块完整上下文（存量文档需重建索引生效）</span>
+        </div>
       </a-form-item>
       <div class="notice info">
         <icon-info-circle />
@@ -113,11 +120,13 @@ const form = reactive({
   chunkStrategy: 'fixed' as ChunkStrategy,
   chunkSize: 500,
   chunkOverlap: 60,
-  vectorBackend: 'memory' as 'memory' | 'milvus',
+  vectorBackend: 'memory' as 'memory' | 'milvus' | 'pgvector',
   visibility: '内部' as KnowledgeBase['visibility'],
   secretLevel: '内部' as '普通' | '内部' | '机密',
   allowedDepartments: '',
-  allowedRoles: ''
+  allowedRoles: '',
+  /** 父子块检索（T-KB-14） */
+  parentChild: false
 })
 
 /** 每次打开弹窗按传入快照回填，未传即清空为新建默认值 */
@@ -138,6 +147,7 @@ watch(
     form.secretLevel = kb?.secretLevel ?? '内部'
     form.allowedDepartments = kb?.allowedDepartments ?? ''
     form.allowedRoles = kb?.allowedRoles ?? ''
+    form.parentChild = kb?.parentChild ?? false
   }
 )
 
@@ -181,7 +191,8 @@ async function submit() {
       visibility: form.visibility,
       secretLevel: form.secretLevel,
       allowedDepartments: form.allowedDepartments.trim(),
-      allowedRoles: form.allowedRoles.trim()
+      allowedRoles: form.allowedRoles.trim(),
+      parentChild: form.parentChild
     }
     // 编辑走 PUT 全量覆盖，新建走 POST 带默认值补齐
     const editingId = props.modelValue?.id

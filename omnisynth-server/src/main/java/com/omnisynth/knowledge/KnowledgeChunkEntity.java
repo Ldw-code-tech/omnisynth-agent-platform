@@ -134,4 +134,33 @@ public class KnowledgeChunkEntity {
      * 与当前版本不一致说明期间有人改过，返回 409 让调用方刷新后重试。</p>
      */
     private int versionNo = 1;
+
+    /* ============================================================
+     * 多模态与父子块字段（T-KB-13 / T-KB-14，V45 / V46 迁移落库）
+     * ============================================================ */
+
+    /** 图片原图相对路径：图片切片有效，画廊与检索缩略图据此读取二进制 */
+    @Column(length = 500)
+    private String mediaUrl;
+
+    /** 图片 MIME 类型，例如 image/png */
+    @Column(length = 40)
+    private String mediaType;
+
+    /** 图片描述：视觉模型生成；模型不可用时降级为文件名 + 页码描述 */
+    @Column(columnDefinition = "TEXT")
+    private String imageDesc;
+
+    /** 图片 OCR 文本：扫描件正文以图片形式存在时，检索命中靠它兜底 */
+    @Column(columnDefinition = "TEXT")
+    private String ocrText;
+
+    /**
+     * 父块 ID（T-KB-14 父子块检索）。
+     *
+     * <p>子块参与向量化与召回，父块只承载完整上下文不向量化；
+     * 命中子块时由服务层回填父块正文，让模型看到更完整的段落。</p>
+     */
+    @Column(length = 64)
+    private String parentId;
 }

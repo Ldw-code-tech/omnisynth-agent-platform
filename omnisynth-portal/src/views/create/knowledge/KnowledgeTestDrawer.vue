@@ -66,6 +66,15 @@
             </span>
           </div>
           <p v-html="highlight(r.text, form.query)"></p>
+          <!-- 图片切片（T-KB-13）：命中图片时展示缩略图 -->
+          <div v-if="r.mediaUrl && r.kbId && r.chunkId" class="hit-image">
+            <img :src="imageUrl(r)" :alt="r.source" loading="lazy" />
+          </div>
+          <!-- 父子块（T-KB-14）：命中子块时可展开父块完整上下文 -->
+          <details v-if="r.parentContent" class="parent-box">
+            <summary class="small">展开父块上下文（{{ r.parentContent.length }} 字）</summary>
+            <p class="parent-text">{{ r.parentContent }}</p>
+          </details>
           <div class="small muted">
             来源：{{ r.source }}
             <template v-if="r.sourceType"> · {{ sourceTypeLabel(r.sourceType) }}</template>
@@ -106,16 +115,22 @@ import { highlight, sourceTypeLabel } from './shared'
 
 interface RetrievalHit {
   id: string
+  kbId?: string
   kbName: string
   similarity: number
   text: string
   source: string
   chunkNo: number
+  chunkId?: string
   sourceType?: string
   sourceUri?: string
   pageFrom?: number
   pageTo?: number
   headingPath?: string
+  /** 命中图片切片时的原图标记（T-KB-13） */
+  mediaUrl?: string
+  /** 命中子块时回填的父块正文（T-KB-14） */
+  parentContent?: string
 }
 
 const props = defineProps<{
@@ -165,17 +180,26 @@ function close() {
 function toHitViews(hits: KnowledgeHit[]): RetrievalHit[] {
   return hits.map(h => ({
     id: `${h.kbId}-${h.docId}-${h.chunkNo}`,
+    kbId: h.kbId,
     kbName: h.kbName,
     similarity: h.similarity,
     text: h.text,
     source: h.docName,
     chunkNo: h.chunkNo,
+    chunkId: h.chunkId,
     sourceType: h.sourceType,
     sourceUri: h.sourceUri,
     pageFrom: h.pageFrom,
     pageTo: h.pageTo,
-    headingPath: h.headingPath
+    headingPath: h.headingPath,
+    mediaUrl: h.mediaUrl,
+    parentContent: h.parentContent
   }))
+}
+
+/** 图片缩略图地址：附带 token，img 标签可直接加载 */
+function imageUrl(hit: RetrievalHit) {
+  return hit.kbId && hit.chunkId ? runtime.knowledgeImageUrl(hit.kbId, hit.chunkId) : ''
 }
 
 /** 执行检索测试：按测试台参数调用真实检索接口，回填命中、重排快照与元信息 */
@@ -304,5 +328,36 @@ async function runSearch() {
 }
 .ml16 {
   margin-left: 16px;
+}
+/* 图片切片缩略图（T-KB-13） */
+.hit-image {
+  margin: 6px 0;
+}
+.hit-image img {
+  max-width: 220px;
+  max-height: 150px;
+  border-radius: 6px;
+  border: 1px solid var(--line-2);
+  object-fit: cover;
+  display: block;
+}
+/* 父块上下文（T-KB-14） */
+.parent-box {
+  margin: 6px 0;
+  border: 1px dashed var(--line-2);
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: var(--fill-1);
+}
+.parent-box summary {
+  cursor: pointer;
+  color: var(--primary, #165dff);
+}
+.parent-text {
+  font-size: 12px;
+  color: var(--ink-2);
+  line-height: 1.7;
+  margin: 6px 0 0;
+  white-space: pre-wrap;
 }
 </style>

@@ -7,7 +7,8 @@
 import type {
   ChunkPreviewResult, CloneResult, CommentPage, CommentView, ExecutionReplayView, ExecutionView, FlowEdge,
   FlowNode, HitlView, KnowledgeActivity, KnowledgeBase, KnowledgeChunkVersionView, KnowledgeChunkView,
-  KnowledgeDocView, KnowledgeFolderView, KnowledgeMigrateResult, KnowledgeParseJob, KnowledgeQuota,
+  KnowledgeDocView, KnowledgeFolderView, KnowledgeImageItem, KnowledgeMigrateResult, KnowledgeParseJob,
+  KnowledgeQuota,
   KnowledgeRetrieveResult, KnowledgeSource, KnowledgeSourceItem, KnowledgeStats, KnowledgeTagView,
   VectorBackendStatus,
   McpHealthResult, McpInvokeResult, McpService, McpStats, McpToolView,
@@ -15,7 +16,7 @@ import type {
   RankingItem, RatingRequest, RatingSummary, RuntimeLoginResult, SceneInstallResult, ScenePackageRequest,
   ScenePackageView, SquareRankItem, SquareRankType, SquareSubjectType, TrialQuota, WorkflowCard, WorkflowDetail
 } from '@/types'
-import { request, sseUrl } from './http'
+import { request, signedUrl, sseUrl } from './http'
 
 /** 运行模式：mock 强制本地 / server 强制后端 / auto 自动探测 */
 const MODE = (import.meta.env.VITE_RUNTIME_MODE as string) || 'auto'
@@ -484,6 +485,23 @@ export const runtime = {
     return request<KnowledgeChunkView>(
       `/v1/knowledge-bases/chunks/${encodeURIComponent(chunkId)}/rollback`,
       { method: 'POST', body: { targetVersion, expectedVersion } }
+    )
+  },
+
+  /* ---- T-KB-13 图片画廊 ---- */
+
+  /** 图片列表：支持按描述 / OCR / 文档名过滤 */
+  listKnowledgeImages(kbId: string, q?: string) {
+    const query = q && q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''
+    return request<KnowledgeImageItem[]>(
+      `/v1/knowledge-bases/${encodeURIComponent(kbId)}/images${query}`
+    )
+  },
+
+  /** 图片原图地址：img 标签无法带请求头，走 signedUrl 附带 token 查询参数 */
+  knowledgeImageUrl(kbId: string, chunkId: string) {
+    return signedUrl(
+      `/v1/knowledge-bases/${encodeURIComponent(kbId)}/images/${encodeURIComponent(chunkId)}/raw`
     )
   },
 

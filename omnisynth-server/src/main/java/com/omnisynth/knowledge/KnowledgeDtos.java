@@ -48,7 +48,9 @@ public final class KnowledgeDtos {
             String allowedRoles,
             long retrieveCount,
             long hitCount,
-            String lastRetrievedAt
+            String lastRetrievedAt,
+            /* ---- T-KB-14 追加：父子块检索开关 ---- */
+            boolean parentChild
     ) {
     }
 
@@ -67,7 +69,9 @@ public final class KnowledgeDtos {
             String vectorBackend,
             String secretLevel,
             String allowedDepartments,
-            String allowedRoles
+            String allowedRoles,
+            /* ---- T-KB-14 追加：父子块检索 ---- */
+            Boolean parentChild
     ) {
     }
 
@@ -89,7 +93,9 @@ public final class KnowledgeDtos {
             String secretLevel,
             String allowedDepartments,
             String allowedRoles,
-            String status
+            String status,
+            /* ---- T-KB-14 追加：父子块检索 ---- */
+            Boolean parentChild
     ) {
     }
 
@@ -218,7 +224,28 @@ public final class KnowledgeDtos {
             String headingPath,
             int charStart,
             int charEnd,
-            int versionNo
+            int versionNo,
+            /* ---- T-KB-13 追加：图片切片字段 ---- */
+            String mediaUrl,
+            String mediaType,
+            String imageDesc,
+            String ocrText,
+            /* ---- T-KB-14 追加：所属父块 ---- */
+            String parentId
+    ) {
+    }
+
+    /** 图片画廊条目（T-KB-13）：详情抽屉「图片」页签与检索缩略图共用 */
+    public record ImageItem(
+            String chunkId,
+            String docId,
+            String docName,
+            int seq,
+            int page,
+            String imageDesc,
+            String ocrText,
+            String mediaUrl,
+            String mediaType
     ) {
     }
 
@@ -488,13 +515,17 @@ public final class KnowledgeDtos {
             String sourceUri,
             String sourceType,
             /* ---- T-KB-06 追加：文档自定义元数据（部门/密级/版本号等） ---- */
-            java.util.Map<String, String> metadata
+            java.util.Map<String, String> metadata,
+            /* ---- T-KB-13 追加：命中图片切片时的原图地址 ---- */
+            String mediaUrl,
+            /* ---- T-KB-14 追加：父子块模式下命中子块时回填的父块正文 ---- */
+            String parentContent
     ) {
         /** 兼容一期构造：只给基础字段时，扩展字段填默认值 */
         public HitView(String kbId, String kbName, String docId, String docName,
                        int chunkNo, double similarity, String text) {
             this(kbId, kbName, docId, docName, chunkNo, similarity, text,
-                    null, 0, 0, null, 0, 0, null, null, null);
+                    null, 0, 0, null, 0, 0, null, null, null, null, null);
         }
 
         /** 兼容 M17 构造：不带文档元数据 */
@@ -503,7 +534,8 @@ public final class KnowledgeDtos {
                        int pageFrom, int pageTo, String headingPath, int charStart, int charEnd,
                        String sourceUri, String sourceType) {
             this(kbId, kbName, docId, docName, chunkNo, similarity, text, chunkId,
-                    pageFrom, pageTo, headingPath, charStart, charEnd, sourceUri, sourceType, null);
+                    pageFrom, pageTo, headingPath, charStart, charEnd, sourceUri, sourceType,
+                    null, null, null);
         }
     }
 
@@ -591,7 +623,10 @@ public final class KnowledgeDtos {
             String embeddingModel,
             boolean embeddingMock,
             long pendingSync,
-            String checkedAt
+            String checkedAt,
+            /* ---- T-KB-14 追加：pgvector 后端状态 ---- */
+            boolean pgvectorAvailable,
+            String pgvectorUrl
     ) {
     }
 

@@ -304,7 +304,9 @@ public class KnowledgeChunkEditService {
                 chunk.getDocName(), chunk.getSeq(), chunk.getContent(),
                 chunk.getChunkType() == null ? "text" : chunk.getChunkType(),
                 chunk.getPageFrom(), chunk.getPageTo(), chunk.getHeadingPath(),
-                chunk.getCharStart(), chunk.getCharEnd(), chunk.getVersionNo());
+                chunk.getCharStart(), chunk.getCharEnd(), chunk.getVersionNo(),
+                chunk.getMediaUrl(), chunk.getMediaType(), chunk.getImageDesc(),
+                chunk.getOcrText(), chunk.getParentId());
     }
 
     private static String fmt(LocalDateTime time) {

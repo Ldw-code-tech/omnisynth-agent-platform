@@ -745,6 +745,16 @@ public class OmniProperties {
         private String milvusCollectionPrefix = "omni_kb_";
         /** Milvus 健康探测结果缓存秒数（T-M17-11） */
         private int milvusHealthSeconds = 30;
+        /** pgvector 连接地址（T-KB-14）：为空或不可达时自动降级为 memory */
+        private String pgvectorUrl = "";
+        /** pgvector 用户名 */
+        private String pgvectorUser = "omnisynth";
+        /** pgvector 密码 */
+        private String pgvectorPassword = "";
+        /** pgvector 单表名：集合名作为列区分，避免动态建表 */
+        private String pgvectorTable = "omni_kb_vector";
+        /** 图片描述视觉模型（T-KB-13）：模型 ID 或别名，为空时图片只做 OCR + 文件名降级描述 */
+        private String visionModel = "";
         /** 检索审计口径（T-KB-10）：secret-only 仅机密等级非「普通」的库留痕 / sample 按比例采样 / all 全量 / off 关闭 */
         private String retrieveAuditMode = "secret-only";
         /** 检索审计采样比例（0~1）：retrieveAuditMode=sample 时生效 */
@@ -868,6 +878,46 @@ public class OmniProperties {
 
         public void setMilvusHealthSeconds(int milvusHealthSeconds) {
             this.milvusHealthSeconds = milvusHealthSeconds;
+        }
+
+        public String getPgvectorUrl() {
+            return pgvectorUrl;
+        }
+
+        public void setPgvectorUrl(String pgvectorUrl) {
+            this.pgvectorUrl = pgvectorUrl;
+        }
+
+        public String getPgvectorUser() {
+            return pgvectorUser;
+        }
+
+        public void setPgvectorUser(String pgvectorUser) {
+            this.pgvectorUser = pgvectorUser;
+        }
+
+        public String getPgvectorPassword() {
+            return pgvectorPassword;
+        }
+
+        public void setPgvectorPassword(String pgvectorPassword) {
+            this.pgvectorPassword = pgvectorPassword;
+        }
+
+        public String getPgvectorTable() {
+            return pgvectorTable;
+        }
+
+        public void setPgvectorTable(String pgvectorTable) {
+            this.pgvectorTable = pgvectorTable;
+        }
+
+        public String getVisionModel() {
+            return visionModel;
+        }
+
+        public void setVisionModel(String visionModel) {
+            this.visionModel = visionModel;
         }
 
         public String getRetrieveAuditMode() {

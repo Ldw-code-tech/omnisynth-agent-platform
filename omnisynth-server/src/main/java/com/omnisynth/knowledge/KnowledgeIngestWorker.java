@@ -14,6 +14,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -53,6 +54,10 @@ public class KnowledgeIngestWorker {
     private final KnowledgeTaskStore taskStore;
     /** 切片版本历史（T-KB-07）：重建索引替换切片时一并清理 */
     private final KnowledgeChunkVersionRepository versionRepository;
+    /** 图片理解（T-KB-13）：生成图片描述与 OCR 文本 */
+    private final ImageUnderstandingService imageUnderstanding;
+    /** 图片留存（T-KB-13）：按抽图清单回读图片二进制 */
+    private final KnowledgeImageStore imageStore;
 
     public KnowledgeIngestWorker(KnowledgeDocRepository docRepository,
                                  KnowledgeChunkRepository chunkRepository,
@@ -64,7 +69,9 @@ public class KnowledgeIngestWorker {
                                  PlatformTransactionManager transactionManager,
                                  ObjectMapper objectMapper,
                                  KnowledgeTaskStore taskStore,
-                                 KnowledgeChunkVersionRepository versionRepository) {
+                                 KnowledgeChunkVersionRepository versionRepository,
+                                 ImageUnderstandingService imageUnderstanding,
+                                 KnowledgeImageStore imageStore) {
         this.docRepository = docRepository;
         this.chunkRepository = chunkRepository;
         this.baseRepository = baseRepository;
@@ -76,6 +83,8 @@ public class KnowledgeIngestWorker {
         this.objectMapper = objectMapper;
         this.taskStore = taskStore;
         this.versionRepository = versionRepository;
+        this.imageUnderstanding = imageUnderstanding;
+        this.imageStore = imageStore;
     }
 
     /**
@@ -164,17 +173,23 @@ public class KnowledgeIngestWorker {
         KnowledgeDtos.ParsedContent parsed = new KnowledgeDtos.ParsedContent(
                 content, Math.max(1, spans.size()), spans, tablesOf(doc), List.of(), doc.getFileName());
         List<KnowledgeDtos.ChunkPreviewItem> items =
-                chunkStrategies.split(parsed, strategy, size, overlap);
-        if (items.isEmpty()) {
+                chunkStrategies.split(parsed, strategy, size, overlap).stream()
+                        .filter(item -> item.content() != null && !item.content().isBlank())
+                        .toList();
+        // T-KB-13：逐张理解图片（视觉模型 / OCR / 文件名降级），产出图片切片
+        List<ImagePlan> imagePlans = imagePlansOf(doc);
+        if (items.isEmpty() && imagePlans.isEmpty()) {
             throw new IllegalStateException("未能切分出有效切片，文档可能为空或全部为空白字符");
         }
 
-        // 向量化在事务外完成（可能走远程 embedding 接口）
-        List<String> texts = items.stream().map(KnowledgeDtos.ChunkPreviewItem::content).toList();
+        // 向量化在事务外完成（可能走远程 embedding 接口）：文本切片在前，图片切片在后
+        List<String> texts = new ArrayList<>(items.size() + imagePlans.size());
+        items.forEach(item -> texts.add(item.content()));
+        imagePlans.forEach(plan -> texts.add(plan.content()));
         List<double[]> vectors = embeddingClient.embedAll(texts);
 
         List<KnowledgeChunkEntity> saved = transactionTemplate.execute(status ->
-                persist(docId, kbId, doc, kb, items, vectors, strategy, size, overlap));
+                persist(docId, kbId, doc, kb, items, imagePlans, vectors, strategy, size, overlap));
         // MySQL 提交后再写向量库：失败只标记待补偿，主数据不回滚
         syncVectors(kb, saved);
 
@@ -185,8 +200,8 @@ public class KnowledgeIngestWorker {
                     entity.setParseCostMs(cost);
                     docRepository.save(entity);
                 }));
-        log.info("知识文档入库完成：doc={} 策略={} 切片={} 耗时={}ms",
-                docId, strategy, items.size(), cost);
+        log.info("知识文档入库完成：doc={} 策略={} 文本切片={} 图片切片={} 耗时={}ms",
+                docId, strategy, items.size(), imagePlans.size(), cost);
     }
 
     /* ============================================================
@@ -197,6 +212,7 @@ public class KnowledgeIngestWorker {
     private List<KnowledgeChunkEntity> persist(String docId, String kbId, KnowledgeDocEntity doc,
                                                KnowledgeBaseEntity kb,
                                                List<KnowledgeDtos.ChunkPreviewItem> items,
+                                               List<ImagePlan> imagePlans,
                                                List<double[]> vectors,
                                                String strategy, int size, int overlap) {
         // 再次校验文档存在：任务排队期间可能被删除
@@ -204,7 +220,46 @@ public class KnowledgeIngestWorker {
             log.warn("知识文档已不存在，跳过落库：doc={}", docId);
             return List.of();
         }
-        List<KnowledgeChunkEntity> chunks = new ArrayList<>(items.size());
+        List<KnowledgeChunkEntity> chunks = new ArrayList<>(items.size() + imagePlans.size());
+        Map<Integer, String> parentByChildSeq = new HashMap<>();
+        int parentCount = 0;
+        // 父子块（T-KB-14）：开启后先把子块按上下文预算聚合成父块，父块不向量化
+        if (kb != null && kb.isParentChild() && !items.isEmpty()) {
+            int budget = Math.max(600, size * 4);
+            int index = 0;
+            int parentSeq = 100000;
+            while (index < items.size()) {
+                int startSeq = index + 1;
+                StringBuilder builder = new StringBuilder();
+                while (index < items.size()
+                        && (builder.length() == 0 || builder.length() < budget)) {
+                    if (builder.length() > 0) {
+                        builder.append('\n');
+                    }
+                    builder.append(items.get(index).content());
+                    index++;
+                }
+                KnowledgeChunkEntity parent = new KnowledgeChunkEntity();
+                parent.setId(Ids.next("chk"));
+                parent.setKbId(kbId);
+                parent.setDocId(docId);
+                parent.setDocName(doc.getFileName());
+                parent.setSeq(parentSeq++);
+                parent.setContent(builder.toString());
+                parent.setChunkType("parent");
+                parent.setPageFrom(items.get(startSeq - 1).pageFrom());
+                parent.setPageTo(items.get(index - 1).pageTo());
+                parent.setHeadingPath(truncate(items.get(startSeq - 1).headingPath(), 480));
+                parent.setVectorId(parent.getId());
+                parent.setVectorCollection(kb.getVectorCollection());
+                parent.setEmbeddingModel(kb.getEmbeddingModel());
+                chunks.add(parent);
+                parentCount++;
+                for (int childSeq = startSeq; childSeq <= index; childSeq++) {
+                    parentByChildSeq.put(childSeq, parent.getId());
+                }
+            }
+        }
         int seq = 1;
         int offset = 0;
         for (KnowledgeDtos.ChunkPreviewItem item : items) {
@@ -225,11 +280,15 @@ public class KnowledgeIngestWorker {
             // 切片类型（T-KB-05）：表格策略产出的切片标记为 table
             chunk.setChunkType(item.chunkType() == null || item.chunkType().isBlank()
                     ? "text" : item.chunkType());
+            // 父子块（T-KB-14）：子块记录所属父块，检索命中时回填父块上下文
+            String parentId = parentByChildSeq.get(seq);
+            if (parentId != null) {
+                chunk.setParentId(parentId);
+            }
             // 字符偏移：用于「跳转原文位置」，按累计长度推算，保证与切分顺序一致
             chunk.setCharStart(offset);
             offset += item.content().length();
             chunk.setCharEnd(offset);
-            // 向量与切片按序号严格对应：seq 从 1 开始，故下标为 seq-1（此处 seq 尚未自增）
             // 向量与切片按序号严格对应：seq 从 1 递增，下标为 seq-1
             int vectorIndex = seq - 1;
             seq++;
@@ -246,9 +305,45 @@ public class KnowledgeIngestWorker {
             chunk.setEmbeddingModel(kb == null ? null : kb.getEmbeddingModel());
             chunks.add(chunk);
         }
+        // 图片切片（T-KB-13）：正文为「描述 + OCR」，与文本切片共用同一向量空间
+        for (ImagePlan plan : imagePlans) {
+            KnowledgeChunkEntity chunk = new KnowledgeChunkEntity();
+            chunk.setId(Ids.next("chk"));
+            chunk.setKbId(kbId);
+            chunk.setDocId(docId);
+            chunk.setDocName(doc.getFileName());
+            chunk.setSeq(seq);
+            chunk.setContent(plan.content());
+            chunk.setKeywords(textProcessor.keywords(plan.content()));
+            chunk.setTermFreqJson(textProcessor.termFreqJson(plan.content()));
+            chunk.setTermCount(textProcessor.termCount(plan.content()));
+            chunk.setPageFrom(plan.page());
+            chunk.setPageTo(plan.page());
+            chunk.setChunkType("image");
+            chunk.setMediaUrl(plan.mediaUrl());
+            chunk.setMediaType(plan.mediaType());
+            chunk.setImageDesc(plan.imageDesc());
+            chunk.setOcrText(plan.ocrText());
+            chunk.setCharStart(offset);
+            offset += plan.content().length();
+            chunk.setCharEnd(offset);
+            int vectorIndex = seq - 1;
+            seq++;
+            double[] vector = vectorIndex < vectors.size() ? vectors.get(vectorIndex) : null;
+            if (vector != null) {
+                chunk.setEmbedding(embeddingClient.toJson(vector));
+                chunk.setEmbeddingDim(vector.length);
+            }
+            chunk.setVectorId(chunk.getId());
+            chunk.setVectorCollection(kb == null ? null : kb.getVectorCollection());
+            chunk.setVectorSynced(false);
+            chunk.setEmbeddingModel(kb == null ? null : kb.getEmbeddingModel());
+            chunks.add(chunk);
+        }
         chunkRepository.saveAll(chunks);
 
-        doc.setChunks(chunks.size());
+        // 父块不计入文档切片数（T-KB-14）
+        doc.setChunks(chunks.size() - parentCount);
         doc.setStatus("已完成");
         doc.setErrorMessage(null);
         doc.setProgress(100);
@@ -260,8 +355,8 @@ public class KnowledgeIngestWorker {
         docRepository.save(doc);
 
         if (kb != null) {
-            // 统计按实际切片数重算，避免多次入库后累加漂移
-            long total = chunkRepository.countByKbId(kbId);
+            // 统计按实际有效切片数重算（排除父块），避免多次入库后累加漂移
+            long total = chunkRepository.countEffectiveByKbId(kbId);
             kb.setChunks((int) total);
             kb.setDocs((int) docRepository.countByKbId(kbId));
             kb.setVectorized(total > 0
@@ -362,6 +457,74 @@ public class KnowledgeIngestWorker {
             return second;
         }
         return fallback;
+    }
+
+    /**
+     * 读取抽图清单并逐张理解（T-KB-13）。
+     *
+     * <p>清单由 {@code KnowledgeService.ingestParsed} 写入文档记录；图片落盘缺失时跳过该张。
+     * 每张图片产出一个图片切片：正文为「图片描述 + OCR 文字」，与文本共享同一文本向量。</p>
+     */
+    private List<ImagePlan> imagePlansOf(KnowledgeDocEntity doc) {
+        String json = doc.getImagesJson();
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        List<ImageRef> refs;
+        try {
+            refs = objectMapper.readValue(json, objectMapper.getTypeFactory()
+                    .constructCollectionType(List.class, ImageRef.class));
+        } catch (Exception e) {
+            log.warn("抽图清单 JSON 解析失败，按无图处理：doc={} err={}", doc.getId(), e.getMessage());
+            return List.of();
+        }
+        if (refs == null || refs.isEmpty()) {
+            return List.of();
+        }
+        List<ImagePlan> plans = new ArrayList<>(refs.size());
+        for (ImageRef ref : refs) {
+            byte[] bytes = imageStore.read(ref.path());
+            if (bytes == null) {
+                continue;
+            }
+            String mime = ref.mime() == null || ref.mime().isBlank()
+                    ? KnowledgeImageStore.contentTypeOf(KnowledgeImageStore.extOfPath(ref.path()))
+                    : ref.mime();
+            ImageUnderstandingService.Understanding understanding = imageUnderstanding.understand(
+                    bytes, mime, ref.name(), doc.getFileName(), ref.page());
+            String content = composeImageContent(understanding, ref.name());
+            plans.add(new ImagePlan(content, ref.path(), mime,
+                    understanding.description(), understanding.ocrText(), ref.page()));
+        }
+        return plans;
+    }
+
+    /** 图片切片正文：描述 + OCR，两者都缺失时用文件名兜底，保证切片非空可检索 */
+    private String composeImageContent(ImageUnderstandingService.Understanding understanding,
+                                       String fileName) {
+        StringBuilder sb = new StringBuilder();
+        if (understanding.description() != null && !understanding.description().isBlank()) {
+            sb.append("图片描述：").append(understanding.description().trim());
+        }
+        if (understanding.ocrText() != null && !understanding.ocrText().isBlank()) {
+            if (sb.length() > 0) {
+                sb.append('\n');
+            }
+            sb.append("图片文字：").append(understanding.ocrText().trim());
+        }
+        if (sb.length() == 0) {
+            sb.append("图片：").append(fileName == null ? "未命名" : fileName);
+        }
+        return sb.toString();
+    }
+
+    /** 图片切片计划：内容与落库所需的图片元信息 */
+    private record ImagePlan(String content, String mediaUrl, String mediaType,
+                             String imageDesc, String ocrText, int page) {
+    }
+
+    /** 抽图清单条目：与 ingestParsed 写入的 JSON 字段一一对应 */
+    private record ImageRef(String path, String name, String mime, int page) {
     }
 
     /**

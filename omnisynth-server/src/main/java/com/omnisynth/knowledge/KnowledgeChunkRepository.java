@@ -44,4 +44,23 @@ public interface KnowledgeChunkRepository extends JpaRepository<KnowledgeChunkEn
 
     /** 缺失向量的切片（补齐向量用，含一期历史数据） */
     List<KnowledgeChunkEntity> findByEmbeddingIsNull();
+
+    /** 按知识库与切片类型取切片（T-KB-13 图片画廊：chunk_type = image） */
+    List<KnowledgeChunkEntity> findByKbIdAndChunkTypeOrderByDocIdAscSeqAsc(String kbId, String chunkType);
+
+    /**
+     * 有效切片数（T-KB-14）：父子块模式下父块只提供上下文，不计入切片统计。
+     *
+     * <p>用 JPQL 显式排除 parent，避免 SQL 里 {@code <> 'parent'} 把历史 NULL 行漏掉。</p>
+     */
+    @org.springframework.data.jpa.repository.Query(
+            "select count(c) from KnowledgeChunkEntity c where c.kbId = ?1"
+                    + " and (c.chunkType is null or c.chunkType <> 'parent')")
+    long countEffectiveByKbId(String kbId);
+
+    /** 全局有效切片数：口径同上，排除父块 */
+    @org.springframework.data.jpa.repository.Query(
+            "select count(c) from KnowledgeChunkEntity c"
+                    + " where (c.chunkType is null or c.chunkType <> 'parent')")
+    long countEffectiveAll();
 }

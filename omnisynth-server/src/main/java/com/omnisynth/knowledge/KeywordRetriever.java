@@ -94,7 +94,7 @@ public class KeywordRetriever implements RetrievalEngine {
                     chunk.getContent() == null ? "" : chunk.getContent(),
                     chunk.getId(), chunk.getPageFrom(), chunk.getPageTo(),
                     chunk.getHeadingPath(), chunk.getCharStart(), chunk.getCharEnd(),
-                    null, null));
+                    null, null, null, chunk.getMediaUrl(), null));
         }
         return hits;
     }

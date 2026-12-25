@@ -33,8 +33,8 @@
         </a-table-column>
         <a-table-column title="向量后端" :width="100">
           <template #cell="{ record }">
-            <span class="chip" :class="record.vectorBackend === 'milvus' ? 'primary' : ''">{{
-              record.vectorBackend === 'milvus' ? 'Milvus' : '内置内存'
+            <span class="chip" :class="record.vectorBackend === 'milvus' || record.vectorBackend === 'pgvector' ? 'primary' : ''">{{
+              record.vectorBackend === 'milvus' ? 'Milvus' : record.vectorBackend === 'pgvector' ? 'pgvector' : '内置内存'
             }}</span>
           </template>
         </a-table-column>

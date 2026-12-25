@@ -29,9 +29,15 @@
       </div>
       <div class="kv">
         <span class="small muted">向量后端</span>
-        <span class="chip" :class="kb.vectorBackend === 'milvus' ? 'primary' : ''">{{
-          kb.vectorBackend === 'milvus' ? 'Milvus' : '内置内存'
+        <span class="chip" :class="kb.vectorBackend === 'milvus' || kb.vectorBackend === 'pgvector' ? 'primary' : ''">{{
+          backendLabel(kb.vectorBackend)
         }}</span>
+      </div>
+      <div class="kv">
+        <span class="small muted">父子块检索</span>
+        <span>
+          <span class="chip" :class="kb.parentChild ? 'success' : ''">{{ kb.parentChild ? '已开启' : '未开启' }}</span>
+        </span>
       </div>
       <div class="kv"><span class="small muted">文档 / 切片</span><span>{{ kb.docs }} / {{ kb.chunks.toLocaleString() }}</span></div>
       <div class="kv"><span class="small muted">绑定智能体</span><span>{{ kb.boundAgents }} 个</span></div>
@@ -79,6 +85,43 @@
             </div>
           </a-spin>
         </a-tab-pane>
+
+        <!-- 图片画廊（T-KB-13）：抽图结果、图片描述与 OCR，支持按描述/OCR 搜索 -->
+        <a-tab-pane key="images" title="图片">
+          <div class="row gap8 mb8">
+            <a-input
+              v-model="imageQuery"
+              placeholder="按图片描述 / OCR / 文档名搜索"
+              allow-clear
+              size="small"
+              @press-enter="loadImages"
+            />
+            <a-button size="small" :loading="imageLoading" @click="loadImages">搜索</a-button>
+          </div>
+          <a-spin :loading="imageLoading" style="width: 100%">
+            <div v-if="!images.length" class="small muted">
+              {{ imageLoading ? '加载中…' : '暂无图片切片：上传含图 PDF / DOCX / PPTX 或直接上传图片后自动抽取' }}
+            </div>
+            <div v-else class="gallery">
+              <div v-for="img in images" :key="img.chunkId" class="gallery-item">
+                <a
+                  class="gallery-thumb"
+                  :href="imageUrl(img)"
+                  target="_blank"
+                  rel="noopener"
+                  title="点击查看原图"
+                >
+                  <img :src="imageUrl(img)" :alt="img.imageDesc || img.docName" loading="lazy" />
+                </a>
+                <div class="gallery-desc" :title="img.imageDesc">{{ img.imageDesc || '暂无描述' }}</div>
+                <div v-if="img.ocrText" class="gallery-ocr" :title="img.ocrText">OCR：{{ img.ocrText }}</div>
+                <div class="small muted">
+                  {{ img.docName }}<template v-if="img.page"> · 第 {{ img.page }} 页</template>
+                </div>
+              </div>
+            </div>
+          </a-spin>
+        </a-tab-pane>
       </a-tabs>
     </div>
   </a-drawer>
@@ -93,7 +136,7 @@
 import { ref, watch } from 'vue'
 import { Message } from '@arco-design/web-vue'
 import { runtime } from '@/api/runtime'
-import type { KnowledgeActivity, KnowledgeBase, KnowledgeStats } from '@/types'
+import type { KnowledgeActivity, KnowledgeBase, KnowledgeImageItem, KnowledgeStats } from '@/types'
 import { strategyLabel, visibilityClass } from './shared'
 
 const props = defineProps<{
@@ -106,11 +149,52 @@ const emit = defineEmits<{ close: [] }>()
 
 const stats = ref<KnowledgeStats | null>(null)
 const statsLoading = ref(false)
-/** 页签：治理信息 / 活动流 */
+/** 页签：治理信息 / 活动流 / 图片画廊 */
 const activeTab = ref('info')
 /** 活动流（T-KB-10）：该知识库的建库、改配置、入库、检索等事件 */
 const activities = ref<KnowledgeActivity[]>([])
 const activityLoading = ref(false)
+/** 图片画廊（T-KB-13） */
+const images = ref<KnowledgeImageItem[]>([])
+const imageLoading = ref(false)
+const imageQuery = ref('')
+
+/** 向量后端展示文案：新增 pgvector（T-KB-14） */
+function backendLabel(backend?: string) {
+  if (backend === 'milvus') return 'Milvus'
+  if (backend === 'pgvector') return 'pgvector'
+  return '内置内存'
+}
+
+/** 图片原图地址：附带 token，img 标签可直接加载 */
+function imageUrl(img: KnowledgeImageItem) {
+  return props.kb ? runtime.knowledgeImageUrl(props.kb.id, img.chunkId) : ''
+}
+
+/** 加载图片画廊：后端模式按关键词过滤，失败保留空态 */
+async function loadImages() {
+  if (!props.kb || !props.serverMode) {
+    images.value = []
+    return
+  }
+  imageLoading.value = true
+  try {
+    images.value = await runtime.listKnowledgeImages(props.kb.id, imageQuery.value)
+  } catch (e) {
+    Message.error((e as Error).message || '图片加载失败')
+    images.value = []
+  } finally {
+    imageLoading.value = false
+  }
+}
+
+/** 切到图片页签时按需加载，避免每次打开详情都拉图片列表 */
+watch(activeTab, tab => {
+  if (tab === 'images' && props.kb) {
+    imageQuery.value = ''
+    loadImages()
+  }
+})
 
 /** 打开详情：拉取统计看板与活动流，失败不影响基础信息展示 */
 watch(
@@ -119,6 +203,8 @@ watch(
     if (!shown || !props.kb) return
     stats.value = null
     activities.value = []
+    images.value = []
+    imageQuery.value = ''
     activeTab.value = 'info'
     if (!props.serverMode) return
     statsLoading.value = true
@@ -182,5 +268,46 @@ watch(
 }
 .activity-item:last-child {
   border-bottom: none;
+}
+/* 图片画廊（T-KB-13）：瀑布流两列，缩略图固定高度裁剪 */
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.gallery-item {
+  border: 1px solid var(--line-2);
+  background: var(--fill-1);
+  border-radius: 8px;
+  padding: 8px;
+  overflow: hidden;
+}
+.gallery-thumb {
+  display: block;
+  height: 120px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--fill-2, #f5f5f5);
+}
+.gallery-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.gallery-desc,
+.gallery-ocr {
+  font-size: 12px;
+  color: var(--ink-2);
+  margin-top: 6px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-all;
+}
+.gallery-ocr {
+  color: var(--ink-3, var(--ink-2));
+  opacity: 0.85;
 }
 </style>

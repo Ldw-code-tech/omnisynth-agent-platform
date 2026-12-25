@@ -130,6 +130,16 @@ public class KnowledgeDocEntity {
     private String tablesJson;
 
     /**
+     * 抽图清单（T-KB-13）：JSON 数组，元素为 {path,name,mime,page}。
+     *
+     * <p>图片在解析阶段按内容哈希落盘，异步入库时按清单逐张生成描述与 OCR，
+     * 再产出图片切片；正文为空但含图片的文档（纯图片 PDF / 直接上传图片）
+     * 也依赖本字段完成入库。</p>
+     */
+    @Column(columnDefinition = "TEXT")
+    private String imagesJson;
+
+    /**
      * 所属文件夹 ID（T-KB-06）：为空表示根目录。
      *
      * <p>文件夹树形结构与路径由 {@code os_knowledge_folder} 维护，

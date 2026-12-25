@@ -24,6 +24,12 @@
             vector.milvusAvailable ? '正常' : '不可用'
           }}</span>
         </div>
+        <div class="kv">
+          <span class="small muted">pgvector 可用性</span>
+          <span class="chip" :class="vector.pgvectorAvailable ? 'success' : 'danger'">{{
+            vector.pgvectorAvailable ? '正常' : '不可用'
+          }}</span>
+        </div>
         <div class="kv"><span class="small muted">待补向量</span><span class="mono">{{ vector.pendingSync.toLocaleString() }}</span></div>
       </div>
     </a-spin>

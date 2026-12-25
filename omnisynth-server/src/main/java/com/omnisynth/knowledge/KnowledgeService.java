@@ -10,6 +10,7 @@ import com.omnisynth.common.TenantScope;
 import com.omnisynth.config.OmniProperties;
 import com.omnisynth.knowledge.parse.ChunkStrategies;
 import com.omnisynth.knowledge.parse.DocumentParserRegistry;
+import com.omnisynth.knowledge.parse.ImageExtractor;
 import com.omnisynth.knowledge.source.SourceAdapter;
 import com.omnisynth.knowledge.source.SourceRegistry;
 import com.omnisynth.knowledge.source.UrlFetcher;
@@ -87,6 +88,10 @@ public class KnowledgeService {
     private final KnowledgeChunkEditService chunkEditService;
     /** 配额与限流（T-KB-08）：上传前校验存储/文档配额，检索按租户日限流 */
     private final KnowledgeQuotaService quotaService;
+    /** 文档抽图（T-KB-13）：PDF / Office / 直接上传图片统一抽取 */
+    private final ImageExtractor imageExtractor;
+    /** 图片留存（T-KB-13）：按内容哈希落盘，画廊与检索缩略图回读 */
+    private final KnowledgeImageStore imageStore;
 
     public KnowledgeService(KnowledgeBaseRepository baseRepository,
                             KnowledgeDocRepository docRepository,
@@ -111,7 +116,9 @@ public class KnowledgeService {
                             com.fasterxml.jackson.databind.ObjectMapper objectMapper,
                             KnowledgeGovernanceService governanceService,
                             KnowledgeChunkEditService chunkEditService,
-                            KnowledgeQuotaService quotaService) {
+                            KnowledgeQuotaService quotaService,
+                            ImageExtractor imageExtractor,
+                            KnowledgeImageStore imageStore) {
         this.baseRepository = baseRepository;
         this.docRepository = docRepository;
         this.chunkRepository = chunkRepository;
@@ -136,6 +143,8 @@ public class KnowledgeService {
         this.governanceService = governanceService;
         this.chunkEditService = chunkEditService;
         this.quotaService = quotaService;
+        this.imageExtractor = imageExtractor;
+        this.imageStore = imageStore;
     }
 
     /* ============================================================
@@ -194,6 +203,8 @@ public class KnowledgeService {
         kb.setSecretLevel(defaultIfBlank(request.secretLevel(), "普通"));
         kb.setAllowedDepartments(trimToNull(request.allowedDepartments()));
         kb.setAllowedRoles(trimToNull(request.allowedRoles()));
+        // 父子块（T-KB-14）：开启后入库额外生成父块，命中子块时回填完整上下文
+        kb.setParentChild(Boolean.TRUE.equals(request.parentChild()));
         kb.setDocs(0);
         kb.setChunks(0);
         kb.setVectorized(false);
@@ -254,6 +265,10 @@ public class KnowledgeService {
         }
         if (request.allowedRoles() != null) {
             kb.setAllowedRoles(trimToNull(request.allowedRoles()));
+        }
+        // 父子块开关只影响后续入库：存量切片需重建索引才会生成父块
+        if (request.parentChild() != null) {
+            kb.setParentChild(request.parentChild());
         }
         if (request.status() != null && !request.status().isBlank()) {
             kb.setStatus(request.status().trim());
@@ -385,8 +400,12 @@ public class KnowledgeService {
         // T-KB-08：上传前校验存储/文档数量配额，超限直接拒绝
         quotaService.checkUpload(kb, binary.length);
         KnowledgeDtos.ParsedContent parsed = parserRegistry.parse(fileName, fileType, binary);
+        // T-KB-13：抽取文档图片（PDF / DOCX / PPTX / 直接上传图片），失败不影响文本入库
+        List<ImageExtractor.ExtractedImage> images =
+                imageExtractor.extract(fileName, fileType, binary);
         return ingestParsed(kb, fileName, fileType, binary.length, parsed, "upload",
-                fileName, null, request.chunkStrategy(), request.chunkSize(), request.chunkOverlap());
+                fileName, null, request.chunkStrategy(), request.chunkSize(), request.chunkOverlap(),
+                images);
     }
 
     /**
@@ -418,8 +437,12 @@ public class KnowledgeService {
         // T-KB-04：留存原始文件，使上传类文档失败后可重试
         String contentHash = fileStore.hashOf(request.content());
         String sourcePath = fileStore.save(kbId, fileName, request.content(), contentHash);
+        // T-KB-13：含图文档同步抽图落盘，异步任务再逐张生成描述与 OCR
+        List<ImageExtractor.ExtractedImage> images =
+                imageExtractor.extract(fileName, fileType, request.content());
         KnowledgeDtos.DocView view = ingestParsed(kb, fileName, fileType, request.content().length, parsed,
-                "upload", fileName, null, request.chunkStrategy(), request.chunkSize(), request.chunkOverlap());
+                "upload", fileName, null, request.chunkStrategy(), request.chunkSize(),
+                request.chunkOverlap(), images);
         if (sourcePath != null) {
             docRepository.findById(view.id()).ifPresent(doc -> {
                 doc.setSourcePath(sourcePath);
@@ -667,13 +690,30 @@ public class KnowledgeService {
                                               long sizeBytes, KnowledgeDtos.ParsedContent parsed,
                                               String sourceType, String sourceUri, String sourceCode,
                                               String strategy, Integer chunkSize, Integer chunkOverlap) {
-        if (parsed == null || parsed.text() == null || parsed.text().isBlank()) {
+        return ingestParsed(kb, fileName, fileType, sizeBytes, parsed, sourceType, sourceUri,
+                sourceCode, strategy, chunkSize, chunkOverlap, List.of());
+    }
+
+    /**
+     * 入库落记录（T-KB-13 支持含图文档）。
+     *
+     * <p>纯图片或扫描件可能没有文本层：只要抽到了图片，也允许入库，
+     * 正文交由图片描述与 OCR 文本承担；两者都没有时才按「解析失败」返回。</p>
+     */
+    private KnowledgeDtos.DocView ingestParsed(KnowledgeBaseEntity kb, String fileName, String fileType,
+                                              long sizeBytes, KnowledgeDtos.ParsedContent parsed,
+                                              String sourceType, String sourceUri, String sourceCode,
+                                              String strategy, Integer chunkSize, Integer chunkOverlap,
+                                              List<ImageExtractor.ExtractedImage> images) {
+        boolean hasImages = images != null && !images.isEmpty();
+        if (!hasImages && (parsed == null || parsed.text() == null || parsed.text().isBlank())) {
             throw new BizException(422, "未能解析出有效正文，请确认文件不是空白或加密文档");
         }
         // T-KB-08：所有来源统一在此兜底校验配额（网页/工作空间/数据源等）
         quotaService.checkUpload(kb, sizeBytes);
-        String content = textProcessor.normalize(parsed.text());
-        if (content.isBlank()) {
+        String content = parsed == null || parsed.text() == null
+                ? "" : textProcessor.normalize(parsed.text());
+        if (content.isBlank() && !hasImages) {
             throw new BizException(422, "未能解析出有效正文，请确认文件不是空白或加密文档");
         }
         KnowledgeDocEntity doc = new KnowledgeDocEntity();
@@ -695,7 +735,9 @@ public class KnowledgeService {
         doc.setChunkSize(chunkSize == null || chunkSize <= 0 ? 0 : chunkSize);
         doc.setChunkOverlap(chunkOverlap == null || chunkOverlap < 0 ? 0 : chunkOverlap);
         // 表格块随文档留存（T-KB-05）：异步切分时表格策略据此生效
-        doc.setTablesJson(tablesJsonOf(parsed.tables()));
+        doc.setTablesJson(tablesJsonOf(parsed == null ? null : parsed.tables()));
+        // 抽图清单（T-KB-13）：图片按内容哈希落盘，异步入库时逐张生成描述与 OCR
+        doc.setImagesJson(imagesJsonOf(kb.getId(), images));
         doc.setUploadedAt(LocalDateTime.now());
         docRepository.save(doc);
 
@@ -724,6 +766,40 @@ public class KnowledgeService {
             return objectMapper.writeValueAsString(tables);
         } catch (Exception e) {
             log.warn("表格块序列化失败，按无表格处理：{}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 抽图清单序列化（T-KB-13）。
+     *
+     * <p>图片在解析阶段落盘，清单只记录相对路径、名称、MIME 与页码；
+     * 单张图片落盘失败时跳过该张，不影响其余图片与正文入库。</p>
+     */
+    private String imagesJsonOf(String kbId, List<ImageExtractor.ExtractedImage> images) {
+        if (images == null || images.isEmpty()) {
+            return null;
+        }
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (ImageExtractor.ExtractedImage image : images) {
+            String path = imageStore.save(kbId, image.bytes(), image.ext());
+            if (path == null) {
+                continue;
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("path", path);
+            item.put("name", image.name());
+            item.put("mime", KnowledgeImageStore.contentTypeOf(image.ext()));
+            item.put("page", image.page());
+            items.add(item);
+        }
+        if (items.isEmpty()) {
+            return null;
+        }
+        try {
+            return objectMapper.writeValueAsString(items);
+        } catch (Exception e) {
+            log.warn("抽图清单序列化失败，按无图处理：{}", e.getMessage());
             return null;
         }
     }
@@ -769,7 +845,7 @@ public class KnowledgeService {
         docRepository.delete(doc);
         // 统计按实际数量重算，避免累减漂移
         kb.setDocs((int) docRepository.countByKbId(kbId));
-        kb.setChunks((int) chunkRepository.countByKbId(kbId));
+        kb.setChunks((int) chunkRepository.countEffectiveByKbId(kbId));
         kb.setUpdatedAt(LocalDateTime.now());
         baseRepository.save(kb);
         auditService.success("删除知识文档", kb.getName(), "知识库",
@@ -1066,7 +1142,10 @@ public class KnowledgeService {
         int scanned = 0;
         Set<String> usedEngines = new java.util.LinkedHashSet<>();
         for (KnowledgeBaseEntity kb : targets) {
-            List<KnowledgeChunkEntity> chunks = chunkRepository.findByKbId(kb.getId());
+            List<KnowledgeChunkEntity> chunks = chunkRepository.findByKbId(kb.getId()).stream()
+                    // 父块（T-KB-14）只提供上下文，不参与召回与打分
+                    .filter(chunk -> !"parent".equals(chunk.getChunkType()))
+                    .toList();
             scanned += chunks.size();
             if (chunks.isEmpty()) {
                 continue;
@@ -1107,10 +1186,52 @@ public class KnowledgeService {
                 hits.size() <= topK ? hits : hits.subList(0, topK));
         List<KnowledgeDtos.HitView> reranked = reranker.rerank(query, hits, topK, rerankEnabled);
         // T-KB-06：命中结果补文档自定义元数据（部门/密级/版本号等），供检索结果展示
-        List<KnowledgeDtos.HitView> enriched = enrichMetadata(targets, reranked);
-        List<KnowledgeDtos.HitView> enrichedBefore = enrichMetadata(targets, beforeRerank);
+        List<KnowledgeDtos.HitView> enriched = enrichParents(enrichMetadata(targets, reranked));
+        List<KnowledgeDtos.HitView> enrichedBefore = enrichParents(
+                enrichMetadata(targets, beforeRerank));
         return new SearchOutcome(enriched, enrichedBefore, scanned, backendOf(),
                 new ArrayList<>(usedEngines));
+    }
+
+    /**
+     * 命中子块回填父块正文（T-KB-14）。
+     *
+     * <p>子块负责精准召回，父块负责完整上下文：命中后按 {@code parent_id}
+     * 批量回查父块正文，前端以「展开上下文」呈现，模型侧可直接使用。</p>
+     */
+    private List<KnowledgeDtos.HitView> enrichParents(List<KnowledgeDtos.HitView> hits) {
+        if (hits == null || hits.isEmpty()) {
+            return hits;
+        }
+        List<String> chunkIds = hits.stream().map(KnowledgeDtos.HitView::chunkId)
+                .filter(java.util.Objects::nonNull).toList();
+        if (chunkIds.isEmpty()) {
+            return hits;
+        }
+        Map<String, KnowledgeChunkEntity> byId = chunkRepository.findAllById(chunkIds).stream()
+                .collect(Collectors.toMap(KnowledgeChunkEntity::getId, chunk -> chunk,
+                        (left, right) -> left));
+        Set<String> parentIds = byId.values().stream().map(KnowledgeChunkEntity::getParentId)
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        if (parentIds.isEmpty()) {
+            return hits;
+        }
+        Map<String, String> parentText = chunkRepository.findAllById(parentIds).stream()
+                .collect(Collectors.toMap(KnowledgeChunkEntity::getId,
+                        chunk -> chunk.getContent() == null ? "" : chunk.getContent(),
+                        (left, right) -> left));
+        List<KnowledgeDtos.HitView> enriched = new ArrayList<>(hits.size());
+        for (KnowledgeDtos.HitView hit : hits) {
+            KnowledgeChunkEntity chunk = hit.chunkId() == null ? null : byId.get(hit.chunkId());
+            String parentContent = chunk == null || chunk.getParentId() == null
+                    ? null : parentText.get(chunk.getParentId());
+            enriched.add(parentContent == null ? hit : new KnowledgeDtos.HitView(
+                    hit.kbId(), hit.kbName(), hit.docId(), hit.docName(), hit.chunkNo(),
+                    hit.similarity(), hit.text(), hit.chunkId(), hit.pageFrom(), hit.pageTo(),
+                    hit.headingPath(), hit.charStart(), hit.charEnd(), hit.sourceUri(),
+                    hit.sourceType(), hit.metadata(), hit.mediaUrl(), parentContent));
+        }
+        return enriched;
     }
 
     /** 检索结果补文档元数据（T-KB-06）：只补有元数据的文档，无元数据原样返回 */
@@ -1137,7 +1258,7 @@ public class KnowledgeService {
                     hit.kbId(), hit.kbName(), hit.docId(), hit.docName(), hit.chunkNo(),
                     hit.similarity(), hit.text(), hit.chunkId(), hit.pageFrom(), hit.pageTo(),
                     hit.headingPath(), hit.charStart(), hit.charEnd(), hit.sourceUri(),
-                    hit.sourceType(), metadata));
+                    hit.sourceType(), metadata, hit.mediaUrl(), hit.parentContent()));
         }
         return enriched;
     }
@@ -1401,8 +1522,8 @@ public class KnowledgeService {
         List<KnowledgeBaseEntity> bases = baseRepository.findAllByOrderByUpdatedAtDesc().stream()
                 .filter(kb -> tenantScope.canAccess(kb.getTenantId()))
                 .toList();
-        long chunkCount = chunkRepository.count();
-        long processing = chunkRepository.count() == 0 ? 0 : docRepository.countByStatus("处理中")
+        long chunkCount = chunkRepository.countEffectiveAll();
+        long processing = chunkCount == 0 ? 0 : docRepository.countByStatus("处理中")
                 + docRepository.countByStatus("待处理");
         long failed = docRepository.countByStatus("失败");
         long retrieveCount = bases.stream().mapToLong(KnowledgeBaseEntity::getRetrieveCount).sum();
@@ -1493,7 +1614,10 @@ public class KnowledgeService {
      */
     @Transactional
     public int backfillEmbeddings() {
-        List<KnowledgeChunkEntity> pending = chunkRepository.findByEmbeddingIsNull();
+        // 父块不参与向量化（T-KB-14），补齐时排除，避免把上下文块塞进向量库
+        List<KnowledgeChunkEntity> pending = chunkRepository.findByEmbeddingIsNull().stream()
+                .filter(chunk -> !"parent".equals(chunk.getChunkType()))
+                .toList();
         if (pending.isEmpty()) {
             return 0;
         }
@@ -1599,6 +1723,62 @@ public class KnowledgeService {
                 .orElseThrow(() -> BizException.notFound("知识库不存在：" + id));
     }
 
+    /* ============================================================
+     * 图片画廊（T-KB-13）
+     * ============================================================ */
+
+    /**
+     * 图片列表：按知识库取图片切片，支持按描述 / OCR / 文档名关键词过滤。
+     *
+     * <p>过滤在内存完成：单库图片数量受入库上限约束（每文档最多十余张），
+     * 无需为画廊单独建全文索引。</p>
+     */
+    @Transactional(readOnly = true)
+    public List<KnowledgeDtos.ImageItem> listImages(String kbId, String keyword) {
+        KnowledgeBaseEntity kb = require(kbId);
+        if (!canRead(kb, ActorContext.get())) {
+            throw new BizException(403, "无权访问该知识库");
+        }
+        String q = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
+        return chunkRepository.findByKbIdAndChunkTypeOrderByDocIdAscSeqAsc(kbId, "image").stream()
+                .filter(chunk -> q.isEmpty() || contains(chunk.getImageDesc(), q)
+                        || contains(chunk.getOcrText(), q) || contains(chunk.getDocName(), q))
+                .map(chunk -> new KnowledgeDtos.ImageItem(
+                        chunk.getId(), chunk.getDocId(), chunk.getDocName(), chunk.getSeq(),
+                        chunk.getPageFrom(), chunk.getImageDesc(), chunk.getOcrText(),
+                        chunk.getMediaUrl(), chunk.getMediaType()))
+                .toList();
+    }
+
+    /** 图片二进制（画廊与检索缩略图共用）：校验读权限与切片归属后再回读磁盘 */
+    @Transactional(readOnly = true)
+    public ImageBinary imageBinary(String kbId, String chunkId) {
+        KnowledgeBaseEntity kb = require(kbId);
+        if (!canRead(kb, ActorContext.get())) {
+            throw new BizException(403, "无权访问该知识库");
+        }
+        KnowledgeChunkEntity chunk = chunkRepository.findById(chunkId)
+                .filter(item -> kbId.equals(item.getKbId()))
+                .filter(item -> item.getMediaUrl() != null && !item.getMediaUrl().isBlank())
+                .orElseThrow(() -> BizException.notFound("图片不存在或已清理"));
+        byte[] bytes = imageStore.read(chunk.getMediaUrl());
+        if (bytes == null) {
+            throw BizException.notFound("图片文件已不存在");
+        }
+        String mime = chunk.getMediaType() == null || chunk.getMediaType().isBlank()
+                ? KnowledgeImageStore.contentTypeOf(KnowledgeImageStore.extOfPath(chunk.getMediaUrl()))
+                : chunk.getMediaType();
+        return new ImageBinary(bytes, mime);
+    }
+
+    /** 图片二进制载体 */
+    public record ImageBinary(byte[] bytes, String mimeType) {
+    }
+
+    private boolean contains(String text, String lowerKeyword) {
+        return text != null && text.toLowerCase(Locale.ROOT).contains(lowerKeyword);
+    }
+
     private KnowledgeDtos.KbView toView(KnowledgeBaseEntity kb) {
         return new KnowledgeDtos.KbView(
                 kb.getId(), kb.getName(), kb.getDescription(), kb.getOwner(), kb.getDepartment(),
@@ -1609,7 +1789,8 @@ public class KnowledgeService {
                 // 三组扩展字段顺序与 DTO 定义严格对齐：后端、集合、密级、部门、角色、次数、时间
                 kb.getVectorBackend(), kb.getVectorCollection(), kb.getSecretLevel(),
                 kb.getAllowedDepartments(), kb.getAllowedRoles(),
-                kb.getRetrieveCount(), kb.getHitCount(), fmt(kb.getLastRetrievedAt()));
+                kb.getRetrieveCount(), kb.getHitCount(), fmt(kb.getLastRetrievedAt()),
+                kb.isParentChild());
     }
 
     private KnowledgeDtos.DocView toDocView(KnowledgeDocEntity doc) {
@@ -1772,7 +1953,8 @@ public class KnowledgeService {
                     base.kbId(), base.kbName(), base.docId(), base.docName(),
                     base.chunkNo(), score, base.text(), base.chunkId(),
                     base.pageFrom(), base.pageTo(), base.headingPath(),
-                    base.charStart(), base.charEnd(), base.sourceUri(), base.sourceType());
+                    base.charStart(), base.charEnd(), base.sourceUri(), base.sourceType(),
+                    base.metadata(), base.mediaUrl(), base.parentContent());
         }
     }
 }

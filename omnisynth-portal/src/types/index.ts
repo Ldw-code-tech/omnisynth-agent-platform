@@ -228,7 +228,7 @@ export interface KnowledgeBase {
   chunkStrategy?: ChunkStrategy
   chunkSize?: number
   chunkOverlap?: number
-  vectorBackend?: 'memory' | 'milvus'
+  vectorBackend?: 'memory' | 'milvus' | 'pgvector'
   vectorCollection?: string
   /** ---- M17 追加：数据分级与访问控制 ---- */
   secretLevel?: '普通' | '内部' | '机密'
@@ -237,6 +237,8 @@ export interface KnowledgeBase {
   retrieveCount?: number
   hitCount?: number
   lastRetrievedAt?: string
+  /** ---- T-KB-14 追加：父子块检索开关 ---- */
+  parentChild?: boolean
 }
 
 /** 切分策略（T-M17-09）：与后端 ChunkStrategies 编码一致 */
@@ -1225,6 +1227,26 @@ export interface KnowledgeChunkView {
   charStart: number
   charEnd: number
   versionNo: number
+  /** ---- T-KB-13 追加：图片切片字段 ---- */
+  mediaUrl?: string
+  mediaType?: string
+  imageDesc?: string
+  ocrText?: string
+  /** ---- T-KB-14 追加：所属父块 ---- */
+  parentId?: string
+}
+
+/** 图片画廊条目（T-KB-13） */
+export interface KnowledgeImageItem {
+  chunkId: string
+  docId: string
+  docName: string
+  seq: number
+  page: number
+  imageDesc?: string
+  ocrText?: string
+  mediaUrl?: string
+  mediaType?: string
 }
 
 /** 切片历史版本（T-KB-07） */
@@ -1307,6 +1329,9 @@ export interface VectorBackendStatus {
   embeddingMock: boolean
   pendingSync: number
   checkedAt: string
+  /** ---- T-KB-14 追加：pgvector 后端状态 ---- */
+  pgvectorAvailable?: boolean
+  pgvectorUrl?: string
 }
 
 /** 运维动作结果：重建索引 / 存量迁移共用 */
@@ -1395,6 +1420,10 @@ export interface KnowledgeHit {
   charEnd?: number
   sourceUri?: string
   sourceType?: string
+  /** ---- T-KB-13 追加：命中图片切片时的原图地址（取图需拼 kbId） ---- */
+  mediaUrl?: string
+  /** ---- T-KB-14 追加：父子块模式下命中子块时回填的父块正文 ---- */
+  parentContent?: string
 }
 
 /** 检索响应 */

@@ -102,6 +102,9 @@ public class KnowledgeBaseEntity {
     @Column(length = 200)
     private String allowedRoles;
 
+    /** 父子块检索开关（T-KB-14）：开启后入库额外生成父块，命中子块返回父块上下文 */
+    private boolean parentChild;
+
     /** 最近一次检索时间：统计看板「检索次数」与「活跃知识库」依据 */
     private LocalDateTime lastRetrievedAt;
 

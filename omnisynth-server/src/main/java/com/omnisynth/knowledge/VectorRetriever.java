@@ -157,7 +157,7 @@ public class VectorRetriever implements RetrievalEngine {
                 chunk.getContent() == null ? "" : chunk.getContent(),
                 chunk.getId(), chunk.getPageFrom(), chunk.getPageTo(),
                 chunk.getHeadingPath(), chunk.getCharStart(), chunk.getCharEnd(),
-                null, null);
+                null, null, null, chunk.getMediaUrl(), null);
     }
 
     /** 余弦相似度：向量已归一化，点积即为余弦值 */

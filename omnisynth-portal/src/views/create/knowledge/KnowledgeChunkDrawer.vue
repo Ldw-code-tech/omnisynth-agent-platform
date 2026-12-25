@@ -16,12 +16,18 @@
           <b>
             #{{ c.seq }}
             <span class="chip">v{{ c.versionNo }}</span>
+            <span v-if="c.chunkType === 'image'" class="chip primary">图片</span>
+            <span v-if="c.parentId" class="chip">父子块</span>
             <span v-if="c.headingPath" class="small muted">{{ c.headingPath }}</span>
           </b>
           <span class="small muted">{{ c.content.length }} 字 · {{ c.charStart }}–{{ c.charEnd }}</span>
         </div>
 
         <template v-if="editingId !== c.id">
+          <!-- 图片切片（T-KB-13）：展示原图缩略图，正文即「描述 + OCR」 -->
+          <div v-if="c.chunkType === 'image' && c.mediaUrl" class="chunk-image">
+            <img :src="imageUrl(c)" :alt="c.imageDesc || c.docName" loading="lazy" />
+          </div>
           <p class="preview-text">{{ c.content }}</p>
           <div class="doc-acts">
             <a-link @click="openHistory(c)">历史版本</a-link>
@@ -110,12 +116,19 @@ async function loadChunks() {
   if (!props.kb || !props.doc) return
   loading.value = true
   try {
-    chunks.value = await runtime.listKnowledgeChunks(props.kb.id, props.doc.id)
+    // 父块（T-KB-14）是派生上下文，不在分块编辑区展示，避免误改
+    const list = await runtime.listKnowledgeChunks(props.kb.id, props.doc.id)
+    chunks.value = list.filter(item => item.chunkType !== 'parent')
   } catch (e) {
     Message.error((e as Error).message || '切片加载失败')
   } finally {
     loading.value = false
   }
+}
+
+/** 图片切片原图地址：附带 token，img 标签可直接加载 */
+function imageUrl(chunk: KnowledgeChunkView) {
+  return props.kb ? runtime.knowledgeImageUrl(props.kb.id, chunk.id) : ''
 }
 
 function startEdit(chunk: KnowledgeChunkView) {
@@ -202,5 +215,17 @@ async function rollback(chunk: KnowledgeChunkView, targetVersion: number) {
   gap: 12px;
   margin-top: 6px;
   font-size: 12px;
+}
+/* 图片切片缩略图（T-KB-13） */
+.chunk-image {
+  margin: 6px 0;
+}
+.chunk-image img {
+  max-width: 260px;
+  max-height: 180px;
+  border-radius: 6px;
+  border: 1px solid var(--line-2);
+  object-fit: cover;
+  display: block;
 }
 </style>
