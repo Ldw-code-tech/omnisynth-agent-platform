@@ -1,0 +1,904 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>第四批知识库优化 · 交互原型</title>
+<style>
+  :root {
+    --primary: #165dff;
+    --primary-1: #e8f3ff;
+    --success: #00b42a;
+    --success-bg: #e8ffea;
+    --warning: #ff7d00;
+    --warning-bg: #fff7e8;
+    --danger: #f53f3f;
+    --danger-bg: #ffece8;
+    --ink-1: #1d2129;
+    --ink-2: #4e5969;
+    --ink-3: #86909c;
+    --line: #e5e6eb;
+    --line-2: #f2f3f5;
+    --fill-1: #f7f8fa;
+    --bg: #f2f3f5;
+    --radius: 8px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    background: var(--bg);
+    color: var(--ink-1);
+    font-size: 14px;
+    line-height: 1.6;
+  }
+  .proto-bar {
+    background: #1d2129;
+    color: #fff;
+    padding: 10px 24px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .proto-bar b { font-size: 15px; }
+  .proto-bar .tag { font-size: 12px; background: rgba(255,255,255,.14); padding: 2px 8px; border-radius: 10px; color: #e5e6eb; }
+  .proto-bar .note { font-size: 12px; color: #a9aeb8; margin-left: auto; }
+  .proto-tabs {
+    display: flex;
+    gap: 8px;
+    padding: 14px 24px 0;
+    flex-wrap: wrap;
+  }
+  .proto-tabs button {
+    border: 1px solid var(--line);
+    background: #fff;
+    color: var(--ink-2);
+    padding: 8px 16px;
+    border-radius: 8px 8px 0 0;
+    cursor: pointer;
+    font-size: 13.5px;
+    border-bottom: none;
+  }
+  .proto-tabs button.active {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #fff;
+    font-weight: 600;
+  }
+  .stage {
+    margin: 0 24px 32px;
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 0 10px 10px 10px;
+    padding: 20px;
+    min-height: 640px;
+    position: relative;
+  }
+  .view { display: none; }
+  .view.active { display: block; }
+  .view-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; flex-wrap: wrap; }
+  .view-head h2 { font-size: 16px; margin: 0; }
+  .view-head .sub { font-size: 12.5px; color: var(--ink-3); }
+  .view-desc { font-size: 12.5px; color: var(--ink-2); margin: 0 0 16px; }
+  .canvas {
+    background: var(--bg);
+    border: 1px dashed #c9cdd4;
+    border-radius: 10px;
+    padding: 22px;
+    position: relative;
+    overflow: hidden;
+    min-height: 640px;
+  }
+  .canvas-label {
+    position: absolute; top: 8px; right: 12px;
+    font-size: 11.5px; color: var(--ink-3); background: rgba(255,255,255,.8);
+    padding: 1px 8px; border-radius: 8px; border: 1px solid var(--line);
+  }
+  /* ---- 通用元素 ---- */
+  .modal-mock {
+    background: #fff;
+    border-radius: 10px;
+    box-shadow: 0 8px 28px rgba(29,33,41,.14);
+    width: 100%;
+    max-width: 920px;
+    margin: 0 auto;
+    overflow: hidden;
+  }
+  .modal-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 20px; border-bottom: 1px solid var(--line-2);
+  }
+  .modal-head b { font-size: 15px; }
+  .modal-head .sub { font-size: 12px; color: var(--ink-3); font-weight: 400; margin-left: 6px; }
+  .modal-close { color: var(--ink-3); cursor: pointer; font-size: 16px; background: none; border: none; }
+  .modal-body { padding: 16px 20px 20px; max-height: 520px; overflow: auto; }
+  .notice {
+    display: flex; align-items: flex-start; gap: 8px;
+    background: var(--primary-1); color: #1d4ed8;
+    border-radius: 6px; padding: 8px 12px; font-size: 12.5px; margin-bottom: 12px;
+  }
+  .notice.warn { background: var(--warning-bg); color: #b45309; }
+  .notice.err { background: var(--danger-bg); color: #b91c1c; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 11.5px; padding: 1px 8px; border-radius: 10px;
+    background: var(--fill-1); color: var(--ink-2); border: 1px solid var(--line);
+    white-space: nowrap;
+  }
+  .chip.primary { background: var(--primary-1); color: var(--primary); border-color: #bedaff; }
+  .chip.success { background: var(--success-bg); color: #009a29; border-color: #aff0b5; }
+  .chip.warning { background: var(--warning-bg); color: #d25f00; border-color: #ffe4ba; }
+  .chip.danger { background: var(--danger-bg); color: #cb2634; border-color: #fdcdc5; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 4px;
+    border: 1px solid var(--line); background: #fff; color: var(--ink-1);
+    padding: 5px 12px; border-radius: 6px; font-size: 12.5px; cursor: pointer;
+  }
+  .btn:hover { border-color: var(--primary); color: var(--primary); }
+  .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .btn.primary:hover { opacity: .9; color: #fff; }
+  .btn.small { padding: 2px 9px; font-size: 12px; }
+  .btn.text { border: none; background: none; color: var(--primary); padding: 2px 4px; }
+  .btn.danger-text { border: none; background: none; color: var(--danger); padding: 2px 4px; }
+  .muted { color: var(--ink-3); }
+  .small { font-size: 12px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .between { justify-content: space-between; }
+  .mt8 { margin-top: 8px; } .mt12 { margin-top: 12px; } .mb8 { margin-bottom: 8px; } .mb12 { margin-bottom: 12px; }
+  .divider { height: 1px; background: var(--line-2); margin: 14px 0; }
+  /* ---- 文档行 ---- */
+  .doc-item {
+    border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; background: #fff;
+  }
+  .doc-item.stalled { border-color: #ffd591; background: #fffdf7; }
+  .doc-item.failed { border-color: #fdcdc5; background: #fffafa; }
+  .doc-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .doc-title b { font-size: 13px; }
+  .doc-meta { font-size: 12px; color: var(--ink-3); margin-top: 2px; }
+  .doc-acts { display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; font-size: 12px; }
+  .doc-acts span { color: var(--primary); cursor: pointer; }
+  .doc-acts span.danger { color: var(--danger); }
+  .bar { height: 4px; background: var(--line-2); border-radius: 2px; overflow: hidden; margin-top: 6px; }
+  .bar > i { display: block; height: 100%; background: var(--primary); border-radius: 2px; transition: width .4s; }
+  .bar.success > i { background: var(--success); }
+  .bar.warning > i { background: var(--warning); }
+  .bar.danger > i { background: var(--danger); }
+  /* ---- 时间线弹窗 ---- */
+  .overlay {
+    position: absolute; inset: 0; background: rgba(29,33,41,.35);
+    display: flex; align-items: flex-start; justify-content: center;
+    padding: 16px; z-index: 10; overflow: auto;
+  }
+  .timeline-modal .modal-body, .img-modal .modal-body { max-height: none; overflow: visible; }
+  .overlay.hidden { display: none; }
+  .timeline-modal { max-width: 640px; }
+  .timeline-step {
+    display: flex; gap: 12px; padding: 8px 0; position: relative;
+  }
+  .timeline-step .dot-col { width: 20px; flex: none; display: flex; flex-direction: column; align-items: center; }
+  .timeline-step .dot {
+    width: 10px; height: 10px; border-radius: 50%; background: var(--success); margin-top: 5px; flex: none;
+  }
+  .timeline-step .dot.running { background: var(--primary); box-shadow: 0 0 0 4px rgba(22,93,255,.15); }
+  .timeline-step .dot.fail { background: var(--danger); box-shadow: 0 0 0 4px rgba(245,63,63,.14); }
+  .timeline-step .dot.wait { background: #c9cdd4; }
+  .timeline-step .line { flex: 1; width: 1px; background: var(--line); margin: 4px 0; }
+  .timeline-step:last-child .line { display: none; }
+  .timeline-step .body { flex: 1; padding-bottom: 10px; }
+  .timeline-step .body .name { font-size: 13px; font-weight: 500; display: flex; justify-content: space-between; gap: 8px; }
+  .timeline-step .body .detail { font-size: 12px; color: var(--ink-3); margin-top: 2px; }
+  .err-card {
+    background: var(--danger-bg); border: 1px solid #fdcdc5; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px;
+  }
+  .err-card b { color: #b91c1c; font-size: 13px; }
+  .err-card .small { color: #7a2b2b; margin-top: 2px; }
+  .stage-summary {
+    display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;
+  }
+  .sum-card {
+    flex: 1; min-width: 110px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--fill-1);
+  }
+  .sum-card .k { font-size: 11.5px; color: var(--ink-3); }
+  .sum-card .v { font-size: 16px; font-weight: 600; margin-top: 2px; }
+  /* ---- 上传面板 ---- */
+  .upload-panel {
+    position: absolute; right: 22px; bottom: 22px; width: 360px; background: #fff;
+    border-radius: 10px; box-shadow: 0 8px 28px rgba(29,33,41,.18); border: 1px solid var(--line);
+    overflow: hidden; z-index: 6;
+  }
+  .upload-panel .up-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 12px; background: var(--primary); color: #fff; cursor: pointer;
+  }
+  .upload-panel .up-head b { font-size: 13px; }
+  .upload-panel .up-summary { display: flex; gap: 10px; font-size: 11.5px; color: #e8f3ff; margin-top: 2px; }
+  .upload-panel .up-body { max-height: 320px; overflow: auto; padding: 8px 10px; }
+  .up-item { border-bottom: 1px dashed var(--line-2); padding: 8px 0; }
+  .up-item:last-child { border-bottom: none; }
+  .up-item .name { font-size: 12.5px; display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+  .up-item .name .file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .up-item .meta { font-size: 11.5px; color: var(--ink-3); margin-top: 2px; display: flex; justify-content: space-between; }
+  .up-item .acts { display: flex; gap: 8px; font-size: 11.5px; margin-top: 4px; justify-content: flex-end; }
+  .up-item .acts span { color: var(--primary); cursor: pointer; }
+  .up-item .acts span.danger { color: var(--danger); }
+  /* ---- 画廊 ---- */
+  .gallery-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  .input-mock {
+    display: flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 6px;
+    padding: 5px 10px; font-size: 12.5px; background: #fff; color: var(--ink-3); min-width: 220px;
+  }
+  .gallery {
+    columns: 3 200px; column-gap: 10px;
+  }
+  .g-card {
+    break-inside: avoid; border: 1px solid var(--line); border-radius: 8px; padding: 8px;
+    margin-bottom: 10px; background: #fff; cursor: pointer; transition: box-shadow .15s;
+  }
+  .g-card:hover { box-shadow: 0 4px 14px rgba(29,33,41,.12); }
+  .g-thumb {
+    border-radius: 6px; overflow: hidden; background: var(--fill-1);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .g-thumb svg { width: 100%; height: 100%; display: block; }
+  .g-desc { font-size: 12px; color: var(--ink-2); margin-top: 6px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .g-ocr { font-size: 11.5px; color: var(--ink-3); margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+  .g-meta { font-size: 11.5px; color: var(--ink-3); margin-top: 4px; display: flex; justify-content: space-between; gap: 6px; }
+  .g-loading { text-align: center; font-size: 12px; color: var(--ink-3); padding: 8px 0; }
+  .img-modal { max-width: 720px; }
+  .img-modal .img-big {
+    background: var(--fill-1); border-radius: 8px; border: 1px solid var(--line);
+    height: 220px; display: flex; align-items: center; justify-content: center; overflow: hidden; margin-bottom: 12px;
+  }
+  .img-modal .img-big svg { height: 100%; width: 100%; }
+  .field-label { font-size: 12px; color: var(--ink-2); display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+  .field-label .edit-link { color: var(--primary); cursor: pointer; font-size: 12px; }
+  .textarea-mock {
+    width: 100%; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px;
+    font-size: 12.5px; line-height: 1.7; color: var(--ink-1); font-family: inherit; resize: vertical;
+    background: #fff; min-height: 52px;
+  }
+  .textarea-mock:disabled { background: var(--fill-1); color: var(--ink-2); }
+  .img-src { font-size: 12px; color: var(--ink-3); margin-top: 8px; }
+  /* ---- 知识库列表 ---- */
+  .kb-layout { display: flex; gap: 16px; }
+  .kb-side {
+    width: 170px; flex: none; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px;
+    align-self: flex-start;
+  }
+  .kb-side .item {
+    display: flex; align-items: center; justify-content: space-between; padding: 7px 10px; border-radius: 6px;
+    font-size: 13px; color: var(--ink-2); cursor: pointer; margin-bottom: 2px;
+  }
+  .kb-side .item:hover { background: var(--fill-1); }
+  .kb-side .item.active { background: var(--primary-1); color: var(--primary); font-weight: 600; }
+  .kb-main { flex: 1; min-width: 0; }
+  .kb-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+  .kb-toolbar .left { display: flex; align-items: center; gap: 8px; }
+  .select-mock {
+    display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: #fff;
+    border-radius: 6px; padding: 4px 10px; font-size: 12.5px; color: var(--ink-2); cursor: pointer;
+  }
+  .kb-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+  .kb-card {
+    background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; position: relative;
+  }
+  .kb-card:hover { box-shadow: 0 4px 14px rgba(29,33,41,.08); }
+  .kb-card .star {
+    position: absolute; top: 10px; right: 12px; font-size: 17px; cursor: pointer; color: #c9cdd4; line-height: 1;
+    background: none; border: none; padding: 0;
+  }
+  .kb-card .star.on { color: #ffb400; }
+  .kb-card h4 { margin: 0 28px 4px 0; font-size: 14px; }
+  .kb-card .desc { font-size: 12px; color: var(--ink-3); min-height: 34px; }
+  .kb-card .tags { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+  .kb-card .foot { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--ink-3); margin-top: 6px; }
+  .kb-card .acts { display: flex; gap: 10px; font-size: 12px; margin-top: 8px; border-top: 1px dashed var(--line-2); padding-top: 8px; }
+  .kb-card .acts span { color: var(--primary); cursor: pointer; }
+  .kb-card .acts span.danger { color: var(--danger); }
+  .empty-hint { text-align: center; color: var(--ink-3); font-size: 12.5px; padding: 36px 0; }
+  .toast {
+    position: fixed; top: 18px; left: 50%; transform: translateX(-50%);
+    background: #1d2129; color: #fff; font-size: 12.5px; padding: 7px 14px; border-radius: 6px;
+    opacity: 0; pointer-events: none; transition: opacity .25s; z-index: 99;
+  }
+  .toast.show { opacity: .92; }
+</style>
+</head>
+<body>
+<div class="proto-bar">
+  <b>第四批知识库优化 · 交互原型</b>
+  <span class="tag">T-KB-15 ~ T-KB-18</span>
+  <span class="tag">静态原型 · 可点击体验</span>
+  <span class="note">对照 WeKnora 前端高优先项 · 待刘董确认后开工</span>
+</div>
+<div class="proto-tabs" id="tabs">
+  <button data-view="v1" class="active">① 解析时间线 T-KB-15</button>
+  <button data-view="v2">② 上传任务面板 T-KB-16</button>
+  <button data-view="v3">③ 画廊详情与校对 T-KB-17</button>
+  <button data-view="v4">④ 列表收藏/排序 T-KB-18</button>
+</div>
+<div class="stage">
+
+  <!-- ===================== 视图 1：解析时间线 ===================== -->
+  <section class="view active" id="v1">
+    <div class="view-head">
+      <h2>① 文档解析时间线与状态细化</h2>
+      <span class="sub">T-KB-15</span>
+    </div>
+    <p class="view-desc">
+      文档管理弹窗的文档列表增加「解析详情」入口；点击后打开时间线弹窗，展示各阶段耗时与结果。失败时顶部出现错误卡片（出错阶段 + 原因 + 重试）；超过 20 分钟无进展显示「疑似卡住」并提供「停止解析」。
+    </p>
+    <div class="canvas">
+      <span class="canvas-label">模拟：知识库「历史会议纪要库」→ 文档管理</span>
+      <div class="modal-mock">
+        <div class="modal-head">
+          <b>文档管理<span class="sub"> · 历史会议纪要库</span></b>
+          <button class="modal-close">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="doc-item">
+            <div class="doc-title">
+              <b>2026 年度采购管理办法.pdf</b>
+              <span class="chip success">已完成</span>
+            </div>
+            <div class="doc-meta">PDF · 1.2 MB · 38 段 · 上传 v1 · 今天 10:12</div>
+            <div class="doc-acts">
+              <span onclick="openTimeline('done')">解析详情</span><span>分块编辑</span><span>标签</span><span>元数据</span><span class="danger">删除</span>
+            </div>
+          </div>
+          <div class="doc-item stalled">
+            <div class="doc-title">
+              <b>会议纪要-2026Q4-大文件扫描件.pdf</b>
+              <span class="chip warning">疑似卡住</span>
+            </div>
+            <div class="doc-meta">PDF · 18.6 MB · 0 段 · 已 22 分钟无进展 · 停在「解析」阶段</div>
+            <div class="bar warning"><i style="width: 35%"></i></div>
+            <div class="doc-acts">
+              <span onclick="openTimeline('stalled')">解析详情</span><span>停止解析</span><span>重试解析</span><span class="danger">删除</span>
+            </div>
+          </div>
+          <div class="doc-item failed">
+            <div class="doc-title">
+              <b>供应商合同汇总.docx</b>
+              <span class="chip danger">失败</span>
+            </div>
+            <div class="doc-meta">DOCX · 860 KB · 0 段 · 失败原因：文件加密，无法读取正文</div>
+            <div class="doc-acts">
+              <span onclick="openTimeline('failed')">解析详情</span><span>重试解析</span><span class="danger">删除</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 时间线弹窗（失败态） -->
+      <div class="overlay hidden" id="timelineOverlay">
+        <div class="modal-mock timeline-modal">
+          <div class="modal-head">
+            <b>解析详情<span class="sub" id="tlSub"> · 供应商合同汇总.docx</span></b>
+            <button class="modal-close" onclick="closeTimeline()">✕</button>
+          </div>
+          <div class="modal-body" id="tlBody"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== 视图 2：上传任务面板 ===================== -->
+  <section class="view" id="v2">
+    <div class="view-head">
+      <h2>② 批量上传与上传任务面板</h2>
+      <span class="sub">T-KB-16</span>
+    </div>
+    <p class="view-desc">
+      上传页签支持一次选择多个文件，浏览器端最多 3 个并发上传；知识库页右下角固定「上传任务」面板（可折叠），汇总可检索 / 处理中 / 失败 / 已取消，逐文件显示上传字节进度、解析状态，可取消或重试。关闭弹窗后，右下角面板仍可见并继续刷新。
+    </p>
+    <div class="canvas" style="padding-bottom: 26px;">
+      <span class="canvas-label">模拟：知识库页 + 文档管理弹窗 + 右下角上传任务面板</span>
+      <div class="modal-mock" style="max-width: 860px;">
+        <div class="modal-head">
+          <b>文档管理<span class="sub"> · 历史会议纪要库</span></b>
+          <button class="modal-close">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="row" style="gap: 18px; border-bottom: 1px solid var(--line-2); padding-bottom: 8px; margin-bottom: 12px;">
+            <b style="color: var(--primary); border-bottom: 2px solid var(--primary); padding-bottom: 6px;">本地上传</b>
+            <span class="muted small">网页抓取</span>
+            <span class="muted small">工作空间</span>
+            <span class="muted small">数据源</span>
+            <span class="muted small">切分预览</span>
+          </div>
+          <div style="border: 1px dashed #c9cdd4; border-radius: 8px; padding: 22px; text-align: center; background: var(--fill-1);">
+            <div style="font-size: 22px; color: var(--ink-3);">⇪</div>
+            <div style="font-size: 13px; margin-top: 4px;">点击或拖拽文件到此处上传</div>
+            <div class="small muted mt8">支持一次选择多个文件（PDF / Word / 图片 / 文本…），单个文件不超过 200 MB</div>
+            <button class="btn primary mt12" onclick="simulateUpload()">模拟选择 5 个文件并开始上传</button>
+          </div>
+          <div class="row between mt12">
+            <span class="small muted">切分策略</span>
+            <div class="row">
+              <span class="select-mock">按标题切分（heading） ▾</span>
+              <span class="small muted" style="margin-left: 8px;">上传后可关闭弹窗，解析在后台继续</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右下角上传任务面板 -->
+      <div class="upload-panel" id="uploadPanel">
+        <div class="up-head" onclick="togglePanel()">
+          <div>
+            <b>上传任务 <span class="small" style="opacity:.85;font-weight:400;">（<span id="upDone">1</span>/<span id="upTotal">5</span> 已完成）</span></b>
+            <div class="up-summary">
+              <span>可检索 <b id="cntOk">1</b></span>
+              <span>处理中 <b id="cntRun">3</b></span>
+              <span>失败 <b id="cntFail">1</b></span>
+              <span>已取消 <b id="cntCancel">0</b></span>
+            </div>
+          </div>
+          <span id="panelArrow" style="font-size: 13px;">▾</span>
+        </div>
+        <div class="up-body" id="upBody">
+          <div class="up-item" data-state="ok">
+            <div class="name"><span class="file">2026 年度采购管理办法.pdf</span><span class="chip success">可检索</span></div>
+            <div class="meta"><span>上传完成 · 已解析 38 段</span><span>1.2 MB</span></div>
+            <div class="bar success"><i style="width: 100%"></i></div>
+          </div>
+          <div class="up-item" data-state="uploading">
+            <div class="name"><span class="file">供应商合同汇总.docx</span><span class="chip primary">上传中</span></div>
+            <div class="meta"><span data-bytes>1.86 / 4.20 MB（44%）</span><span data-pct>44%</span></div>
+            <div class="bar"><i style="width: 44%"></i></div>
+            <div class="acts"><span class="danger">取消</span></div>
+          </div>
+          <div class="up-item" data-state="parsing">
+            <div class="name"><span class="file">会议纪要-2026Q4-大文件扫描件.pdf</span><span class="chip primary">解析中 35%</span></div>
+            <div class="meta"><span>上传完成 · 后台解析中（可关闭页面）</span><span>18.6 MB</span></div>
+            <div class="bar"><i style="width: 35%"></i></div>
+            <div class="acts"><span class="danger">取消解析</span></div>
+          </div>
+          <div class="up-item" data-state="queued">
+            <div class="name"><span class="file">差旅报销标准-2026.pdf</span><span class="chip">排队中</span></div>
+            <div class="meta"><span>等待解析队列空闲（前面还有 2 个任务）</span><span>760 KB</span></div>
+            <div class="acts"><span class="danger">取消</span></div>
+          </div>
+          <div class="up-item" data-state="failed">
+            <div class="name"><span class="file">加密合同扫描件.pdf</span><span class="chip danger">失败</span></div>
+            <div class="meta"><span>解析失败：文件加密，无法读取正文</span><span>2.1 MB</span></div>
+            <div class="acts"><span>重试</span><span class="danger">移除</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <!-- ===================== 视图 3：画廊详情与校对 ===================== -->
+  <section class="view" id="v3">
+    <div class="view-head">
+      <h2>③ 图片画廊升级：详情弹窗、描述/OCR 校对与来源筛选</h2>
+      <span class="sub">T-KB-17</span>
+    </div>
+    <p class="view-desc">
+      详情弹窗「图片」页签改为瀑布流 + 滚动加载；顶部可按描述 / OCR 搜索，并按来源文档多选筛选。点击图片打开详情弹窗查看大图、描述、OCR 与来源，有权限时可校对并保存，保存后同步更新对应检索切片与向量。
+    </p>
+    <div class="canvas">
+      <span class="canvas-label">模拟：知识库详情 → 图片页签 → 图片详情弹窗</span>
+      <div class="modal-mock">
+        <div class="modal-head">
+          <b>知识库详情<span class="sub"> · 历史会议纪要库</span></b>
+          <button class="modal-close">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="row" style="gap: 18px; border-bottom: 1px solid var(--line-2); padding-bottom: 8px; margin-bottom: 12px;">
+            <span class="muted small">治理信息</span>
+            <span class="muted small">活动</span>
+            <b style="color: var(--primary); border-bottom: 2px solid var(--primary); padding-bottom: 6px;">图片</b>
+          </div>
+          <div class="gallery-toolbar">
+            <div class="input-mock">🔍 按图片描述 / OCR / 文档名搜索</div>
+            <span class="select-mock" onclick="toast('来源文档多选筛选（演示）')">来源文档：全部（3） ▾</span>
+            <span class="chip primary">sample-image.pdf</span>
+            <span class="chip">sample.png ✕</span>
+            <span class="small muted" style="margin-left: auto;">共 6 张</span>
+          </div>
+          <div class="gallery" id="galleryGrid">
+            <div class="g-card" onclick="openImg(0)">
+              <div class="g-thumb" style="height: 150px;">
+                <svg viewBox="0 0 240 150" preserveAspectRatio="none"><defs><linearGradient id="g1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#94bfff"/><stop offset="1" stop-color="#165dff"/></linearGradient></defs><rect width="240" height="150" fill="url(#g1)"/><rect x="24" y="28" width="120" height="12" rx="3" fill="#fff" opacity=".85"/><rect x="24" y="52" width="190" height="8" rx="3" fill="#fff" opacity=".55"/><rect x="24" y="70" width="170" height="8" rx="3" fill="#fff" opacity=".55"/><rect x="24" y="96" width="80" height="30" rx="5" fill="#fff" opacity=".85"/><rect x="120" y="92" width="96" height="34" rx="5" fill="#fff" opacity=".35"/></svg>
+              </div>
+              <div class="g-desc">销售复盘图表：2026 年 Q1-Q4 各区域回款趋势与目标达成对比</div>
+              <div class="g-ocr">OCR：回款趋势 · 华东 92% · 华南 88%</div>
+              <div class="g-meta"><span>sample-image.pdf · 第 1 页</span><span>✎</span></div>
+            </div>
+            <div class="g-card" onclick="openImg(1)">
+              <div class="g-thumb" style="height: 112px;">
+                <svg viewBox="0 0 240 112" preserveAspectRatio="none"><defs><linearGradient id="g2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7fe0a8"/><stop offset="1" stop-color="#00b42a"/></linearGradient></defs><rect width="240" height="112" fill="url(#g2)"/><circle cx="60" cy="56" r="28" fill="#fff" opacity=".75"/><rect x="110" y="34" width="110" height="10" rx="3" fill="#fff" opacity=".8"/><rect x="110" y="54" width="86" height="8" rx="3" fill="#fff" opacity=".55"/><rect x="110" y="72" width="96" height="8" rx="3" fill="#fff" opacity=".55"/></svg>
+              </div>
+              <div class="g-desc">会议纪要盖章页：2026 年第四季度经营分析会决议</div>
+              <div class="g-ocr">OCR：经营分析会 · 决议 · 2026-12-18</div>
+              <div class="g-meta"><span>会议纪要扫描件.pdf · 第 12 页</span><span>✎</span></div>
+            </div>
+            <div class="g-card" onclick="openImg(2)">
+              <div class="g-thumb" style="height: 176px;">
+                <svg viewBox="0 0 240 176" preserveAspectRatio="none"><defs><linearGradient id="g3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd591"/><stop offset="1" stop-color="#ff7d00"/></linearGradient></defs><rect width="240" height="176" fill="url(#g3)"/><rect x="22" y="22" width="196" height="90" rx="6" fill="#fff" opacity=".8"/><rect x="34" y="36" width="100" height="10" rx="3" fill="#d25f00" opacity=".55"/><rect x="34" y="56" width="160" height="7" rx="3" fill="#d25f00" opacity=".3"/><rect x="34" y="70" width="140" height="7" rx="3" fill="#d25f00" opacity=".3"/><rect x="34" y="84" width="150" height="7" rx="3" fill="#d25f00" opacity=".3"/><rect x="22" y="128" width="94" height="26" rx="5" fill="#fff" opacity=".65"/><rect x="126" y="128" width="92" height="26" rx="5" fill="#fff" opacity=".4"/></svg>
+              </div>
+              <div class="g-desc">采购流程示意图：申请 → 归口审核 → 执行 → 留痕四步流程</div>
+              <div class="g-ocr">OCR：申请 · 归口审核 · 执行 · 留痕</div>
+              <div class="g-meta"><span>2026 年度采购管理办法.pdf · 第 3 页</span><span>✎</span></div>
+            </div>
+            <div class="g-card" onclick="openImg(3)">
+              <div class="g-thumb" style="height: 128px;">
+                <svg viewBox="0 0 240 128" preserveAspectRatio="none"><defs><linearGradient id="g4" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d9c7ff"/><stop offset="1" stop-color="#722ed1"/></linearGradient></defs><rect width="240" height="128" fill="url(#g4)"/><rect x="24" y="24" width="76" height="76" rx="8" fill="#fff" opacity=".8"/><rect x="116" y="30" width="100" height="10" rx="3" fill="#fff" opacity=".8"/><rect x="116" y="50" width="84" height="8" rx="3" fill="#fff" opacity=".5"/><rect x="116" y="66" width="92" height="8" rx="3" fill="#fff" opacity=".5"/><rect x="116" y="84" width="60" height="14" rx="4" fill="#fff" opacity=".7"/></svg>
+              </div>
+              <div class="g-desc">sample.png 原始上传图片：部门组织架构图</div>
+              <div class="g-ocr">OCR：综合管理部 · 财务部 · 法务部</div>
+              <div class="g-meta"><span>sample.png · 第 1 页</span><span>✎</span></div>
+            </div>
+          </div>
+          <div class="g-loading">↓ 滚动到底自动加载下一页（已展示 4 / 6）</div>
+        </div>
+      </div>
+
+      <!-- 图片详情弹窗 -->
+      <div class="overlay hidden" id="imgOverlay">
+        <div class="modal-mock img-modal">
+          <div class="modal-head">
+            <b>图片详情<span class="sub" id="imgSub"> · sample-image.pdf · 第 1 页</span></b>
+            <button class="modal-close" onclick="closeImg()">✕</button>
+          </div>
+          <div class="modal-body">
+            <div class="img-big" id="imgBig"></div>
+            <div class="field-label"><span>图片描述</span><span class="edit-link" id="descEdit" onclick="startEditImg()">✎ 编辑</span></div>
+            <textarea class="textarea-mock" id="descInput" rows="2" disabled></textarea>
+            <div class="field-label mt12"><span>图中文字（OCR）</span></div>
+            <textarea class="textarea-mock" id="ocrInput" rows="2" disabled></textarea>
+            <div class="img-src">来源：<b id="imgSrc"></b> · 修改保存后将同步更新对应检索切片与向量（保留历史版本，可回滚）</div>
+            <div class="divider"></div>
+            <div class="row between">
+              <span class="small muted">未配置视觉模型时，人工校对后的描述会优先保留</span>
+              <div class="row">
+                <button class="btn" onclick="closeImg()">取消</button>
+                <button class="btn primary" id="imgSave" onclick="saveImg()">保存修改</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <!-- ===================== 视图 4：收藏 / 排序 / 最近访问 ===================== -->
+  <section class="view" id="v4">
+    <div class="view-head">
+      <h2>④ 知识库列表：收藏、排序与最近访问</h2>
+      <span class="sub">T-KB-18</span>
+    </div>
+    <p class="view-desc">
+      列表左侧增加空间筛选（全部 / 我的 / 收藏 / 最近），顶部增加排序（更新时间 / 创建时间 / 名称，升降序）；卡片右上角星标可收藏/取消收藏；打开文档、详情或检索测试时自动记录最近访问，「最近」按访问时间倒序。
+    </p>
+    <div class="canvas">
+      <span class="canvas-label">模拟：知识库管理页（卡片视图）</span>
+      <div class="kb-layout">
+        <aside class="kb-side" id="kbSide">
+          <div class="item active" data-scope="all"><span>全部知识库</span><span class="muted small" id="badgeAll">5</span></div>
+          <div class="item" data-scope="mine"><span>我的</span><span class="muted small" id="badgeMine">2</span></div>
+          <div class="item" data-scope="fav"><span>★ 收藏</span><span class="muted small" id="badgeFav">2</span></div>
+          <div class="item" data-scope="recent"><span>最近访问</span><span class="muted small" id="badgeRecent">3</span></div>
+        </aside>
+        <div class="kb-main">
+          <div class="kb-toolbar">
+            <div class="left">
+              <b id="kbScopeTitle" style="font-size: 14px;">全部知识库</b>
+              <span class="small muted" id="kbCount">共 5 个</span>
+            </div>
+            <div class="left">
+              <span class="select-mock" id="sortBtn" onclick="cycleSort()">排序：更新时间 ↓</span>
+              <span class="select-mock" onclick="toast('可切换表格 / 卡片视图（演示）')">卡片视图 ▾</span>
+            </div>
+          </div>
+          <div class="kb-cards" id="kbCards"></div>
+          <div class="empty-hint" id="kbEmpty" style="display: none;">当前筛选下暂无知识库</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</div>
+<div class="toast" id="toast"></div>
+<script>
+/* ===== 通用：标签页切换 + 提示 ===== */
+document.getElementById('tabs').addEventListener('click', e => {
+  const btn = e.target.closest('button[data-view]');
+  if (!btn) return;
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+  document.getElementById(btn.dataset.view).classList.add('active');
+});
+let toastTimer = null;
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
+}
+
+/* ===== 视图 1：解析时间线 ===== */
+const TL = {
+  done: {
+    sub: ' · 2026 年度采购管理办法.pdf',
+    total: '耗时 6.4s · 尝试 1 次 · 状态：已完成',
+    steps: [
+      { name: '受理上传', state: 'done', cost: '0.3s', detail: '10:12:02 收到文件，1.2 MB，解析器 PDF' },
+      { name: '解析正文', state: 'done', cost: '2.1s', detail: '10:12:02 → 10:12:04 · 抽取正文 38 段，图片 1 张' },
+      { name: '切分切片', state: 'done', cost: '0.8s', detail: '10:12:04 → 10:12:05 · 按标题切分，生成 38 个子块 + 6 个父块' },
+      { name: '生成向量', state: 'done', cost: '2.9s', detail: '10:12:05 → 10:12:08 · 嵌入 39 个切片（含 1 个图片切片）' },
+      { name: '完成入库', state: 'done', cost: '0.3s', detail: '10:12:08 · 已可检索' }
+    ]
+  },
+  failed: {
+    sub: ' · 供应商合同汇总.docx',
+    err: { stage: '解析阶段', msg: '文件加密，无法读取正文（错误码：PARSE_DECRYPT_FAILED）' },
+    total: '耗时 1.8s · 共尝试 1 次',
+    steps: [
+      { name: '受理上传', state: 'done', cost: '0.2s', detail: '10:42:01 收到文件，860 KB，解析器 DOCX' },
+      { name: '解析正文', state: 'fail', cost: '1.6s', detail: '10:42:01 → 10:42:03 · 文件加密，无法读取正文' },
+      { name: '切分切片', state: 'wait', cost: '—', detail: '未执行（等待解析成功）' },
+      { name: '生成向量', state: 'wait', cost: '—', detail: '未执行（等待切分完成）' },
+      { name: '完成入库', state: 'wait', cost: '—', detail: '未执行' }
+    ]
+  },
+  stalled: {
+    sub: ' · 会议纪要-2026Q4-大文件扫描件.pdf',
+    warn: { stage: '解析阶段', msg: '已 22 分钟无进展（阈值 20 分钟），可能因扫描件 OCR 耗时过长或解析器阻塞，可停止解析后重试。' },
+    total: '已耗时 22 分钟 · 尝试 1 次 · 状态：处理中（疑似卡住）',
+    steps: [
+      { name: '受理上传', state: 'done', cost: '0.4s', detail: '10:20:11 收到文件，18.6 MB，解析器 PDF' },
+      { name: '解析正文', state: 'running', cost: '22 分钟', detail: '10:20:12 开始 · 正在抽取扫描件图片与 OCR（当前 35%）' },
+      { name: '切分切片', state: 'wait', cost: '—', detail: '未执行' },
+      { name: '生成向量', state: 'wait', cost: '—', detail: '未执行' },
+      { name: '完成入库', state: 'wait', cost: '—', detail: '未执行' }
+    ]
+  }
+};
+function openTimeline(kind) {
+  const d = TL[kind];
+  document.getElementById('tlSub').textContent = d.sub;
+  let html = '';
+  if (d.err) {
+    html += `<div class="err-card"><b>${d.err.stage}失败</b><div class="small">${d.err.msg}</div></div>`;
+  }
+  if (d.warn) {
+    html += `<div class="notice warn"><span>⚠</span><span><b>${d.warn.stage}疑似卡住：</b>${d.warn.msg}</span></div>`;
+  }
+  const stateLabel = kind === 'failed' ? '失败' : kind === 'stalled' ? '疑似卡住' : '已完成';
+  const stateColor = kind === 'failed' ? 'var(--danger)' : kind === 'stalled' ? 'var(--warning)' : 'var(--success)';
+  html += `<div class="stage-summary">
+      <div class="sum-card"><div class="k">总耗时</div><div class="v">${kind === 'failed' ? '1.8s' : kind === 'stalled' ? '22 分钟' : '6.4s'}</div></div>
+      <div class="sum-card"><div class="k">尝试次数</div><div class="v">1 / 3</div></div>
+      <div class="sum-card"><div class="k">当前阶段</div><div class="v">${kind === 'done' ? '完成' : '解析'}</div></div>
+      <div class="sum-card"><div class="k">状态</div><div class="v" style="font-size:14px;color:${stateColor}">${stateLabel}</div></div>
+    </div>`;
+  html += '<div class="small muted mb8">' + d.total + '</div>';
+  d.steps.forEach((s, i) => {
+    const dotCls = s.state === 'done' ? '' : s.state === 'running' ? 'running' : s.state === 'fail' ? 'fail' : 'wait';
+    html += `<div class="timeline-step">
+        <div class="dot-col"><span class="dot ${dotCls}"></span><span class="line"></span></div>
+        <div class="body">
+          <div class="name"><span>${i + 1}. ${s.name} ${s.state === 'fail' ? '<span class="chip danger">失败</span>' : s.state === 'running' ? '<span class="chip primary">进行中</span>' : s.state === 'wait' ? '<span class="chip">未开始</span>' : '<span class="chip success">完成</span>'}</span><span class="mono small muted">${s.cost}</span></div>
+          <div class="detail">${s.detail}</div>
+        </div>
+      </div>`;
+  });
+  const footNote = kind === 'failed' ? '重试会重新解析原始文件，已入库切片不受影响' : kind === 'stalled' ? '停止解析会终止任务并保留已有切片' : '解析已完成，可对切片继续做分块编辑或重建索引';
+  const footBtns = kind === 'done'
+    ? '<button class="btn" onclick="closeTimeline()">关闭</button>'
+    : `${kind === 'stalled' ? '<button class="btn" onclick="toast(\'已停止解析，可稍后重试\')">停止解析</button>' : ''}
+        <button class="btn primary" onclick="closeTimeline();toast('已重新提交解析')">重试解析</button>`;
+  html += `<div class="divider"></div>
+    <div class="row between">
+      <span class="small muted">${footNote}</span>
+      <div class="row">${footBtns}</div>
+    </div>`;
+  document.getElementById('tlBody').innerHTML = html;
+  document.getElementById('timelineOverlay').classList.remove('hidden');
+}
+function closeTimeline() {
+  document.getElementById('timelineOverlay').classList.add('hidden');
+}
+
+/* ===== 视图 2：上传任务面板 ===== */
+let panelOpen = true;
+function togglePanel() {
+  panelOpen = !panelOpen;
+  document.getElementById('upBody').style.display = panelOpen ? '' : 'none';
+  document.getElementById('panelArrow').textContent = panelOpen ? '▾' : '▸';
+}
+let upTimer = null;
+function simulateUpload() {
+  toast('已选择 5 个文件，开始上传（最多 3 个并发）');
+  const items = document.querySelectorAll('#upBody .up-item');
+  let pct = 44;
+  clearInterval(upTimer);
+  upTimer = setInterval(() => {
+    pct = Math.min(100, pct + 7);
+    const el = items[1];
+    const bar = el.querySelector('.bar > i');
+    bar.style.width = pct + '%';
+    el.querySelector('[data-pct]').textContent = pct + '%';
+    el.querySelector('[data-bytes]').textContent = (4.2 * pct / 100).toFixed(2) + ' / 4.20 MB（' + pct + '%）';
+    if (pct >= 100) {
+      clearInterval(upTimer);
+      el.querySelector('.chip').className = 'chip success';
+      el.querySelector('.chip').textContent = '可检索';
+      el.querySelector('.meta').innerHTML = '<span>上传完成 · 已解析 12 段</span><span>4.2 MB</span>';
+      el.querySelector('.bar').className = 'bar success';
+      el.querySelector('.acts').innerHTML = '';
+      document.getElementById('cntRun').textContent = '2';
+      document.getElementById('cntOk').textContent = '2';
+      document.getElementById('upDone').textContent = '2';
+      document.getElementById('cntFail').textContent = '1';
+      toast('供应商合同汇总.docx 已完成解析，可检索');
+    }
+  }, 420);
+}
+
+/* ===== 视图 3：画廊详情与校对 ===== */
+const IMGS = [
+  {
+    desc: '销售复盘图表：2026 年 Q1-Q4 各区域回款趋势与目标达成对比',
+    ocr: '回款趋势 · 华东 92% · 华南 88%',
+    src: 'sample-image.pdf · 第 1 页',
+    svg: '<svg viewBox="0 0 240 150" preserveAspectRatio="none"><defs><linearGradient id="b1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#94bfff"/><stop offset="1" stop-color="#165dff"/></linearGradient></defs><rect width="240" height="150" fill="url(#b1)"/><rect x="24" y="28" width="120" height="12" rx="3" fill="#fff" opacity=".85"/><rect x="24" y="52" width="190" height="8" rx="3" fill="#fff" opacity=".55"/><rect x="24" y="70" width="170" height="8" rx="3" fill="#fff" opacity=".55"/><rect x="24" y="96" width="80" height="30" rx="5" fill="#fff" opacity=".85"/><rect x="120" y="92" width="96" height="34" rx="5" fill="#fff" opacity=".35"/></svg>'
+  },
+  {
+    desc: '会议纪要盖章页：2026 年第四季度经营分析会决议',
+    ocr: '经营分析会 · 决议 · 2026-12-18',
+    src: '会议纪要扫描件.pdf · 第 12 页',
+    svg: '<svg viewBox="0 0 240 112" preserveAspectRatio="none"><defs><linearGradient id="b2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7fe0a8"/><stop offset="1" stop-color="#00b42a"/></linearGradient></defs><rect width="240" height="112" fill="url(#b2)"/><circle cx="60" cy="56" r="28" fill="#fff" opacity=".75"/><rect x="110" y="34" width="110" height="10" rx="3" fill="#fff" opacity=".8"/><rect x="110" y="54" width="86" height="8" rx="3" fill="#fff" opacity=".55"/><rect x="110" y="72" width="96" height="8" rx="3" fill="#fff" opacity=".55"/></svg>'
+  },
+  {
+    desc: '采购流程示意图：申请 → 归口审核 → 执行 → 留痕四步流程',
+    ocr: '申请 · 归口审核 · 执行 · 留痕',
+    src: '2026 年度采购管理办法.pdf · 第 3 页',
+    svg: '<svg viewBox="0 0 240 176" preserveAspectRatio="none"><defs><linearGradient id="b3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd591"/><stop offset="1" stop-color="#ff7d00"/></linearGradient></defs><rect width="240" height="176" fill="url(#b3)"/><rect x="22" y="22" width="196" height="90" rx="6" fill="#fff" opacity=".8"/><rect x="34" y="36" width="100" height="10" rx="3" fill="#d25f00" opacity=".55"/><rect x="34" y="56" width="160" height="7" rx="3" fill="#d25f00" opacity=".3"/><rect x="34" y="70" width="140" height="7" rx="3" fill="#d25f00" opacity=".3"/><rect x="34" y="84" width="150" height="7" rx="3" fill="#d25f00" opacity=".3"/><rect x="22" y="128" width="94" height="26" rx="5" fill="#fff" opacity=".65"/><rect x="126" y="128" width="92" height="26" rx="5" fill="#fff" opacity=".4"/></svg>'
+  },
+  {
+    desc: 'sample.png 原始上传图片：部门组织架构图',
+    ocr: '综合管理部 · 财务部 · 法务部',
+    src: 'sample.png · 第 1 页',
+    svg: '<svg viewBox="0 0 240 128" preserveAspectRatio="none"><defs><linearGradient id="b4" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d9c7ff"/><stop offset="1" stop-color="#722ed1"/></linearGradient></defs><rect width="240" height="128" fill="url(#b4)"/><rect x="24" y="24" width="76" height="76" rx="8" fill="#fff" opacity=".8"/><rect x="116" y="30" width="100" height="10" rx="3" fill="#fff" opacity=".8"/><rect x="116" y="50" width="84" height="8" rx="3" fill="#fff" opacity=".5"/><rect x="116" y="66" width="92" height="8" rx="3" fill="#fff" opacity=".5"/><rect x="116" y="84" width="60" height="14" rx="4" fill="#fff" opacity=".7"/></svg>'
+  }
+];
+let curImg = 0;
+let editingImg = false;
+function openImg(idx) {
+  curImg = idx;
+  const d = IMGS[idx];
+  document.getElementById('imgSub').textContent = ' · ' + d.src;
+  document.getElementById('imgBig').innerHTML = d.svg;
+  const desc = document.getElementById('descInput');
+  const ocr = document.getElementById('ocrInput');
+  desc.value = d.desc;
+  ocr.value = d.ocr;
+  desc.disabled = true;
+  ocr.disabled = true;
+  editingImg = false;
+  document.getElementById('descEdit').textContent = '✎ 编辑';
+  document.getElementById('imgSave').style.display = 'none';
+  document.getElementById('imgSrc').textContent = d.src;
+  document.getElementById('imgOverlay').classList.remove('hidden');
+}
+function startEditImg() {
+  editingImg = !editingImg;
+  document.getElementById('descInput').disabled = !editingImg;
+  document.getElementById('ocrInput').disabled = !editingImg;
+  document.getElementById('descEdit').textContent = editingImg ? '取消编辑' : '✎ 编辑';
+  document.getElementById('imgSave').style.display = editingImg ? '' : 'none';
+  if (editingImg) document.getElementById('descInput').focus();
+}
+function saveImg() {
+  const d = IMGS[curImg];
+  d.desc = document.getElementById('descInput').value.trim();
+  d.ocr = document.getElementById('ocrInput').value.trim();
+  // 同步更新画廊卡片文案
+  const card = document.querySelectorAll('#galleryGrid .g-card')[curImg];
+  if (card) {
+    card.querySelector('.g-desc').textContent = d.desc || '暂无描述';
+    card.querySelector('.g-ocr').textContent = d.ocr ? 'OCR：' + d.ocr : '';
+  }
+  closeImg();
+  toast('已保存并同步到检索切片（生成新版本，可回滚）');
+}
+function closeImg() {
+  document.getElementById('imgOverlay').classList.add('hidden');
+}
+
+/* ===== 视图 4：知识库列表收藏 / 排序 / 最近访问 ===== */
+const KBS = [
+  { id: 'kb-1', name: '2026 年度制度与流程库', desc: '公司级制度、流程与审批规范', dept: '综合管理部', docs: 128, chunks: 5620, backend: 'pgvector', updated: '2026-12-25 09:20', created: '2026-01-08', owner: '王主任', mine: true, fav: true, visited: '2026-12-25 10:30' },
+  { id: 'kb-2', name: '财务与报销知识库', desc: '差旅、报销、预算与发票管理口径', dept: '财务部', docs: 64, chunks: 2870, backend: 'pgvector', updated: '2026-12-24 17:05', created: '2026-03-12', owner: '李会计', mine: false, fav: true, visited: '2026-12-24 17:20' },
+  { id: 'kb-3', name: '历史会议纪要库', desc: '经营分析会、专题会纪要归档', dept: '综合管理部', docs: 42, chunks: 1930, backend: 'pgvector', updated: '2026-12-25 10:12', created: '2026-02-20', owner: '王主任', mine: true, fav: false, visited: '2026-12-25 10:40' },
+  { id: 'kb-4', name: '法务合同范本库', desc: '标准合同范本与条款说明', dept: '法务部', docs: 35, chunks: 1450, backend: 'memory', updated: '2026-12-18 11:30', created: '2026-05-06', owner: '赵法务', mine: false, fav: false, visited: '2026-12-19 09:10' },
+  { id: 'kb-5', name: '产品交付文档库', desc: '交付手册、部署说明与常见问题', dept: '交付部', docs: 51, chunks: 2340, backend: 'milvus', updated: '2026-12-22 15:48', created: '2026-04-15', owner: '孙工', mine: false, fav: false, visited: '' }
+];
+let kbScope = 'all';
+let sortIdx = 0;
+const SORTS = [
+  { key: 'updated', label: '更新时间 ↓', dir: 'desc' },
+  { key: 'created', label: '创建时间 ↓', dir: 'desc' },
+  { key: 'name', label: '名称 ↑', dir: 'asc' }
+];
+const SCOPE_TITLE = { all: '全部知识库', mine: '我的知识库', fav: '收藏的知识库', recent: '最近访问' };
+function cycleSort() {
+  sortIdx = (sortIdx + 1) % SORTS.length;
+  document.getElementById('sortBtn').textContent = '排序：' + SORTS[sortIdx].label;
+  renderKbList();
+}
+function renderKbList() {
+  let arr = KBS.filter(k => {
+    if (kbScope === 'mine') return k.mine;
+    if (kbScope === 'fav') return k.fav;
+    if (kbScope === 'recent') return !!k.visited;
+    return true;
+  });
+  const s = SORTS[sortIdx];
+  arr = arr.slice().sort((a, b) => {
+    let va = a[s.key], vb = b[s.key];
+    if (s.key === 'name') return s.dir === 'asc' ? va.localeCompare(vb, 'zh') : vb.localeCompare(va, 'zh');
+    if (kbScope === 'recent' && s.key === 'updated') { va = a.visited; vb = b.visited; }
+    return s.dir === 'asc' ? (va > vb ? 1 : -1) : (va < vb ? 1 : -1);
+  });
+  document.getElementById('badgeAll').textContent = KBS.length;
+  document.getElementById('badgeMine').textContent = KBS.filter(k => k.mine).length;
+  document.getElementById('badgeFav').textContent = KBS.filter(k => k.fav).length;
+  document.getElementById('badgeRecent').textContent = KBS.filter(k => k.visited).length;
+  document.getElementById('kbScopeTitle').textContent = SCOPE_TITLE[kbScope];
+  document.getElementById('kbCount').textContent = '共 ' + arr.length + ' 个';
+  document.getElementById('kbEmpty').style.display = arr.length ? 'none' : '';
+  document.getElementById('kbCards').innerHTML = arr.map(k => `
+    <div class="kb-card">
+      <button class="star ${k.fav ? 'on' : ''}" title="${k.fav ? '取消收藏' : '收藏'}" onclick="toggleFav('${k.id}')">${k.fav ? '★' : '☆'}</button>
+      <h4>${k.name}</h4>
+      <div class="desc">${k.desc}</div>
+      <div class="tags">
+        <span class="chip primary">${k.backend}</span>
+        <span class="chip">${k.dept}</span>
+        <span class="chip">Owner ${k.owner}</span>
+      </div>
+      <div class="foot">
+        <span>文档 ${k.docs} · 切片 ${k.chunks.toLocaleString()}</span>
+        <span>${kbScope === 'recent' && k.visited ? '访问于 ' + k.visited : '更新于 ' + k.updated}</span>
+      </div>
+      <div class="acts">
+        <span onclick="visitKb('${k.id}')">检索测试</span><span onclick="visitKb('${k.id}')">文档</span>
+        <span onclick="visitKb('${k.id}')">详情</span><span>编辑</span><span class="danger">删除</span>
+      </div>
+    </div>`).join('');
+}
+function toggleFav(id) {
+  const k = KBS.find(x => x.id === id);
+  if (!k) return;
+  k.fav = !k.fav;
+  renderKbList();
+  toast(k.fav ? `已收藏「${k.name}」` : `已取消收藏「${k.name}」`);
+}
+function visitKb(id) {
+  const k = KBS.find(x => x.id === id);
+  if (!k) return;
+  const now = new Date();
+  const pad = n => String(n).padStart(2, '0');
+  k.visited = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  toast(`已打开「${k.name}」，并记录到最近访问`);
+  if (kbScope === 'recent') renderKbList();
+}
+document.getElementById('kbSide').addEventListener('click', e => {
+  const item = e.target.closest('.item');
+  if (!item) return;
+  kbScope = item.dataset.scope;
+  document.querySelectorAll('#kbSide .item').forEach(i => i.classList.toggle('active', i === item));
+  renderKbList();
+});
+renderKbList();
+</script>
+</body>
+</html>
