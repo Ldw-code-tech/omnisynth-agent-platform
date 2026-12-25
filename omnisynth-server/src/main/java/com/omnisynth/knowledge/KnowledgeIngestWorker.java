@@ -388,11 +388,21 @@ public class KnowledgeIngestWorker {
                         chunk.getDocName(), chunk.getSeq()));
             }
             vectorStoreRouter.write(kb, entries);
-            // 向量同步状态只存在于内存对象，无需回写切片表
-            for (KnowledgeChunkEntity chunk : chunks) {
-                chunk.setVectorSynced(true);
-                chunk.setVectorCollection(kb.getVectorCollection());
-            }
+            // 回写同步标记（T-KB-14）：pgvector 等外部向量库据此区分「已写入」与「待补偿」
+            transactionTemplate.executeWithoutResult(status -> {
+                List<KnowledgeChunkEntity> synced = new ArrayList<>();
+                for (KnowledgeChunkEntity chunk : chunks) {
+                    if (chunk.getEmbedding() == null) {
+                        continue;
+                    }
+                    chunk.setVectorSynced(true);
+                    chunk.setVectorCollection(kb.getVectorCollection());
+                    synced.add(chunk);
+                }
+                if (!synced.isEmpty()) {
+                    chunkRepository.saveAll(synced);
+                }
+            });
         } catch (Exception e) {
             // 向量库写失败不影响检索可用性：内存/回表路径仍能工作，标记待补偿即可
             log.warn("向量库写入失败，已标记待补偿：kb={} 原因={}", kb.getId(), e.getMessage());
