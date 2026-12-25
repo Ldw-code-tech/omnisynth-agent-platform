@@ -1271,7 +1271,9 @@ public class KnowledgeService {
                     }
                 } else {
                     // 原始来源不可回溯：用现有切片正文兜底重建
+                    // 排除父块：父子块模式下父块是子块聚合结果，混入会重复切分
                     content = chunkRepository.findByDocIdOrderBySeqAsc(doc.getId()).stream()
+                            .filter(chunk -> !"parent".equalsIgnoreCase(chunk.getChunkType()))
                             .map(chunk -> chunk.getContent() == null ? "" : chunk.getContent())
                             .collect(Collectors.joining("\n"));
                     if (content.isBlank()) {
