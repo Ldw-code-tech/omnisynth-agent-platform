@@ -1,6 +1,12 @@
 <template>
   <!-- 文档管理：本地上传 / 网页 / 工作空间 / 数据源四路入库与失败重试 -->
-  <a-drawer :visible="visible" :width="680" :footer="false" @cancel="close">
+  <a-modal
+    :visible="visible"
+    :width="960"
+    :footer="false"
+    :body-style="{ maxHeight: '70vh', overflowY: 'auto' }"
+    @cancel="close"
+  >
     <template #title>
       <span>文档管理<span class="muted small"> · {{ kb?.name || '' }}</span></span>
     </template>
@@ -304,7 +310,7 @@
         @close="chunkVisible = false"
       />
     </div>
-  </a-drawer>
+  </a-modal>
 </template>
 
 <script setup lang="ts">

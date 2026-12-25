@@ -1,6 +1,12 @@
 <template>
   <!-- 运维与迁移：向量后端状态 + 存量向量补齐演练 -->
-  <a-drawer :visible="visible" :width="520" :footer="false" @cancel="emit('close')">
+  <a-modal
+    :visible="visible"
+    :width="720"
+    :footer="false"
+    :body-style="{ maxHeight: '70vh', overflowY: 'auto' }"
+    @cancel="emit('close')"
+  >
     <template #title>运维与迁移</template>
     <div class="notice info">
       <icon-settings />
@@ -65,7 +71,7 @@
         <div class="v">{{ result.skipped }} / {{ result.failed }}</div>
       </div>
     </div>
-  </a-drawer>
+  </a-modal>
 </template>
 
 <script setup lang="ts">

@@ -1,6 +1,12 @@
 <template>
   <!-- 检索测试台：关键词权重调节、重排前后对比与溯源信息展示 -->
-  <a-drawer :visible="visible" :width="560" :footer="false" @cancel="close">
+  <a-modal
+    :visible="visible"
+    :width="760"
+    :footer="false"
+    :body-style="{ maxHeight: '70vh', overflowY: 'auto' }"
+    @cancel="close"
+  >
     <template #title>
       <span>检索测试<span class="muted small"> · {{ kb?.name || '未选择知识库' }}</span></span>
     </template>
@@ -97,7 +103,7 @@
         </div>
       </div>
     </div>
-  </a-drawer>
+  </a-modal>
 </template>
 
 <script setup lang="ts">

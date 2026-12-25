@@ -1,6 +1,12 @@
 <template>
   <!-- 知识库详情：治理口径（密级 / 授权范围 / 向量后端）+ 统计看板 -->
-  <a-drawer :visible="visible" :width="480" :footer="false" @cancel="emit('close')">
+  <a-modal
+    :visible="visible"
+    :width="720"
+    :footer="false"
+    :body-style="{ maxHeight: '70vh', overflowY: 'auto' }"
+    @cancel="emit('close')"
+  >
     <template #title>
       <span>知识库详情<span class="muted small"> · {{ kb?.name || '' }}</span></span>
     </template>
@@ -124,7 +130,7 @@
         </a-tab-pane>
       </a-tabs>
     </div>
-  </a-drawer>
+  </a-modal>
 </template>
 
 <script setup lang="ts">

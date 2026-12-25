@@ -1,6 +1,12 @@
 <template>
   <!-- 分块编辑（T-KB-07）：切片内容编辑、历史版本查看与回滚 -->
-  <a-drawer :visible="visible" :width="760" :footer="false" @cancel="emit('close')">
+  <a-modal
+    :visible="visible"
+    :width="900"
+    :footer="false"
+    :body-style="{ maxHeight: '70vh', overflowY: 'auto' }"
+    @cancel="emit('close')"
+  >
     <template #title>
       <span>分块编辑<span class="muted small"> · {{ doc?.fileName || '' }}</span></span>
     </template>
@@ -63,7 +69,7 @@
         </div>
       </div>
     </a-spin>
-  </a-drawer>
+  </a-modal>
 </template>
 
 <script setup lang="ts">
