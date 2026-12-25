@@ -55,6 +55,10 @@ public class KnowledgeService {
     private static final Logger log = LoggerFactory.getLogger(KnowledgeService.class);
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
+    /** 「疑似卡住」判定阈值（分钟）：处理中超过该时间无阶段进展即提示（T-KB-15） */
+    @org.springframework.beans.factory.annotation.Value("${omnisynth.knowledge.stalled-minutes:20}")
+    private int stalledMinutes;
+
     private final KnowledgeBaseRepository baseRepository;
     private final KnowledgeDocRepository docRepository;
     private final KnowledgeChunkRepository chunkRepository;
@@ -92,6 +96,13 @@ public class KnowledgeService {
     private final ImageExtractor imageExtractor;
     /** 图片留存（T-KB-13）：按内容哈希落盘，画廊与检索缩略图回读 */
     private final KnowledgeImageStore imageStore;
+    /** 收藏与最近访问（T-KB-18） */
+    private final KnowledgeFavoriteRepository favoriteRepository;
+    private final KnowledgeRecentRepository recentRepository;
+    /** 任务视图（T-KB-16）：上传任务面板列表与取消 */
+    private final KnowledgeTaskRepository taskRepository;
+    /** 解析阶段时间线（T-KB-15）：停止解析时收敛进行中阶段 */
+    private final KnowledgeStageLog stageLog;
 
     public KnowledgeService(KnowledgeBaseRepository baseRepository,
                             KnowledgeDocRepository docRepository,
@@ -118,7 +129,11 @@ public class KnowledgeService {
                             KnowledgeChunkEditService chunkEditService,
                             KnowledgeQuotaService quotaService,
                             ImageExtractor imageExtractor,
-                            KnowledgeImageStore imageStore) {
+                            KnowledgeImageStore imageStore,
+                            KnowledgeFavoriteRepository favoriteRepository,
+                            KnowledgeRecentRepository recentRepository,
+                            KnowledgeTaskRepository taskRepository,
+                            KnowledgeStageLog stageLog) {
         this.baseRepository = baseRepository;
         this.docRepository = docRepository;
         this.chunkRepository = chunkRepository;
@@ -145,6 +160,10 @@ public class KnowledgeService {
         this.quotaService = quotaService;
         this.imageExtractor = imageExtractor;
         this.imageStore = imageStore;
+        this.favoriteRepository = favoriteRepository;
+        this.recentRepository = recentRepository;
+        this.taskRepository = taskRepository;
+        this.stageLog = stageLog;
     }
 
     /* ============================================================
@@ -154,22 +173,125 @@ public class KnowledgeService {
     /** 知识库列表：按租户隔离，再按可见性过滤，机密库仅对授权角色展示 */
     @Transactional(readOnly = true)
     public List<KnowledgeDtos.KbView> list() {
+        return list(null, null, null);
+    }
+
+    /**
+     * 知识库列表（T-KB-18）：支持范围筛选、排序与当前用户收藏 / 最近访问标记。
+     *
+     * <p>不传参数时与历史行为一致（全部可见库、按更新时间倒序）。</p>
+     *
+     * @param scope 范围：all（默认）/ mine 我负责的 / favorite 我收藏的 / recent 我最近访问的
+     * @param sort  排序字段：updatedAt（默认）/ createdAt / name；recent 范围默认按访问时间倒序
+     * @param order 排序方向：desc（默认）/ asc
+     */
+    @Transactional(readOnly = true)
+    public List<KnowledgeDtos.KbView> list(String scope, String sort, String order) {
         String actor = ActorContext.get();
-        return baseRepository.findAllByOrderByUpdatedAtDesc().stream()
+        List<KnowledgeBaseEntity> visible = baseRepository.findAllByOrderByUpdatedAtDesc().stream()
                 .filter(kb -> tenantScope.canAccess(kb.getTenantId()))
                 .filter(kb -> canRead(kb, actor))
-                .map(this::toView)
-                .toList();
+                .collect(Collectors.toCollection(ArrayList::new));
+        Map<String, KnowledgeFavoriteEntity> favorites = favoriteRepository.findByUserId(actor).stream()
+                .collect(Collectors.toMap(KnowledgeFavoriteEntity::getKbId, item -> item, (a, b) -> a));
+        Map<String, KnowledgeRecentEntity> recents = recentRepository.findByUserId(actor).stream()
+                .collect(Collectors.toMap(KnowledgeRecentEntity::getKbId, item -> item, (a, b) -> a));
+
+        String sc = scope == null ? "" : scope.trim().toLowerCase(Locale.ROOT);
+        if ("mine".equals(sc)) {
+            visible.removeIf(kb -> !actor.equals(kb.getOwner()));
+        } else if ("favorite".equals(sc)) {
+            visible.removeIf(kb -> !favorites.containsKey(kb.getId()));
+        } else if ("recent".equals(sc)) {
+            visible.removeIf(kb -> !recents.containsKey(kb.getId()));
+        }
+
+        String sortKey = sort == null ? "" : sort.trim().toLowerCase(Locale.ROOT);
+        boolean asc = "asc".equalsIgnoreCase(order == null ? "" : order.trim());
+        Comparator<KnowledgeBaseEntity> comparator;
+        if ("recent".equals(sc) && (sortKey.isEmpty() || "visitedat".equals(sortKey))) {
+            comparator = Comparator.comparing(kb -> {
+                KnowledgeRecentEntity rec = recents.get(kb.getId());
+                return rec == null || rec.getVisitedAt() == null ? LocalDateTime.MIN : rec.getVisitedAt();
+            });
+        } else if ("name".equals(sortKey)) {
+            java.text.Collator collator = java.text.Collator.getInstance(Locale.CHINA);
+            comparator = Comparator.comparing(
+                    kb -> kb.getName() == null ? "" : kb.getName(), collator);
+        } else if ("createdat".equals(sortKey) || "created".equals(sortKey)) {
+            comparator = Comparator.comparing(kb -> kb.getCreatedAt() == null
+                    ? LocalDateTime.MIN : kb.getCreatedAt());
+        } else {
+            comparator = Comparator.comparing(kb -> kb.getUpdatedAt() == null
+                    ? LocalDateTime.MIN : kb.getUpdatedAt());
+        }
+        if (!asc) {
+            comparator = comparator.reversed();
+        }
+        visible.sort(comparator);
+        return visible.stream().map(kb -> {
+            KnowledgeRecentEntity rec = recents.get(kb.getId());
+            return toView(kb, favorites.containsKey(kb.getId()),
+                    rec == null ? null : fmt(rec.getVisitedAt()));
+        }).toList();
     }
 
     /** 知识库详情 */
     @Transactional(readOnly = true)
     public KnowledgeDtos.KbView detail(String id) {
         KnowledgeBaseEntity kb = require(id);
-        if (!canRead(kb, ActorContext.get())) {
+        String actor = ActorContext.get();
+        if (!canRead(kb, actor)) {
             throw new BizException(403, "无权访问该知识库");
         }
-        return toView(kb);
+        boolean favorite = favoriteRepository.findByKbIdAndUserId(id, actor).isPresent();
+        String visitedAt = recentRepository.findByKbIdAndUserId(id, actor)
+                .map(rec -> fmt(rec.getVisitedAt())).orElse(null);
+        return toView(kb, favorite, visitedAt);
+    }
+
+    /** 切换收藏（T-KB-18）：已收藏则取消，未收藏则收藏；仅影响当前用户 */
+    @Transactional
+    public Map<String, Object> toggleFavorite(String id) {
+        KnowledgeBaseEntity kb = require(id);
+        String actor = ActorContext.get();
+        if (!canRead(kb, actor)) {
+            throw new BizException(403, "无权访问该知识库");
+        }
+        KnowledgeFavoriteEntity existing = favoriteRepository.findByKbIdAndUserId(id, actor).orElse(null);
+        boolean favorite;
+        if (existing != null) {
+            favoriteRepository.delete(existing);
+            favorite = false;
+        } else {
+            KnowledgeFavoriteEntity entity = new KnowledgeFavoriteEntity();
+            entity.setId(Ids.next("kfav"));
+            entity.setKbId(id);
+            entity.setUserId(actor);
+            entity.setCreatedAt(LocalDateTime.now());
+            favoriteRepository.save(entity);
+            favorite = true;
+        }
+        return Map.of("kbId", id, "favorite", favorite);
+    }
+
+    /** 记录最近访问（T-KB-18）：打开文档管理 / 详情 / 检索测试时调用，重复访问刷新时间 */
+    @Transactional
+    public void visit(String id) {
+        KnowledgeBaseEntity kb = require(id);
+        String actor = ActorContext.get();
+        if (!canRead(kb, actor)) {
+            throw new BizException(403, "无权访问该知识库");
+        }
+        KnowledgeRecentEntity record = recentRepository.findByKbIdAndUserId(id, actor).orElse(null);
+        if (record == null) {
+            record = new KnowledgeRecentEntity();
+            record.setId(Ids.next("krec"));
+            record.setKbId(id);
+            record.setUserId(actor);
+        }
+        record.setVisitedAt(LocalDateTime.now());
+        recentRepository.save(record);
     }
 
     /** 新建知识库：负责人为当前操作人，部门取自用户档案 */
@@ -304,6 +426,9 @@ public class KnowledgeService {
         governanceService.removeKbGovernance(id);
         docRepository.deleteByKbId(id);
         taskStore.deleteForKb(id);
+        // T-KB-18：收藏与最近访问记录随知识库一并清理
+        favoriteRepository.deleteByKbId(id);
+        recentRepository.deleteByKbId(id);
         baseRepository.delete(kb);
         // 向量集合删除失败只记日志：MySQL 侧已删，残留集合可由迁移任务清理
         try {
@@ -370,12 +495,160 @@ public class KnowledgeService {
         }
         return docRepository.findByKbIdOrderByUploadedAtDesc(kbId).stream()
                 .filter(doc -> !"已完成".equals(doc.getStatus()))
-                .map(doc -> new KnowledgeDtos.ParseJobView(
-                        doc.getId(), doc.getKbId(), doc.getFileName(), doc.getStatus(),
-                        stageOf(doc), doc.getProgress(), doc.getParseCostMs(),
-                        doc.getErrorMessage(), "失败".equals(doc.getStatus()),
-                        fmt(doc.getParsedAt() == null ? doc.getUploadedAt() : doc.getParsedAt())))
+                .map(this::toParseJob)
                 .toList();
+    }
+
+    /**
+     * 单文档解析详情（T-KB-15）：任意状态均返回阶段时间线与派生状态，
+     * 供解析详情弹窗展示「受理 → 解析 → 切分 → 向量化 → 完成」各阶段耗时。
+     */
+    @Transactional(readOnly = true)
+    public KnowledgeDtos.ParseJobView parseJob(String kbId, String docId) {
+        KnowledgeBaseEntity kb = require(kbId);
+        if (!canRead(kb, ActorContext.get())) {
+            throw new BizException(403, "无权访问该知识库");
+        }
+        KnowledgeDocEntity doc = docRepository.findById(docId)
+                .filter(entity -> kbId.equals(entity.getKbId()))
+                .orElseThrow(() -> BizException.notFound("文档不存在：" + docId));
+        return toParseJob(doc);
+    }
+
+    /** 文档 → 解析任务视图：补齐时间线、排队中与「疑似卡住」派生状态（T-KB-15） */
+    private KnowledgeDtos.ParseJobView toParseJob(KnowledgeDocEntity doc) {
+        LocalDateTime last = doc.getLastStageAt() != null ? doc.getLastStageAt()
+                : (doc.getParsedAt() != null ? doc.getParsedAt() : doc.getUploadedAt());
+        boolean stalled = "处理中".equals(doc.getStatus()) && last != null
+                && last.isBefore(LocalDateTime.now().minusMinutes(stalledMinutes));
+        boolean queued = "待处理".equals(doc.getStatus());
+        return new KnowledgeDtos.ParseJobView(
+                doc.getId(), doc.getKbId(), doc.getFileName(), doc.getStatus(),
+                stageOf(doc), doc.getProgress(), doc.getParseCostMs(),
+                doc.getErrorMessage(), "失败".equals(doc.getStatus()),
+                fmt(doc.getParsedAt() == null ? doc.getUploadedAt() : doc.getParsedAt()),
+                stageLog.entriesOf(doc), queued, stalled);
+    }
+
+    /**
+     * 停止解析（T-KB-15）。
+     *
+     * <p>终止未完成的解析任务并置文档为「失败」可重试；不删除既有切片，
+     * 重建索引中途停止时旧切片仍然可检索。处理中的任务由 Worker 在阶段检查点收敛为「已取消」。</p>
+     */
+    @Transactional
+    public KnowledgeDtos.ParseJobView stopParse(String kbId, String docId) {
+        KnowledgeBaseEntity kb = require(kbId);
+        if (!canWrite(kb, ActorContext.get())) {
+            throw new BizException(403, "无权停止该知识库的解析任务");
+        }
+        KnowledgeDocEntity doc = docRepository.findById(docId)
+                .filter(entity -> kbId.equals(entity.getKbId()))
+                .orElseThrow(() -> BizException.notFound("文档不存在：" + docId));
+        if (!"待处理".equals(doc.getStatus()) && !"处理中".equals(doc.getStatus())) {
+            throw BizException.badRequest("当前状态无需停止解析：" + doc.getStatus());
+        }
+        taskStore.cancelForDoc(docId);
+        doc.setStatus("失败");
+        doc.setProgress(100);
+        doc.setErrorMessage("已手动停止解析，可重试");
+        doc.setParsedAt(LocalDateTime.now());
+        docRepository.save(doc);
+        stageLog.stop(docId, "用户手动停止解析");
+        auditService.success("停止解析文档", kb.getName(), "知识库", doc.getFileName());
+        return toParseJob(docRepository.findById(docId).orElse(doc));
+    }
+
+    /**
+     * 上传任务列表（T-KB-16）：支持按知识库过滤；不传时返回当前用户可见库的最近任务（最多 100 条）。
+     *
+     * <p>上传任务面板据此恢复未完成任务，并按 docId 关联文档当前状态展示解析进展。</p>
+     */
+    @Transactional(readOnly = true)
+    public List<KnowledgeDtos.TaskView> listTasks(String kbId) {
+        String actor = ActorContext.get();
+        List<KnowledgeTaskEntity> tasks;
+        if (kbId != null && !kbId.isBlank()) {
+            KnowledgeBaseEntity kb = require(kbId);
+            if (!canRead(kb, actor)) {
+                throw new BizException(403, "无权访问该知识库");
+            }
+            tasks = taskRepository.findByKbIdOrderByCreatedAtDesc(kbId);
+        } else {
+            List<String> kbIds = baseRepository.findAllByOrderByUpdatedAtDesc().stream()
+                    .filter(kb -> tenantScope.canAccess(kb.getTenantId()))
+                    .filter(kb -> canRead(kb, actor))
+                    .map(KnowledgeBaseEntity::getId)
+                    .toList();
+            tasks = kbIds.isEmpty() ? List.of()
+                    : taskRepository.findByKbIdInOrderByCreatedAtDesc(kbIds);
+        }
+        if (tasks.size() > 100) {
+            tasks = tasks.subList(0, 100);
+        }
+        Map<String, String> kbNames = new LinkedHashMap<>();
+        List<String> taskKbIds = tasks.stream().map(KnowledgeTaskEntity::getKbId)
+                .filter(id -> id != null && !id.isBlank()).distinct().toList();
+        if (!taskKbIds.isEmpty()) {
+            for (KnowledgeBaseEntity kb : baseRepository.findAllById(taskKbIds)) {
+                kbNames.put(kb.getId(), kb.getName());
+            }
+        }
+        Map<String, KnowledgeDocEntity> docs = new LinkedHashMap<>();
+        List<String> docIds = tasks.stream().map(KnowledgeTaskEntity::getDocId)
+                .filter(id -> id != null && !id.isBlank()).distinct().toList();
+        if (!docIds.isEmpty()) {
+            for (KnowledgeDocEntity doc : docRepository.findAllById(docIds)) {
+                docs.put(doc.getId(), doc);
+            }
+        }
+        return tasks.stream().map(task -> toTaskView(task,
+                kbNames.getOrDefault(task.getKbId(), "—"),
+                task.getDocId() == null ? null : docs.get(task.getDocId()))).toList();
+    }
+
+    /**
+     * 取消任务（T-KB-16）。
+     *
+     * <p>待执行任务直接置「已取消」并同步把文档置为失败可重试；
+     * 处理中任务只置取消标记，由 Worker 在阶段检查点收敛为「已取消」。</p>
+     */
+    @Transactional
+    public KnowledgeDtos.TaskView cancelTask(String taskId) {
+        KnowledgeTaskEntity task = taskRepository.findById(taskId)
+                .orElseThrow(() -> BizException.notFound("任务不存在：" + taskId));
+        KnowledgeBaseEntity kb = require(task.getKbId());
+        if (!canWrite(kb, ActorContext.get())) {
+            throw new BizException(403, "无权取消该任务");
+        }
+        boolean changed = taskStore.requestCancel(taskId);
+        KnowledgeTaskEntity latest = taskRepository.findById(taskId).orElse(task);
+        KnowledgeDocEntity doc = latest.getDocId() == null ? null
+                : docRepository.findById(latest.getDocId()).orElse(null);
+        if (changed && KnowledgeTaskStore.STATUS_CANCELLED.equals(latest.getStatus())
+                && doc != null && ("待处理".equals(doc.getStatus()) || "处理中".equals(doc.getStatus()))) {
+            doc.setStatus("失败");
+            doc.setProgress(100);
+            doc.setErrorMessage("解析任务已取消，可重试");
+            doc.setParsedAt(LocalDateTime.now());
+            docRepository.save(doc);
+            stageLog.stop(doc.getId(), "用户取消任务");
+            doc = docRepository.findById(doc.getId()).orElse(doc);
+        }
+        return toTaskView(latest, kb.getName(), doc);
+    }
+
+    /** 任务实体 → 任务视图（T-KB-16）：补齐知识库名、文档名与文档当前状态 */
+    private KnowledgeDtos.TaskView toTaskView(KnowledgeTaskEntity task, String kbName,
+                                              KnowledgeDocEntity doc) {
+        return new KnowledgeDtos.TaskView(
+                task.getId(), task.getKbId(), kbName, task.getDocId(),
+                doc == null ? "（文档已删除）" : doc.getFileName(),
+                task.getType(), task.getStatus(), task.getAttempts(), task.getMaxAttempts(),
+                fmt(task.getNextRunAt()), task.getLastError(),
+                Boolean.TRUE.equals(task.getCancelRequested()), fmt(task.getCancelledAt()),
+                fmt(task.getCreatedAt()), fmt(task.getUpdatedAt()),
+                doc == null ? null : doc.getStatus(), doc == null ? 0 : doc.getProgress());
     }
 
     /**
@@ -399,13 +672,15 @@ public class KnowledgeService {
                 : raw.getBytes(StandardCharsets.UTF_8);
         // T-KB-08：上传前校验存储/文档数量配额，超限直接拒绝
         quotaService.checkUpload(kb, binary.length);
+        long parseStart = System.currentTimeMillis();
         KnowledgeDtos.ParsedContent parsed = parserRegistry.parse(fileName, fileType, binary);
+        long parseCostMs = System.currentTimeMillis() - parseStart;
         // T-KB-13：抽取文档图片（PDF / DOCX / PPTX / 直接上传图片），失败不影响文本入库
         List<ImageExtractor.ExtractedImage> images =
                 imageExtractor.extract(fileName, fileType, binary);
         return ingestParsed(kb, fileName, fileType, binary.length, parsed, "upload",
                 fileName, null, request.chunkStrategy(), request.chunkSize(), request.chunkOverlap(),
-                images);
+                images, parseCostMs);
     }
 
     /**
@@ -432,8 +707,10 @@ public class KnowledgeService {
         }
         // T-KB-08：解析前先校验配额，超限直接拒绝，避免白做解析与落盘
         quotaService.checkUpload(kb, request.content().length);
+        long parseStart = System.currentTimeMillis();
         KnowledgeDtos.ParsedContent parsed =
                 parserRegistry.parse(fileName, fileType, request.content());
+        long parseCostMs = System.currentTimeMillis() - parseStart;
         // T-KB-04：留存原始文件，使上传类文档失败后可重试
         String contentHash = fileStore.hashOf(request.content());
         String sourcePath = fileStore.save(kbId, fileName, request.content(), contentHash);
@@ -442,7 +719,7 @@ public class KnowledgeService {
                 imageExtractor.extract(fileName, fileType, request.content());
         KnowledgeDtos.DocView view = ingestParsed(kb, fileName, fileType, request.content().length, parsed,
                 "upload", fileName, null, request.chunkStrategy(), request.chunkSize(),
-                request.chunkOverlap(), images);
+                request.chunkOverlap(), images, parseCostMs);
         if (sourcePath != null) {
             docRepository.findById(view.id()).ifPresent(doc -> {
                 doc.setSourcePath(sourcePath);
@@ -465,13 +742,15 @@ public class KnowledgeService {
         if (!canWrite(kb, ActorContext.get())) {
             throw new BizException(403, "无权向该知识库上传文档");
         }
+        long parseStart = System.currentTimeMillis();
         KnowledgeDtos.ParsedContent parsed =
                 urlFetcher.fetch(request.url(), request.title(), request.maxChars());
+        long parseCostMs = System.currentTimeMillis() - parseStart;
         String title = defaultIfBlank(parsed.title(),
                 defaultIfBlank(request.title(), request.url()));
         String fileName = truncateName(title) + ".html";
         return ingestParsed(kb, fileName, "html", parsed.text().length(), parsed, "url",
-                request.url(), null, request.chunkStrategy(), null, null);
+                request.url(), null, request.chunkStrategy(), null, null, parseCostMs);
     }
 
     /**
@@ -488,14 +767,16 @@ public class KnowledgeService {
             throw new BizException(403, "无权向该知识库上传文档");
         }
         SourceAdapter adapter = sourceRegistry.require("workspace");
+        long parseStart = System.currentTimeMillis();
         KnowledgeDtos.ParsedContent parsed = adapter.fetch(request.path(),
                 Map.of("path", request.path()));
+        long parseCostMs = System.currentTimeMillis() - parseStart;
         String fileName = parsed.title() == null || parsed.title().isBlank()
                 ? fileNameOf(request.path()) : nameWithExt(parsed.title(), extOf(request.path()));
         String fileType = parserRegistry.fileTypeOf(fileName, null);
         return ingestParsed(kb, fileName, fileType, parsed.text().length(), parsed, "workspace",
                 request.path(), "workspace", request.chunkStrategy(),
-                request.chunkSize(), request.chunkOverlap());
+                request.chunkSize(), request.chunkOverlap(), parseCostMs);
     }
 
     /**
@@ -671,13 +952,15 @@ public class KnowledgeService {
         if (itemId == null || itemId.isBlank()) {
             throw BizException.badRequest("请指定要接入的数据源条目");
         }
+        long parseStart = System.currentTimeMillis();
         KnowledgeDtos.ParsedContent parsed = adapter.fetch(itemId, params);
+        long parseCostMs = System.currentTimeMillis() - parseStart;
         String title = defaultIfBlank(parsed.title(),
                 defaultIfBlank(params.get("title"), fileNameOf(itemId)));
         String fileName = nameWithExt(title, defaultIfBlank(params.get("ext"), extOf(itemId)));
         return ingestParsed(kb, fileName, parserRegistry.fileTypeOf(fileName, null),
                 parsed.text().length(), parsed, "datasource", itemId,
-                request.sourceCode(), request.chunkStrategy(), null, null);
+                request.sourceCode(), request.chunkStrategy(), null, null, parseCostMs);
     }
 
     /**
@@ -689,9 +972,10 @@ public class KnowledgeService {
     private KnowledgeDtos.DocView ingestParsed(KnowledgeBaseEntity kb, String fileName, String fileType,
                                               long sizeBytes, KnowledgeDtos.ParsedContent parsed,
                                               String sourceType, String sourceUri, String sourceCode,
-                                              String strategy, Integer chunkSize, Integer chunkOverlap) {
+                                              String strategy, Integer chunkSize, Integer chunkOverlap,
+                                              long parseCostMs) {
         return ingestParsed(kb, fileName, fileType, sizeBytes, parsed, sourceType, sourceUri,
-                sourceCode, strategy, chunkSize, chunkOverlap, List.of());
+                sourceCode, strategy, chunkSize, chunkOverlap, List.of(), parseCostMs);
     }
 
     /**
@@ -704,7 +988,8 @@ public class KnowledgeService {
                                               long sizeBytes, KnowledgeDtos.ParsedContent parsed,
                                               String sourceType, String sourceUri, String sourceCode,
                                               String strategy, Integer chunkSize, Integer chunkOverlap,
-                                              List<ImageExtractor.ExtractedImage> images) {
+                                              List<ImageExtractor.ExtractedImage> images,
+                                              long parseCostMs) {
         boolean hasImages = images != null && !images.isEmpty();
         if (!hasImages && (parsed == null || parsed.text() == null || parsed.text().isBlank())) {
             throw new BizException(422, "未能解析出有效正文，请确认文件不是空白或加密文档");
@@ -740,6 +1025,12 @@ public class KnowledgeService {
         doc.setImagesJson(imagesJsonOf(kb.getId(), images));
         doc.setUploadedAt(LocalDateTime.now());
         docRepository.save(doc);
+        // T-KB-15：记录受理与解析阶段，后续切分 / 向量化 / 完成由 Worker 打点
+        stageLog.reset(doc.getId(), List.of());
+        stageLog.append(doc.getId(), KnowledgeStageLog.STAGE_ACCEPT, 0, "文档已受理");
+        stageLog.append(doc.getId(), KnowledgeStageLog.STAGE_PARSE, parseCostMs,
+                "解析完成，正文 " + content.length() + " 字"
+                        + (hasImages ? "，抽图 " + images.size() + " 张" : ""));
 
         // 文档数即时 +1，切片数由后台任务完成后重算回写
         kb.setDocs(kb.getDocs() + 1);
@@ -881,6 +1172,11 @@ public class KnowledgeService {
         doc.setVersionNo(doc.getVersionNo() + 1);
         doc.setUploadedAt(LocalDateTime.now());
         docRepository.save(doc);
+        // T-KB-15：重试开启新时间线
+        stageLog.reset(doc.getId(), List.of());
+        stageLog.append(doc.getId(), KnowledgeStageLog.STAGE_ACCEPT, 0, "重试任务受理");
+        stageLog.append(doc.getId(), KnowledgeStageLog.STAGE_PARSE, 0,
+                "重新取数解析完成，正文 " + content.length() + " 字");
         scheduleIngest(doc.getId(), kbId, content, parsed.pageSpans());
         auditService.success("重试解析文档", kb.getName(), "知识库", doc.getFileName());
         return toDocView(doc);
@@ -916,6 +1212,217 @@ public class KnowledgeService {
         String fileType = doc.getFileType() == null
                 ? parserRegistry.fileTypeOf(doc.getFileName(), null) : doc.getFileType();
         return parserRegistry.parse(doc.getFileName(), fileType, content);
+    }
+
+    /**
+     * 批量重新解析（第四批追加）。
+     *
+     * <p>逐条独立处理：正在解析中的文档跳过；能从原始来源重新取数的按原始来源重解析
+     * （上传类回读留存文件并刷新表格 / 图片清单）；来源不可回溯的退化为「按现有切片重建索引」；
+     * 两者都没有则记为失败并提示重新上传。单条失败不影响其余文档。</p>
+     */
+    @Transactional
+    public KnowledgeDtos.BatchReparseResponse batchReparse(String kbId,
+                                                          KnowledgeDtos.BatchReparseRequest request) {
+        KnowledgeBaseEntity kb = require(kbId);
+        if (!canWrite(kb, ActorContext.get())) {
+            throw new BizException(403, "无权操作该知识库的文档");
+        }
+        List<KnowledgeDocEntity> docs = selectDocs(kbId, request == null ? null : request.docIds());
+        if (docs.isEmpty()) {
+            return new KnowledgeDtos.BatchReparseResponse(0, 0, 0, 0, List.of());
+        }
+        List<KnowledgeDtos.BatchReparseItem> items = new ArrayList<>();
+        int queued = 0;
+        int skipped = 0;
+        int failed = 0;
+        for (KnowledgeDocEntity doc : docs) {
+            String fileName = doc.getFileName();
+            if ("待处理".equals(doc.getStatus()) || "处理中".equals(doc.getStatus())) {
+                items.add(new KnowledgeDtos.BatchReparseItem(doc.getId(), fileName,
+                        "skipped", "文档正在解析中，已跳过"));
+                skipped++;
+                continue;
+            }
+            try {
+                KnowledgeDtos.ParsedContent parsed = null;
+                try {
+                    parsed = refetch(doc);
+                } catch (Exception e) {
+                    log.info("批量重新解析：原始来源不可回溯，退化重建索引 doc={} 原因={}",
+                            doc.getId(), e.getMessage());
+                }
+                String content = parsed == null || parsed.text() == null
+                        ? "" : textProcessor.normalize(parsed.text());
+                boolean fromSource = !content.isBlank();
+                if (fromSource) {
+                    // 上传类同步刷新表格 / 抽图清单，使批量重解析与首次上传口径一致
+                    doc.setTablesJson(tablesJsonOf(parsed.tables()));
+                    String sourceType = defaultIfBlank(doc.getSourceType(), "upload");
+                    if ("upload".equalsIgnoreCase(sourceType)) {
+                        byte[] binary = fileStore.read(doc.getSourcePath());
+                        if (binary != null && binary.length > 0) {
+                            String fileType = doc.getFileType() == null
+                                    ? parserRegistry.fileTypeOf(doc.getFileName(), null) : doc.getFileType();
+                            List<ImageExtractor.ExtractedImage> images =
+                                    imageExtractor.extract(doc.getFileName(), fileType, binary);
+                            doc.setImagesJson(imagesJsonOf(kbId, images));
+                        }
+                    }
+                } else {
+                    // 原始来源不可回溯：用现有切片正文兜底重建
+                    content = chunkRepository.findByDocIdOrderBySeqAsc(doc.getId()).stream()
+                            .map(chunk -> chunk.getContent() == null ? "" : chunk.getContent())
+                            .collect(Collectors.joining("\n"));
+                    if (content.isBlank()) {
+                        items.add(new KnowledgeDtos.BatchReparseItem(doc.getId(), fileName,
+                                "failed", "原始文件不可回溯且没有存量切片，请重新上传"));
+                        failed++;
+                        continue;
+                    }
+                }
+                doc.setStatus("待处理");
+                doc.setProgress(0);
+                doc.setErrorMessage(null);
+                if (fromSource) {
+                    // 重建索引分支由 Worker 的 prepareReindex 递增版本号，避免重复 +2
+                    doc.setVersionNo(doc.getVersionNo() + 1);
+                }
+                doc.setUploadedAt(LocalDateTime.now());
+                docRepository.save(doc);
+                stageLog.reset(doc.getId(), List.of());
+                stageLog.append(doc.getId(), KnowledgeStageLog.STAGE_ACCEPT, 0, "批量重新解析任务受理");
+                if (fromSource) {
+                    stageLog.append(doc.getId(), KnowledgeStageLog.STAGE_PARSE, 0,
+                            "重新解析完成，正文 " + content.length() + " 字");
+                    taskStore.submit(doc.getId(), kbId, "ingest", content, parsed.pageSpans());
+                } else {
+                    taskStore.submit(doc.getId(), kbId, "reindex", content, List.of());
+                }
+                queued++;
+                items.add(new KnowledgeDtos.BatchReparseItem(doc.getId(), fileName, "queued",
+                        fromSource ? "已按原始来源重新提交解析" : "原始来源不可回溯，已按现有切片提交重建索引"));
+            } catch (Exception e) {
+                log.warn("批量重新解析失败：kb={} doc={} 原因={}", kbId, doc.getId(), e.getMessage());
+                items.add(new KnowledgeDtos.BatchReparseItem(doc.getId(), fileName, "failed",
+                        e.getMessage() == null ? "重新解析提交失败" : e.getMessage()));
+                failed++;
+            }
+        }
+        auditService.success("批量重新解析", kb.getName(), "知识库",
+                "提交 " + queued + " 篇 · 跳过 " + skipped + " 篇 · 失败 " + failed + " 篇");
+        return new KnowledgeDtos.BatchReparseResponse(docs.size(), queued, skipped, failed, items);
+    }
+
+    /**
+     * 批量下载原始文件（第四批追加）。
+     *
+     * <p>打包规则：优先打包上传时留存的原始文件（{@code KnowledgeFileStore}）；
+     * 网页 / 工作空间 / 数据源或历史文档没有留存原文件时，按切片还原为 {@code .txt} 文本；
+     * 两者都没有的文档在清单中标注跳过。压缩包根目录附带 {@code _manifest.txt} 说明每个条目的来源。</p>
+     */
+    @Transactional(readOnly = true)
+    public DocZip batchDownloadZip(String kbId, KnowledgeDtos.DocBatchRequest request) {
+        KnowledgeBaseEntity kb = require(kbId);
+        if (!canRead(kb, ActorContext.get())) {
+            throw new BizException(403, "无权访问该知识库");
+        }
+        List<KnowledgeDocEntity> docs = selectDocs(kbId, request == null ? null : request.docIds());
+        if (docs.isEmpty()) {
+            throw BizException.badRequest("没有可下载的文档");
+        }
+        try (java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+             java.util.zip.ZipOutputStream zos =
+                     new java.util.zip.ZipOutputStream(bos, StandardCharsets.UTF_8)) {
+            Set<String> usedNames = new java.util.HashSet<>();
+            StringBuilder manifest = new StringBuilder();
+            manifest.append("知识库：").append(kb.getName()).append('\n')
+                    .append("导出时间：").append(LocalDateTime.now().format(
+                            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))).append('\n')
+                    .append("文档数：").append(docs.size()).append("\n\n");
+            int index = 1;
+            for (KnowledgeDocEntity doc : docs) {
+                String no = String.format("%03d", index++);
+                String originalName = doc.getFileName() == null || doc.getFileName().isBlank()
+                        ? "doc-" + doc.getId() : doc.getFileName();
+                byte[] original = fileStore.read(doc.getSourcePath());
+                if (original != null && original.length > 0) {
+                    String entryName = uniqueEntryName(usedNames, no + "_" + safeFileName(originalName));
+                    putZipEntry(zos, entryName, original);
+                    manifest.append(no).append(" ").append(originalName)
+                            .append(" -> ").append(entryName).append("（原始文件）\n");
+                } else {
+                    String text = renderDocumentText(kb, doc);
+                    if (!text.isBlank()) {
+                        String base = safeFileName(originalName);
+                        int dot = base.lastIndexOf('.');
+                        if (dot > 0) {
+                            base = base.substring(0, dot);
+                        }
+                        String entryName = uniqueEntryName(usedNames, no + "_" + base + ".txt");
+                        putZipEntry(zos, entryName, text.getBytes(StandardCharsets.UTF_8));
+                        manifest.append(no).append(" ").append(originalName)
+                                .append(" -> ").append(entryName).append("（无原始文件，按切片还原文本）\n");
+                    } else {
+                        manifest.append(no).append(" ").append(originalName)
+                                .append("（无原始文件且无切片内容，已跳过）\n");
+                    }
+                }
+            }
+            putZipEntry(zos, "_manifest.txt", manifest.toString().getBytes(StandardCharsets.UTF_8));
+            zos.finish();
+            String zipName = safeFileName(defaultIfBlank(kb.getName(), "knowledge-base")) + "-文档导出.zip";
+            return new DocZip(zipName, bos.toByteArray(), docs.size());
+        } catch (java.io.IOException e) {
+            throw new BizException(500, "打包下载失败：" + e.getMessage());
+        }
+    }
+
+    /** 批量下载压缩包载体 */
+    public record DocZip(String fileName, byte[] bytes, int count) {
+    }
+
+    /** 按 docIds 选择文档；为空表示整库，非法 / 不属于该库的 ID 忽略 */
+    private List<KnowledgeDocEntity> selectDocs(String kbId, List<String> docIds) {
+        if (docIds == null || docIds.isEmpty()) {
+            return docRepository.findByKbIdOrderByUploadedAtDesc(kbId);
+        }
+        List<KnowledgeDocEntity> result = new ArrayList<>();
+        for (String docId : docIds) {
+            if (docId == null || docId.isBlank()) {
+                continue;
+            }
+            docRepository.findById(docId)
+                    .filter(doc -> kbId.equals(doc.getKbId()))
+                    .ifPresent(result::add);
+        }
+        return result;
+    }
+
+    /** 压缩包条目名清洗：去掉路径分隔符与非法字符 */
+    private static String safeFileName(String name) {
+        String value = name == null ? "" : name.replaceAll("[\\\\/:*?\"<>|\\r\\n]", "_").trim();
+        return value.isEmpty() ? "unnamed" : value;
+    }
+
+    private static String uniqueEntryName(Set<String> used, String name) {
+        String candidate = name;
+        int seq = 1;
+        while (!used.add(candidate)) {
+            int dot = name.lastIndexOf('.');
+            candidate = dot > 0
+                    ? name.substring(0, dot) + "(" + seq + ")" + name.substring(dot)
+                    : name + "(" + seq + ")";
+            seq++;
+        }
+        return candidate;
+    }
+
+    private static void putZipEntry(java.util.zip.ZipOutputStream zos, String name, byte[] bytes)
+            throws java.io.IOException {
+        zos.putNextEntry(new java.util.zip.ZipEntry(name));
+        zos.write(bytes);
+        zos.closeEntry();
     }
 
     /**
@@ -1599,9 +2106,11 @@ public class KnowledgeService {
     public KnowledgeDtos.DocView seedDocument(String kbId, String fileName, String fileType, String content) {
         KnowledgeBaseEntity kb = require(kbId);
         byte[] bytes = content == null ? new byte[0] : content.getBytes(StandardCharsets.UTF_8);
+        long parseStart = System.currentTimeMillis();
         KnowledgeDtos.ParsedContent parsed = parserRegistry.parse(fileName, fileType, bytes);
+        long parseCostMs = System.currentTimeMillis() - parseStart;
         return ingestParsed(kb, fileName, parserRegistry.fileTypeOf(fileName, fileType),
-                bytes.length, parsed, "seed", fileName, null, null, null, null);
+                bytes.length, parsed, "seed", fileName, null, null, null, null, parseCostMs);
     }
 
     /**
@@ -1735,19 +2244,82 @@ public class KnowledgeService {
      */
     @Transactional(readOnly = true)
     public List<KnowledgeDtos.ImageItem> listImages(String kbId, String keyword) {
+        return listImages(kbId, keyword, null);
+    }
+
+    /**
+     * 图片列表（T-KB-17）：支持关键词（描述 / OCR / 文档名）与来源文档过滤。
+     *
+     * <p>保留无分页列表形态以兼容既有调用；画廊分页与来源文档聚合走 {@link #listImagesPage}。</p>
+     */
+    @Transactional(readOnly = true)
+    public List<KnowledgeDtos.ImageItem> listImages(String kbId, String keyword, String docId) {
         KnowledgeBaseEntity kb = require(kbId);
         if (!canRead(kb, ActorContext.get())) {
             throw new BizException(403, "无权访问该知识库");
         }
         String q = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
+        String doc = docId == null ? "" : docId.trim();
         return chunkRepository.findByKbIdAndChunkTypeOrderByDocIdAscSeqAsc(kbId, "image").stream()
+                .filter(chunk -> doc.isEmpty() || doc.equals(chunk.getDocId()))
                 .filter(chunk -> q.isEmpty() || contains(chunk.getImageDesc(), q)
                         || contains(chunk.getOcrText(), q) || contains(chunk.getDocName(), q))
-                .map(chunk -> new KnowledgeDtos.ImageItem(
-                        chunk.getId(), chunk.getDocId(), chunk.getDocName(), chunk.getSeq(),
-                        chunk.getPageFrom(), chunk.getImageDesc(), chunk.getOcrText(),
-                        chunk.getMediaUrl(), chunk.getMediaType()))
+                .map(this::toImageItem)
                 .toList();
+    }
+
+    /**
+     * 图片画廊分页（T-KB-17）：返回 items + total + 来源文档聚合。
+     *
+     * <p>来源文档聚合基于关键词过滤后的结果计算，便于在搜索条件内继续按文档收窄；
+     * 分页在内存完成（单库图片数量受入库上限约束）。</p>
+     */
+    @Transactional(readOnly = true)
+    public KnowledgeDtos.ImagePageView listImagesPage(String kbId, String keyword,
+                                                      List<String> docIds, int page, int size) {
+        KnowledgeBaseEntity kb = require(kbId);
+        if (!canRead(kb, ActorContext.get())) {
+            throw new BizException(403, "无权访问该知识库");
+        }
+        String q = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
+        List<KnowledgeChunkEntity> matched = chunkRepository
+                .findByKbIdAndChunkTypeOrderByDocIdAscSeqAsc(kbId, "image").stream()
+                .filter(chunk -> q.isEmpty() || contains(chunk.getImageDesc(), q)
+                        || contains(chunk.getOcrText(), q) || contains(chunk.getDocName(), q))
+                .toList();
+        // 来源文档聚合：docId → 文档名 + 数量（按文档名排序）
+        Map<String, long[]> counts = new LinkedHashMap<>();
+        Map<String, String> names = new LinkedHashMap<>();
+        for (KnowledgeChunkEntity chunk : matched) {
+            String docId = chunk.getDocId();
+            names.putIfAbsent(docId, chunk.getDocName() == null ? "—" : chunk.getDocName());
+            counts.computeIfAbsent(docId, key -> new long[1])[0]++;
+        }
+        List<KnowledgeDtos.ImageDocFacet> facets = counts.entrySet().stream()
+                .map(entry -> new KnowledgeDtos.ImageDocFacet(entry.getKey(),
+                        names.get(entry.getKey()), entry.getValue()[0]))
+                .sorted(Comparator.comparing(KnowledgeDtos.ImageDocFacet::docName,
+                        Comparator.nullsLast(String::compareTo)))
+                .toList();
+        Set<String> selectedDocs = docIds == null ? Set.of()
+                : docIds.stream().filter(id -> id != null && !id.isBlank())
+                .collect(Collectors.toSet());
+        List<KnowledgeChunkEntity> filtered = selectedDocs.isEmpty() ? matched
+                : matched.stream().filter(chunk -> selectedDocs.contains(chunk.getDocId())).toList();
+        int p = Math.max(1, page);
+        int s = size <= 0 ? 12 : Math.min(100, size);
+        int from = Math.min((p - 1) * s, filtered.size());
+        int to = Math.min(from + s, filtered.size());
+        List<KnowledgeDtos.ImageItem> items = filtered.subList(from, to).stream()
+                .map(this::toImageItem).toList();
+        return new KnowledgeDtos.ImagePageView(items, filtered.size(), p, s, facets);
+    }
+
+    private KnowledgeDtos.ImageItem toImageItem(KnowledgeChunkEntity chunk) {
+        return new KnowledgeDtos.ImageItem(
+                chunk.getId(), chunk.getDocId(), chunk.getDocName(), chunk.getSeq(),
+                chunk.getPageFrom(), chunk.getImageDesc(), chunk.getOcrText(),
+                chunk.getMediaUrl(), chunk.getMediaType(), chunk.getVersionNo());
     }
 
     /** 图片二进制（画廊与检索缩略图共用）：校验读权限与切片归属后再回读磁盘 */
@@ -1780,6 +2352,10 @@ public class KnowledgeService {
     }
 
     private KnowledgeDtos.KbView toView(KnowledgeBaseEntity kb) {
+        return toView(kb, false, null);
+    }
+
+    private KnowledgeDtos.KbView toView(KnowledgeBaseEntity kb, boolean favorite, String visitedAt) {
         return new KnowledgeDtos.KbView(
                 kb.getId(), kb.getName(), kb.getDescription(), kb.getOwner(), kb.getDepartment(),
                 kb.getVisibility(), kb.getRetrieval(), kb.getEmbeddingModel(),
@@ -1790,7 +2366,9 @@ public class KnowledgeService {
                 kb.getVectorBackend(), kb.getVectorCollection(), kb.getSecretLevel(),
                 kb.getAllowedDepartments(), kb.getAllowedRoles(),
                 kb.getRetrieveCount(), kb.getHitCount(), fmt(kb.getLastRetrievedAt()),
-                kb.isParentChild());
+                kb.isParentChild(),
+                // T-KB-18：当前用户收藏与最近访问时间
+                favorite, visitedAt);
     }
 
     private KnowledgeDtos.DocView toDocView(KnowledgeDocEntity doc) {

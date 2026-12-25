@@ -58,6 +58,8 @@ public class KnowledgeIngestWorker {
     private final ImageUnderstandingService imageUnderstanding;
     /** 图片留存（T-KB-13）：按抽图清单回读图片二进制 */
     private final KnowledgeImageStore imageStore;
+    /** 解析阶段时间线（T-KB-15）：切分 / 向量化 / 完成打点 */
+    private final KnowledgeStageLog stageLog;
 
     public KnowledgeIngestWorker(KnowledgeDocRepository docRepository,
                                  KnowledgeChunkRepository chunkRepository,
@@ -71,7 +73,8 @@ public class KnowledgeIngestWorker {
                                  KnowledgeTaskStore taskStore,
                                  KnowledgeChunkVersionRepository versionRepository,
                                  ImageUnderstandingService imageUnderstanding,
-                                 KnowledgeImageStore imageStore) {
+                                 KnowledgeImageStore imageStore,
+                                 KnowledgeStageLog stageLog) {
         this.docRepository = docRepository;
         this.chunkRepository = chunkRepository;
         this.baseRepository = baseRepository;
@@ -85,6 +88,7 @@ public class KnowledgeIngestWorker {
         this.versionRepository = versionRepository;
         this.imageUnderstanding = imageUnderstanding;
         this.imageStore = imageStore;
+        this.stageLog = stageLog;
     }
 
     /**
@@ -103,19 +107,41 @@ public class KnowledgeIngestWorker {
         String docId = task.getDocId();
         long start = System.currentTimeMillis();
         try {
-            KnowledgeTaskStore.TaskPayload payload = taskStore.payloadOf(task);
-            if ("reindex".equals(task.getType())) {
-                prepareReindex(docId);
+            // T-KB-16：认领后先检查取消标记，已取消则直接收敛
+            if (taskStore.isCancelRequested(taskId)) {
+                taskStore.markCancelled(taskId);
+                transactionTemplate.executeWithoutResult(status ->
+                        markCancelledDoc(docId, "解析任务已取消，可重试"));
+                return;
             }
-            runIngest(docId, task.getKbId(), payload.content(), payload.pageSpans());
+            KnowledgeTaskStore.TaskPayload payload = taskStore.payloadOf(task);
+            boolean reindex = "reindex".equals(task.getType());
+            if (reindex) {
+                prepareReindex(docId, taskId);
+            }
+            runIngest(docId, task.getKbId(), taskId, payload.content(), payload.pageSpans(), reindex);
             taskStore.complete(taskId);
             log.info("知识库任务完成：task={} doc={} 类型={} 尝试={} 耗时={}ms",
                     taskId, docId, task.getType(), task.getAttempts(), System.currentTimeMillis() - start);
+        } catch (TaskCancelledException cancelled) {
+            // T-KB-16：用户取消 / 停止解析，任务收敛为已取消，不再重试
+            taskStore.markCancelled(taskId);
+            transactionTemplate.executeWithoutResult(status ->
+                    markCancelledDoc(docId, "解析任务已取消，可重试"));
+            log.info("知识库任务已取消：task={} doc={} 尝试={}", taskId, docId, task.getAttempts());
         } catch (Exception e) {
             log.warn("知识库任务执行失败：task={} doc={} 第 {} 次尝试 原因={}",
                     taskId, docId, task.getAttempts(), e.getMessage());
+            // T-KB-15：失败阶段打点（若已被取消则不覆盖取消态）
+            if (!taskStore.isCancelRequested(taskId)) {
+                stageLog.fail(docId, e.getMessage());
+            }
             boolean willRetry = taskStore.rescheduleOrFail(taskId, e.getMessage());
-            if (willRetry) {
+            if (taskStore.isCancelRequested(taskId)) {
+                // 失败与取消同时发生：以取消为准，文档置失败可重试
+                transactionTemplate.executeWithoutResult(status ->
+                        markCancelledDoc(docId, "解析任务已取消，可重试"));
+            } else if (willRetry) {
                 transactionTemplate.executeWithoutResult(status -> markQueuedForRetry(docId));
             } else {
                 transactionTemplate.executeWithoutResult(status -> markFailed(docId, e.getMessage()));
@@ -123,16 +149,13 @@ public class KnowledgeIngestWorker {
         }
     }
 
-    /** 重建索引前置（T-M17-14）：先删旧切片并重置文档状态，再走同一条入库管线 */
-    private void prepareReindex(String docId) {
+    /**
+     * 重建索引前置（T-M17-14）：重置文档状态并开启新时间线，再走同一条入库管线。
+     *
+     * <p>T-KB-15：旧切片的删除推迟到落库事务内执行，解析中途停止不会破坏旧切片。</p>
+     */
+    private void prepareReindex(String docId, String taskId) {
         transactionTemplate.executeWithoutResult(status -> {
-            // 先删旧切片：避免重建后出现重复切片；T-KB-07：版本历史随旧切片一并清理
-            List<String> oldChunkIds = chunkRepository.findByDocIdOrderBySeqAsc(docId).stream()
-                    .map(KnowledgeChunkEntity::getId).toList();
-            if (!oldChunkIds.isEmpty()) {
-                versionRepository.deleteByChunkIdIn(oldChunkIds);
-            }
-            chunkRepository.deleteByDocId(docId);
             docRepository.findById(docId).ifPresent(doc -> {
                 doc.setStatus("待处理");
                 doc.setProgress(0);
@@ -141,6 +164,16 @@ public class KnowledgeIngestWorker {
                 docRepository.save(doc);
             });
         });
+        // 新时间线：受理 → 切分 → 向量化 → 完成
+        stageLog.reset(docId, List.of());
+        stageLog.append(docId, KnowledgeStageLog.STAGE_ACCEPT, 0, "重建索引任务受理");
+    }
+
+    /** 取消检查点（T-KB-16）：任务已请求取消时抛出取消异常，由执行入口统一收敛 */
+    private void checkCancelled(String taskId) {
+        if (taskId != null && taskStore.isCancelRequested(taskId)) {
+            throw new TaskCancelledException("解析任务已取消");
+        }
     }
 
     /**
@@ -149,10 +182,11 @@ public class KnowledgeIngestWorker {
      * <p>异常直接向上抛出，由 {@link #executeTask} 统一按任务策略重试或置失败，
      * 避免两处各自处理状态造成口径不一致。</p>
      */
-    private void runIngest(String docId, String kbId, String content,
-                           List<KnowledgeDtos.PageSpan> pageSpans) {
+    private void runIngest(String docId, String kbId, String taskId, String content,
+                           List<KnowledgeDtos.PageSpan> pageSpans, boolean replaceExisting) {
         long start = System.currentTimeMillis();
         markProcessing(docId);
+        checkCancelled(taskId);
         KnowledgeDocEntity doc = docRepository.findById(docId).orElse(null);
         if (doc == null) {
             log.warn("知识文档已不存在，跳过入库：doc={}", docId);
@@ -168,6 +202,9 @@ public class KnowledgeIngestWorker {
                 : (kb != null && kb.getChunkOverlap() != null ? kb.getChunkOverlap()
                 : textProcessor.defaultChunkOverlap());
 
+        // ---- 阶段：切分（T-KB-15 时间线打点）----
+        stageLog.start(docId, KnowledgeStageLog.STAGE_SPLIT);
+        long splitStart = System.currentTimeMillis();
         List<KnowledgeDtos.PageSpan> spans = pageSpans == null || pageSpans.isEmpty()
                 ? List.of() : pageSpans;
         KnowledgeDtos.ParsedContent parsed = new KnowledgeDtos.ParsedContent(
@@ -181,15 +218,24 @@ public class KnowledgeIngestWorker {
         if (items.isEmpty() && imagePlans.isEmpty()) {
             throw new IllegalStateException("未能切分出有效切片，文档可能为空或全部为空白字符");
         }
+        stageLog.finish(docId, KnowledgeStageLog.STAGE_SPLIT, System.currentTimeMillis() - splitStart,
+                "文本切片 " + items.size() + " 条，图片切片 " + imagePlans.size() + " 条");
+        checkCancelled(taskId);
 
-        // 向量化在事务外完成（可能走远程 embedding 接口）：文本切片在前，图片切片在后
+        // ---- 阶段：向量化（事务外，可能走远程 embedding 接口）----
+        stageLog.start(docId, KnowledgeStageLog.STAGE_EMBED);
+        long embedStart = System.currentTimeMillis();
         List<String> texts = new ArrayList<>(items.size() + imagePlans.size());
         items.forEach(item -> texts.add(item.content()));
         imagePlans.forEach(plan -> texts.add(plan.content()));
         List<double[]> vectors = embeddingClient.embedAll(texts);
+        stageLog.finish(docId, KnowledgeStageLog.STAGE_EMBED, System.currentTimeMillis() - embedStart,
+                "生成向量 " + vectors.size() + " 条");
+        checkCancelled(taskId);
 
         List<KnowledgeChunkEntity> saved = transactionTemplate.execute(status ->
-                persist(docId, kbId, doc, kb, items, imagePlans, vectors, strategy, size, overlap));
+                persist(docId, kbId, kb, items, imagePlans, vectors, strategy, size, overlap,
+                        replaceExisting, taskId));
         // MySQL 提交后再写向量库：失败只标记待补偿，主数据不回滚
         syncVectors(kb, saved);
 
@@ -200,6 +246,9 @@ public class KnowledgeIngestWorker {
                     entity.setParseCostMs(cost);
                     docRepository.save(entity);
                 }));
+        // ---- 阶段：完成 ----
+        stageLog.append(docId, KnowledgeStageLog.STAGE_DONE, cost,
+                "入库完成，耗时 " + cost + "ms");
         log.info("知识文档入库完成：doc={} 策略={} 文本切片={} 图片切片={} 耗时={}ms",
                 docId, strategy, items.size(), imagePlans.size(), cost);
     }
@@ -209,16 +258,29 @@ public class KnowledgeIngestWorker {
      * ============================================================ */
 
     /** 落库：写入切片、回写文档状态与知识库统计 */
-    private List<KnowledgeChunkEntity> persist(String docId, String kbId, KnowledgeDocEntity doc,
+    private List<KnowledgeChunkEntity> persist(String docId, String kbId,
                                                KnowledgeBaseEntity kb,
                                                List<KnowledgeDtos.ChunkPreviewItem> items,
                                                List<ImagePlan> imagePlans,
                                                List<double[]> vectors,
-                                               String strategy, int size, int overlap) {
-        // 再次校验文档存在：任务排队期间可能被删除
-        if (!docRepository.existsById(docId)) {
+                                               String strategy, int size, int overlap,
+                                               boolean replaceExisting, String taskId) {
+        // T-KB-16：落库事务内再次检查取消标记，避免取消与落库竞争导致文档被写成已完成
+        checkCancelled(taskId);
+        // 再次校验文档存在：任务排队期间可能被删除；重新读取以拿到最新时间线，避免覆盖阶段打点
+        KnowledgeDocEntity doc = docRepository.findById(docId).orElse(null);
+        if (doc == null) {
             log.warn("知识文档已不存在，跳过落库：doc={}", docId);
             return List.of();
+        }
+        // T-KB-15：重建索引的旧切片删除推迟到落库事务内，解析中途停止不破坏旧切片
+        if (replaceExisting) {
+            List<String> oldChunkIds = chunkRepository.findByDocIdOrderBySeqAsc(docId).stream()
+                    .map(KnowledgeChunkEntity::getId).toList();
+            if (!oldChunkIds.isEmpty()) {
+                versionRepository.deleteByChunkIdIn(oldChunkIds);
+            }
+            chunkRepository.deleteByDocId(docId);
         }
         List<KnowledgeChunkEntity> chunks = new ArrayList<>(items.size() + imagePlans.size());
         Map<Integer, String> parentByChildSeq = new HashMap<>();
@@ -443,6 +505,16 @@ public class KnowledgeIngestWorker {
                 }));
     }
 
+    /** 取消 / 停止解析回写（T-KB-16）：文档置为「失败」可重试，保留可读原因 */
+    private void markCancelledDoc(String docId, String message) {
+        docRepository.findById(docId).ifPresent(doc -> {
+            doc.setStatus("失败");
+            doc.setProgress(100);
+            doc.setErrorMessage(message);
+            docRepository.save(doc);
+        });
+    }
+
     private float[] toFloat(double[] vector) {
         float[] values = new float[vector.length];
         for (int i = 0; i < vector.length; i++) {
@@ -531,6 +603,13 @@ public class KnowledgeIngestWorker {
     /** 图片切片计划：内容与落库所需的图片元信息 */
     private record ImagePlan(String content, String mediaUrl, String mediaType,
                              String imageDesc, String ocrText, int page) {
+    }
+
+    /** 任务被取消（T-KB-16）：在阶段检查点抛出，由执行入口收敛为「已取消」 */
+    private static class TaskCancelledException extends RuntimeException {
+        TaskCancelledException(String message) {
+            super(message);
+        }
     }
 
     /** 抽图清单条目：与 ingestParsed 写入的 JSON 字段一一对应 */

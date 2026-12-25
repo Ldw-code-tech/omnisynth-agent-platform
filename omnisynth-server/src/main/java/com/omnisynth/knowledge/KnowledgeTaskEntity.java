@@ -47,9 +47,15 @@ public class KnowledgeTaskEntity {
     @Column(nullable = false, length = 20)
     private String type = "ingest";
 
-    /** 任务状态：待执行 / 处理中 / 已完成 / 失败 */
+    /** 任务状态：待执行 / 处理中 / 已完成 / 失败 / 已取消 */
     @Column(nullable = false, length = 16)
     private String status = "待执行";
+
+    /** 取消标记（T-KB-16）：处理中任务置 true，Worker 在阶段检查点退出并收敛为「已取消」 */
+    private Boolean cancelRequested = false;
+
+    /** 取消时间（T-KB-16） */
+    private LocalDateTime cancelledAt;
 
     /** 已尝试次数：真正开始执行时递增，重启续跑不会重复计数 */
     private int attempts;

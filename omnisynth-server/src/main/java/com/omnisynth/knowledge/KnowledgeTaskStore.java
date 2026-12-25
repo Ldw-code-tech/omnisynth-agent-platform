@@ -28,10 +28,11 @@ import java.util.List;
 public class KnowledgeTaskStore {
 
     private static final Logger log = LoggerFactory.getLogger(KnowledgeTaskStore.class);
-    private static final String STATUS_PENDING = "待执行";
-    private static final String STATUS_RUNNING = "处理中";
-    private static final String STATUS_DONE = "已完成";
-    private static final String STATUS_FAILED = "失败";
+    public static final String STATUS_PENDING = "待执行";
+    public static final String STATUS_RUNNING = "处理中";
+    public static final String STATUS_DONE = "已完成";
+    public static final String STATUS_FAILED = "失败";
+    public static final String STATUS_CANCELLED = "已取消";
     private static final int DEFAULT_MAX_ATTEMPTS = 3;
 
     private final KnowledgeTaskRepository repository;
@@ -95,6 +96,11 @@ public class KnowledgeTaskStore {
         if (task == null || !STATUS_PENDING.equals(task.getStatus())) {
             return null;
         }
+        // T-KB-16：已请求取消的任务不再认领，直接收敛为已取消
+        if (Boolean.TRUE.equals(task.getCancelRequested())) {
+            markCancelledEntity(task);
+            return null;
+        }
         LocalDateTime now = LocalDateTime.now();
         if (task.getNextRunAt() != null && task.getNextRunAt().isAfter(now)) {
             return null;
@@ -143,6 +149,12 @@ public class KnowledgeTaskStore {
         LocalDateTime now = LocalDateTime.now();
         task.setLastError(truncate(error, 480));
         task.setUpdatedAt(now);
+        // T-KB-16：已请求取消的任务不再重试，直接收敛为已取消
+        if (Boolean.TRUE.equals(task.getCancelRequested())) {
+            markCancelledEntity(task);
+            log.info("知识库任务已取消，不再重试：task={} doc={}", taskId, task.getDocId());
+            return false;
+        }
         if (task.getAttempts() >= task.getMaxAttempts()) {
             task.setStatus(STATUS_FAILED);
             task.setNextRunAt(null);
@@ -169,6 +181,11 @@ public class KnowledgeTaskStore {
         }
         LocalDateTime now = LocalDateTime.now();
         for (KnowledgeTaskEntity task : unfinished) {
+            // T-KB-16：重启前已请求取消的任务不再恢复，直接收敛为已取消
+            if (Boolean.TRUE.equals(task.getCancelRequested())) {
+                markCancelledEntity(task);
+                continue;
+            }
             // 上次进程中断时任务停在处理中：回到待执行重新派发，尝试次数保持真实累计
             task.setStatus(STATUS_PENDING);
             task.setNextRunAt(now);
@@ -176,6 +193,83 @@ public class KnowledgeTaskStore {
         }
         repository.saveAll(unfinished);
         return unfinished.size();
+    }
+
+    /**
+     * 请求取消任务（T-KB-16）。
+     *
+     * <p>待执行任务直接置「已取消」；处理中任务只置取消标记，由 Worker 在阶段检查点退出并收敛。
+     * 已完成 / 失败 / 已取消的任务返回 false。</p>
+     */
+    @Transactional
+    public boolean requestCancel(String taskId) {
+        KnowledgeTaskEntity task = repository.findById(taskId).orElse(null);
+        if (task == null) {
+            return false;
+        }
+        if (STATUS_DONE.equals(task.getStatus()) || STATUS_FAILED.equals(task.getStatus())
+                || STATUS_CANCELLED.equals(task.getStatus())) {
+            return false;
+        }
+        task.setCancelRequested(true);
+        task.setUpdatedAt(LocalDateTime.now());
+        if (STATUS_PENDING.equals(task.getStatus())) {
+            markCancelledEntity(task);
+        }
+        repository.save(task);
+        return true;
+    }
+
+    /**
+     * 取消某文档的全部未完成任务（T-KB-16 / T-KB-15 停止解析）。
+     *
+     * @return 受影响任务数
+     */
+    @Transactional
+    public int cancelForDoc(String docId) {
+        List<KnowledgeTaskEntity> tasks = repository.findByDocId(docId);
+        LocalDateTime now = LocalDateTime.now();
+        int affected = 0;
+        for (KnowledgeTaskEntity task : tasks) {
+            if (STATUS_PENDING.equals(task.getStatus())) {
+                task.setCancelRequested(true);
+                markCancelledEntity(task);
+                affected++;
+            } else if (STATUS_RUNNING.equals(task.getStatus())) {
+                task.setCancelRequested(true);
+                task.setUpdatedAt(now);
+                affected++;
+            }
+        }
+        if (affected > 0) {
+            repository.saveAll(tasks);
+        }
+        return affected;
+    }
+
+    /** 任务是否已被请求取消（Worker 阶段检查点调用，读库保证拿到最新标记） */
+    public boolean isCancelRequested(String taskId) {
+        KnowledgeTaskEntity task = repository.findById(taskId).orElse(null);
+        return task != null && (Boolean.TRUE.equals(task.getCancelRequested())
+                || STATUS_CANCELLED.equals(task.getStatus()));
+    }
+
+    /** 把任务收敛为「已取消」 */
+    @Transactional
+    public void markCancelled(String taskId) {
+        repository.findById(taskId).ifPresent(task -> {
+            markCancelledEntity(task);
+            repository.save(task);
+        });
+    }
+
+    private void markCancelledEntity(KnowledgeTaskEntity task) {
+        LocalDateTime now = LocalDateTime.now();
+        task.setStatus(STATUS_CANCELLED);
+        task.setCancelRequested(true);
+        task.setCancelledAt(now);
+        task.setNextRunAt(null);
+        task.setUpdatedAt(now);
     }
 
     /** 到期任务：数据库兜底扫描（Redis 不可用、退避到期、重启恢复都靠它） */

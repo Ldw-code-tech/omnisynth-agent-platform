@@ -239,6 +239,9 @@ export interface KnowledgeBase {
   lastRetrievedAt?: string
   /** ---- T-KB-14 追加：父子块检索开关 ---- */
   parentChild?: boolean
+  /** ---- T-KB-18 追加：当前用户收藏与最近访问时间 ---- */
+  favorite?: boolean
+  visitedAt?: string
 }
 
 /** 切分策略（T-M17-09）：与后端 ChunkStrategies 编码一致 */
@@ -1236,7 +1239,7 @@ export interface KnowledgeChunkView {
   parentId?: string
 }
 
-/** 图片画廊条目（T-KB-13） */
+/** 图片画廊条目（T-KB-13 / T-KB-17） */
 export interface KnowledgeImageItem {
   chunkId: string
   docId: string
@@ -1247,6 +1250,24 @@ export interface KnowledgeImageItem {
   ocrText?: string
   mediaUrl?: string
   mediaType?: string
+  /** ---- T-KB-17 追加：乐观锁版本号，图片文本校对时回传 ---- */
+  versionNo?: number
+}
+
+/** 图片来源文档聚合（T-KB-17）：来源文档多选筛选项 */
+export interface KnowledgeImageDocFacet {
+  docId: string
+  docName: string
+  count: number
+}
+
+/** 图片画廊分页响应（T-KB-17） */
+export interface KnowledgeImagePageView {
+  items: KnowledgeImageItem[]
+  total: number
+  page: number
+  size: number
+  docs: KnowledgeImageDocFacet[]
 }
 
 /** 切片历史版本（T-KB-07） */
@@ -1284,7 +1305,18 @@ export interface KnowledgeActivity {
   detail: string
 }
 
-/** 解析任务视图（T-M17-02）：进度轮询用 */
+/** 解析阶段时间线条目（T-KB-15） */
+export interface KnowledgeStageEntry {
+  stage: string
+  /** running 进行中 / done 已完成 / failed 失败 */
+  status: string
+  startedAt?: string
+  endedAt?: string
+  costMs: number
+  message?: string
+}
+
+/** 解析任务视图（T-M17-02 / T-KB-15）：进度轮询与解析详情弹窗共用 */
 export interface KnowledgeParseJob {
   docId: string
   kbId: string
@@ -1296,6 +1328,48 @@ export interface KnowledgeParseJob {
   errorMessage?: string
   retryable: boolean
   updatedAt: string
+  /** ---- T-KB-15 追加：阶段时间线、排队中与疑似卡住派生状态 ---- */
+  stageLog?: KnowledgeStageEntry[]
+  queued?: boolean
+  stalled?: boolean
+}
+
+/** 知识库任务视图（T-KB-16）：上传任务面板数据源 */
+export interface KnowledgeTaskView {
+  id: string
+  kbId: string
+  kbName: string
+  docId?: string
+  docName?: string
+  type: string
+  status: string
+  attempts: number
+  maxAttempts: number
+  nextRunAt?: string
+  lastError?: string
+  cancelRequested: boolean
+  cancelledAt?: string
+  createdAt: string
+  updatedAt: string
+  docStatus?: string
+  docProgress?: number
+}
+
+/** 批量重新解析条目（第四批追加） */
+export interface KnowledgeBatchReparseItem {
+  docId: string
+  fileName: string
+  status: 'queued' | 'skipped' | 'failed' | string
+  message?: string
+}
+
+/** 批量重新解析结果（第四批追加） */
+export interface KnowledgeBatchReparseResponse {
+  total: number
+  queued: number
+  skipped: number
+  failed: number
+  items: KnowledgeBatchReparseItem[]
 }
 
 /** 切片预览条目（T-M17-09） */

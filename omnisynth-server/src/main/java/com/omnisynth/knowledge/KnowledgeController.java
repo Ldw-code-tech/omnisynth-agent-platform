@@ -63,9 +63,29 @@ public class KnowledgeController {
      * 知识库管理
      * ============================================================ */
 
+    /**
+     * 知识库列表（T-KB-18）：支持 scope（all / mine / favorite / recent）、
+     * sort（updatedAt / createdAt / name）与 order（desc / asc），不传时保持默认行为。
+     */
     @GetMapping
-    public ApiResult<List<KnowledgeDtos.KbView>> list() {
-        return ApiResult.ok(knowledgeService.list());
+    public ApiResult<List<KnowledgeDtos.KbView>> list(
+            @RequestParam(required = false) String scope,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String order) {
+        return ApiResult.ok(knowledgeService.list(scope, sort, order));
+    }
+
+    /** 切换收藏（T-KB-18） */
+    @PostMapping("/{id}/favorite")
+    public ApiResult<Map<String, Object>> favorite(@PathVariable String id) {
+        return ApiResult.ok(knowledgeService.toggleFavorite(id));
+    }
+
+    /** 记录最近访问（T-KB-18） */
+    @PostMapping("/{id}/visit")
+    public ApiResult<Void> visit(@PathVariable String id) {
+        knowledgeService.visit(id);
+        return ApiResult.ok();
     }
 
     @GetMapping("/{id}")
@@ -111,6 +131,56 @@ public class KnowledgeController {
     @GetMapping("/{id}/parse-jobs")
     public ApiResult<List<KnowledgeDtos.ParseJobView>> parseJobs(@PathVariable String id) {
         return ApiResult.ok(knowledgeService.listParseJobs(id));
+    }
+
+    /** 单文档解析详情（T-KB-15）：阶段时间线、排队中与疑似卡住状态 */
+    @GetMapping("/{id}/documents/{docId}/parse-job")
+    public ApiResult<KnowledgeDtos.ParseJobView> parseJob(@PathVariable String id,
+                                                          @PathVariable String docId) {
+        return ApiResult.ok(knowledgeService.parseJob(id, docId));
+    }
+
+    /** 停止解析（T-KB-15）：终止任务并置文档为失败可重试，不破坏既有切片 */
+    @PostMapping("/{id}/documents/{docId}/stop")
+    public ApiResult<KnowledgeDtos.ParseJobView> stopParse(@PathVariable String id,
+                                                           @PathVariable String docId) {
+        return ApiResult.ok(knowledgeService.stopParse(id, docId));
+    }
+
+    /** 批量重新解析（第四批追加）：按原始来源重解析，不可回溯时退化重建索引 */
+    @PostMapping("/{id}/documents/batch-reparse")
+    public ApiResult<KnowledgeDtos.BatchReparseResponse> batchReparse(
+            @PathVariable String id,
+            @RequestBody(required = false) KnowledgeDtos.BatchReparseRequest request) {
+        return ApiResult.ok(knowledgeService.batchReparse(id, request));
+    }
+
+    /** 批量下载原始文件（第四批追加）：打包 ZIP，无留存原文件的文档按切片还原文本 */
+    @PostMapping("/{id}/documents/batch-download")
+    public ResponseEntity<byte[]> batchDownload(
+            @PathVariable String id,
+            @RequestBody(required = false) KnowledgeDtos.DocBatchRequest request) {
+        KnowledgeService.DocZip zip = knowledgeService.batchDownloadZip(id, request);
+        String encoded = java.net.URLEncoder.encode(zip.fileName(),
+                java.nio.charset.StandardCharsets.UTF_8).replace("+", "%20");
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType("application/zip"))
+                .header("Content-Disposition",
+                        "attachment; filename=\"documents.zip\"; filename*=UTF-8''" + encoded)
+                .body(zip.bytes());
+    }
+
+    /** 上传任务列表（T-KB-16）：不传 kbId 时返回当前用户可见库的最近任务 */
+    @GetMapping("/tasks")
+    public ApiResult<List<KnowledgeDtos.TaskView>> tasks(
+            @RequestParam(required = false) String kbId) {
+        return ApiResult.ok(knowledgeService.listTasks(kbId));
+    }
+
+    /** 取消任务（T-KB-16）：待执行直接取消，处理中由 Worker 在检查点收敛 */
+    @PostMapping("/tasks/{taskId}/cancel")
+    public ApiResult<KnowledgeDtos.TaskView> cancelTask(@PathVariable String taskId) {
+        return ApiResult.ok(knowledgeService.cancelTask(taskId));
     }
 
     /** 文本内容上传（兼容一期） */
@@ -228,15 +298,43 @@ public class KnowledgeController {
         return ApiResult.ok(chunkEditService.rollback(chunkId, request));
     }
 
+    /** 校对图片描述 / OCR 文本（T-KB-17）：带 expectedVersion 乐观锁，同步重算检索内容 */
+    @PutMapping("/chunks/{chunkId}/image-text")
+    public ApiResult<KnowledgeDtos.ChunkView> updateImageText(
+            @PathVariable String chunkId,
+            @RequestBody KnowledgeDtos.ImageTextUpdateRequest request) {
+        return ApiResult.ok(chunkEditService.updateImageText(chunkId, request));
+    }
+
     /* ============================================================
      * 图片画廊（T-KB-13）
      * ============================================================ */
 
-    /** 图片列表：支持按描述 / OCR / 文档名过滤 */
+    /** 图片列表：支持按描述 / OCR / 文档名过滤，T-KB-17 追加来源文档过滤 */
     @GetMapping("/{id}/images")
-    public ApiResult<List<KnowledgeDtos.ImageItem>> images(@PathVariable String id,
-                                                           @RequestParam(required = false) String q) {
-        return ApiResult.ok(knowledgeService.listImages(id, q));
+    public ApiResult<List<KnowledgeDtos.ImageItem>> images(
+            @PathVariable String id,
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) String docId) {
+        return ApiResult.ok(knowledgeService.listImages(id, q, docId));
+    }
+
+    /**
+     * 图片画廊分页（T-KB-17）：返回 items + total + 来源文档聚合。
+     * docIds 为逗号分隔的文档 ID 列表，空表示不限。
+     */
+    @GetMapping("/{id}/images/page")
+    public ApiResult<KnowledgeDtos.ImagePageView> imagePage(
+            @PathVariable String id,
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) String docIds,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "12") int size) {
+        List<String> docList = docIds == null || docIds.isBlank()
+                ? List.of()
+                : List.of(docIds.split(",")).stream().map(String::trim)
+                .filter(item -> !item.isEmpty()).toList();
+        return ApiResult.ok(knowledgeService.listImagesPage(id, q, docList, page, size));
     }
 
     /** 图片原图：前端以带 token 的地址直接引用（缩略图 / 大图预览） */

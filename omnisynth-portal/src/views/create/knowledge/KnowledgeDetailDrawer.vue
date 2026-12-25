@@ -92,33 +92,48 @@
           </a-spin>
         </a-tab-pane>
 
-        <!-- 图片画廊（T-KB-13）：抽图结果、图片描述与 OCR，支持按描述/OCR 搜索 -->
+        <!-- 图片画廊（T-KB-13 / T-KB-17）：瀑布流 + 分页加载 + 来源文档筛选 + 详情弹窗校对 -->
         <a-tab-pane key="images" title="图片">
-          <div class="row gap8 mb8">
+          <div class="row gap8 mb8 wrap">
             <a-input
               v-model="imageQuery"
               placeholder="按图片描述 / OCR / 文档名搜索"
               allow-clear
               size="small"
-              @press-enter="loadImages"
+              style="width: 220px"
+              @press-enter="searchImages"
             />
-            <a-button size="small" :loading="imageLoading" @click="loadImages">搜索</a-button>
+            <a-select
+              v-model="selectedDocIds"
+              multiple
+              allow-clear
+              placeholder="来源文档（可多选）"
+              size="small"
+              style="min-width: 180px; max-width: 280px"
+              @change="searchImages"
+            >
+              <a-option v-for="d in imageFacets" :key="d.docId" :value="d.docId">
+                {{ d.docName }}（{{ d.count }}）
+              </a-option>
+            </a-select>
+            <a-button size="small" :loading="imageLoading" @click="searchImages">搜索</a-button>
+            <span class="small muted">共 {{ imageTotal }} 张</span>
           </div>
           <a-spin :loading="imageLoading" style="width: 100%">
             <div v-if="!images.length" class="small muted">
               {{ imageLoading ? '加载中…' : '暂无图片切片：上传含图 PDF / DOCX / PPTX 或直接上传图片后自动抽取' }}
             </div>
             <div v-else class="gallery">
-              <div v-for="img in images" :key="img.chunkId" class="gallery-item">
-                <a
-                  class="gallery-thumb"
-                  :href="imageUrl(img)"
-                  target="_blank"
-                  rel="noopener"
-                  title="点击查看原图"
-                >
+              <div
+                v-for="img in images"
+                :key="img.chunkId"
+                class="gallery-item"
+                title="点击查看详情"
+                @click="openImage(img)"
+              >
+                <div class="gallery-thumb">
                   <img :src="imageUrl(img)" :alt="img.imageDesc || img.docName" loading="lazy" />
-                </a>
+                </div>
                 <div class="gallery-desc" :title="img.imageDesc">{{ img.imageDesc || '暂无描述' }}</div>
                 <div v-if="img.ocrText" class="gallery-ocr" :title="img.ocrText">OCR：{{ img.ocrText }}</div>
                 <div class="small muted">
@@ -126,7 +141,19 @@
                 </div>
               </div>
             </div>
+            <div ref="imageSentinel" class="sentinel small muted">
+              <template v-if="imageHasMore">下滑加载更多…</template>
+              <template v-else-if="images.length">已加载全部 {{ imageTotal }} 张</template>
+            </div>
           </a-spin>
+          <ImageDetailModal
+            :visible="imageDetailVisible"
+            :kb-id="kb?.id || ''"
+            :item="imageDetailItem"
+            :editable="canEditImages"
+            @close="imageDetailVisible = false"
+            @saved="onImageSaved"
+          />
         </a-tab-pane>
       </a-tabs>
     </div>
@@ -139,11 +166,15 @@
  * - 展示治理口径与统计看板，统计接口仅在打开时拉取一次；
  * - 机密库的授权部门 / 角色直接展示，便于审计核对。
  */
-import { ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Message } from '@arco-design/web-vue'
 import { runtime } from '@/api/runtime'
-import type { KnowledgeActivity, KnowledgeBase, KnowledgeImageItem, KnowledgeStats } from '@/types'
+import type {
+  KnowledgeActivity, KnowledgeBase, KnowledgeImageDocFacet, KnowledgeImageItem, KnowledgeStats
+} from '@/types'
+import { useUserStore } from '@/stores/user'
 import { strategyLabel, visibilityClass } from './shared'
+import ImageDetailModal from './ImageDetailModal.vue'
 
 const props = defineProps<{
   visible: boolean
@@ -160,10 +191,29 @@ const activeTab = ref('info')
 /** 活动流（T-KB-10）：该知识库的建库、改配置、入库、检索等事件 */
 const activities = ref<KnowledgeActivity[]>([])
 const activityLoading = ref(false)
-/** 图片画廊（T-KB-13） */
+/** 图片画廊（T-KB-13 / T-KB-17）：分页加载 + 来源文档筛选 + 详情弹窗校对 */
 const images = ref<KnowledgeImageItem[]>([])
 const imageLoading = ref(false)
 const imageQuery = ref('')
+const imagePage = ref(1)
+const imageSize = 12
+const imageTotal = ref(0)
+const imageFacets = ref<KnowledgeImageDocFacet[]>([])
+const selectedDocIds = ref<string[]>([])
+const imageSentinel = ref<HTMLElement | null>(null)
+const imageDetailVisible = ref(false)
+const imageDetailItem = ref<KnowledgeImageItem | null>(null)
+const userStore = useUserStore()
+let imageObserver: IntersectionObserver | null = null
+
+/** 当前用户是否可校对图片文本：负责人或管理员（最终以服务端校验为准） */
+const canEditImages = computed(() => {
+  if (!props.kb) return false
+  return userStore.role === 'admin' || userStore.name === props.kb.owner
+})
+
+/** 是否还有下一页 */
+const imageHasMore = computed(() => images.value.length < imageTotal.value)
 
 /** 向量后端展示文案：新增 pgvector（T-KB-14） */
 function backendLabel(backend?: string) {
@@ -177,29 +227,94 @@ function imageUrl(img: KnowledgeImageItem) {
   return props.kb ? runtime.knowledgeImageUrl(props.kb.id, img.chunkId) : ''
 }
 
-/** 加载图片画廊：后端模式按关键词过滤，失败保留空态 */
-async function loadImages() {
+/**
+ * 加载图片画廊（T-KB-17）：
+ * reset=true 重新从第 1 页拉取并替换；reset=false 追加下一页。
+ */
+async function loadImages(reset = true) {
   if (!props.kb || !props.serverMode) {
     images.value = []
+    imageTotal.value = 0
+    imageFacets.value = []
+    return
+  }
+  if (reset) {
+    imagePage.value = 1
+  } else if (!imageHasMore.value) {
     return
   }
   imageLoading.value = true
   try {
-    images.value = await runtime.listKnowledgeImages(props.kb.id, imageQuery.value)
+    const data = await runtime.listKnowledgeImagesPage(props.kb.id, {
+      q: imageQuery.value,
+      docIds: selectedDocIds.value,
+      page: imagePage.value,
+      size: imageSize
+    })
+    images.value = reset ? data.items : [...images.value, ...data.items]
+    imageTotal.value = data.total
+    imageFacets.value = data.docs
+    imagePage.value += 1
   } catch (e) {
     Message.error((e as Error).message || '图片加载失败')
-    images.value = []
+    if (reset) {
+      images.value = []
+      imageTotal.value = 0
+      imageFacets.value = []
+    }
   } finally {
     imageLoading.value = false
   }
+}
+
+/** 搜索 / 切换来源文档：回到第一页重新查询 */
+function searchImages() {
+  void loadImages(true)
+}
+
+/** 滚动到列表底部时加载下一页 */
+function loadMoreImages() {
+  if (activeTab.value !== 'images' || imageLoading.value || !imageHasMore.value) return
+  void loadImages(false)
+}
+
+/** 打开图片详情弹窗 */
+function openImage(img: KnowledgeImageItem) {
+  imageDetailItem.value = img
+  imageDetailVisible.value = true
+}
+
+/** 保存校对后刷新画廊（拿到最新版本号） */
+function onImageSaved() {
+  void loadImages(true)
 }
 
 /** 切到图片页签时按需加载，避免每次打开详情都拉图片列表 */
 watch(activeTab, tab => {
   if (tab === 'images' && props.kb) {
     imageQuery.value = ''
-    loadImages()
+    selectedDocIds.value = []
+    void loadImages(true)
   }
+})
+
+onMounted(() => {
+  if (typeof IntersectionObserver === 'undefined') return
+  imageObserver = new IntersectionObserver(entries => {
+    if (entries.some(entry => entry.isIntersecting)) {
+      loadMoreImages()
+    }
+  }, { rootMargin: '120px' })
+  // 哨兵元素位于弹窗内容内，首次打开图片页签后才挂载，这里用 watch 补挂
+  watch(imageSentinel, el => {
+    if (!imageObserver) return
+    if (el) imageObserver.observe(el)
+  }, { immediate: true })
+})
+
+onBeforeUnmount(() => {
+  imageObserver?.disconnect()
+  imageObserver = null
 })
 
 /** 打开详情：拉取统计看板与活动流，失败不影响基础信息展示 */
@@ -210,6 +325,11 @@ watch(
     stats.value = null
     activities.value = []
     images.value = []
+    imageTotal.value = 0
+    imageFacets.value = []
+    selectedDocIds.value = []
+    imageDetailVisible.value = false
+    imageDetailItem.value = null
     imageQuery.value = ''
     activeTab.value = 'info'
     if (!props.serverMode) return
@@ -275,18 +395,31 @@ watch(
 .activity-item:last-child {
   border-bottom: none;
 }
-/* 图片画廊（T-KB-13）：瀑布流两列，缩略图固定高度裁剪 */
+/* 图片画廊（T-KB-13 / T-KB-17）：CSS 多列瀑布流，卡片高度随内容自适应 */
 .gallery {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  column-count: 2;
+  column-gap: 10px;
 }
 .gallery-item {
+  break-inside: avoid;
+  margin-bottom: 10px;
   border: 1px solid var(--line-2);
   background: var(--fill-1);
   border-radius: 8px;
   padding: 8px;
   overflow: hidden;
+  cursor: pointer;
+  transition: box-shadow 0.15s ease;
+}
+.gallery-item:hover {
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.1);
+}
+.wrap {
+  flex-wrap: wrap;
+}
+.sentinel {
+  text-align: center;
+  padding: 8px 0 2px;
 }
 .gallery-thumb {
   display: block;

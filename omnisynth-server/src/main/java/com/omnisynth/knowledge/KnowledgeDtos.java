@@ -50,7 +50,10 @@ public final class KnowledgeDtos {
             long hitCount,
             String lastRetrievedAt,
             /* ---- T-KB-14 追加：父子块检索开关 ---- */
-            boolean parentChild
+            boolean parentChild,
+            /* ---- T-KB-18 追加：当前用户收藏与最近访问 ---- */
+            boolean favorite,
+            String visitedAt
     ) {
     }
 
@@ -245,7 +248,35 @@ public final class KnowledgeDtos {
             String imageDesc,
             String ocrText,
             String mediaUrl,
-            String mediaType
+            String mediaType,
+            /* ---- T-KB-17 追加：乐观锁版本号，图片文本校对时回传 ---- */
+            int versionNo
+    ) {
+    }
+
+    /** 图片画廊分页响应（T-KB-17）：items + total + 来源文档聚合 */
+    public record ImagePageView(
+            List<ImageItem> items,
+            long total,
+            int page,
+            int size,
+            List<ImageDocFacet> docs
+    ) {
+    }
+
+    /** 图片来源文档聚合：来源文档多选筛选用 */
+    public record ImageDocFacet(
+            String docId,
+            String docName,
+            long count
+    ) {
+    }
+
+    /** 图片描述 / OCR 人工校对请求（T-KB-17） */
+    public record ImageTextUpdateRequest(
+            String imageDesc,
+            String ocrText,
+            Integer expectedVersion
     ) {
     }
 
@@ -578,7 +609,76 @@ public final class KnowledgeDtos {
             long costMs,
             String errorMessage,
             boolean retryable,
-            String updatedAt
+            String updatedAt,
+            /* ---- T-KB-15 追加：阶段时间线、排队中与疑似卡住派生状态 ---- */
+            List<StageEntry> stageLog,
+            boolean queued,
+            boolean stalled
+    ) {
+    }
+
+    /** 解析阶段时间线条目（T-KB-15）：受理 / 解析 / 切分 / 向量化 / 完成 */
+    public record StageEntry(
+            String stage,
+            String status,
+            String startedAt,
+            String endedAt,
+            long costMs,
+            String message
+    ) {
+    }
+
+    /** 知识库任务视图（T-KB-16）：上传任务面板数据源 */
+    public record TaskView(
+            String id,
+            String kbId,
+            String kbName,
+            String docId,
+            String docName,
+            String type,
+            String status,
+            int attempts,
+            int maxAttempts,
+            String nextRunAt,
+            String lastError,
+            boolean cancelRequested,
+            String cancelledAt,
+            String createdAt,
+            String updatedAt,
+            /* ---- 关联文档当前状态：面板展示解析进展 ---- */
+            String docStatus,
+            int docProgress
+    ) {
+    }
+
+    /** 批量重新解析请求（T-KB-15 追加）：docIds 为空表示整库 */
+    public record BatchReparseRequest(
+            List<String> docIds
+    ) {
+    }
+
+    /** 批量重新解析结果条目 */
+    public record BatchReparseItem(
+            String docId,
+            String fileName,
+            String status,
+            String message
+    ) {
+    }
+
+    /** 批量重新解析结果：提交 / 跳过 / 失败计数 */
+    public record BatchReparseResponse(
+            int total,
+            int queued,
+            int skipped,
+            int failed,
+            List<BatchReparseItem> items
+    ) {
+    }
+
+    /** 批量下载原始文件请求：docIds 为空表示整库 */
+    public record DocBatchRequest(
+            List<String> docIds
     ) {
     }
 

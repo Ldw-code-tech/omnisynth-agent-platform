@@ -6,17 +6,16 @@
  */
 import type {
   ChunkPreviewResult, CloneResult, CommentPage, CommentView, ExecutionReplayView, ExecutionView, FlowEdge,
-  FlowNode, HitlView, KnowledgeActivity, KnowledgeBase, KnowledgeChunkVersionView, KnowledgeChunkView,
-  KnowledgeDocView, KnowledgeFolderView, KnowledgeImageItem, KnowledgeMigrateResult, KnowledgeParseJob,
-  KnowledgeQuota,
-  KnowledgeRetrieveResult, KnowledgeSource, KnowledgeSourceItem, KnowledgeStats, KnowledgeTagView,
-  VectorBackendStatus,
+  FlowNode, HitlView, KnowledgeActivity, KnowledgeBase, KnowledgeBatchReparseResponse, KnowledgeChunkVersionView,
+  KnowledgeChunkView, KnowledgeDocView, KnowledgeFolderView, KnowledgeImageItem, KnowledgeImagePageView,
+  KnowledgeMigrateResult, KnowledgeParseJob, KnowledgeQuota, KnowledgeRetrieveResult, KnowledgeSource,
+  KnowledgeSourceItem, KnowledgeStats, KnowledgeTagView, KnowledgeTaskView, VectorBackendStatus,
   McpHealthResult, McpInvokeResult, McpService, McpStats, McpToolView,
   CustomModelPayload, ModelChatResult, ModelConnectionResult, ModelItem, ModelPingResult, ModelStats,
   RankingItem, RatingRequest, RatingSummary, RuntimeLoginResult, SceneInstallResult, ScenePackageRequest,
   ScenePackageView, SquareRankItem, SquareRankType, SquareSubjectType, TrialQuota, WorkflowCard, WorkflowDetail
 } from '@/types'
-import { request, signedUrl, sseUrl } from './http'
+import { ApiError, apiUrl, authHeaders, request, signedUrl, sseUrl } from './http'
 
 /** 运行模式：mock 强制本地 / server 强制后端 / auto 自动探测 */
 const MODE = (import.meta.env.VITE_RUNTIME_MODE as string) || 'auto'
@@ -235,9 +234,34 @@ export const runtime = {
 
   /* ============ P2-B 知识库 ============ */
 
-  /** 知识库列表 */
-  listKnowledgeBases() {
-    return request<KnowledgeBase[]>('/v1/knowledge-bases')
+  /**
+   * 知识库列表（T-KB-18）：支持范围（all / mine / favorite / recent）、
+   * 排序字段（updatedAt / createdAt / name）与方向（desc / asc）。
+   */
+  listKnowledgeBases(params?: {
+    scope?: 'all' | 'mine' | 'favorite' | 'recent'
+    sort?: 'updatedAt' | 'createdAt' | 'name'
+    order?: 'desc' | 'asc'
+  }) {
+    const query = new URLSearchParams()
+    if (params?.scope && params.scope !== 'all') query.set('scope', params.scope)
+    if (params?.sort) query.set('sort', params.sort)
+    if (params?.order) query.set('order', params.order)
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return request<KnowledgeBase[]>(`/v1/knowledge-bases${suffix}`)
+  },
+
+  /** 切换知识库收藏（T-KB-18）：仅影响当前用户 */
+  toggleKnowledgeFavorite(id: string) {
+    return request<{ kbId: string; favorite: boolean }>(
+      `/v1/knowledge-bases/${encodeURIComponent(id)}/favorite`,
+      { method: 'POST' }
+    )
+  },
+
+  /** 记录知识库最近访问（T-KB-18）：打开文档管理 / 详情 / 检索测试时调用 */
+  visitKnowledgeBase(id: string) {
+    return request<void>(`/v1/knowledge-bases/${encodeURIComponent(id)}/visit`, { method: 'POST' })
   },
 
   /** 新建知识库 */
@@ -374,6 +398,148 @@ export const runtime = {
     )
   },
 
+  /* ---- T-KB-15 解析时间线 / 停止解析 ---- */
+
+  /** 单文档解析详情：任意状态返回阶段时间线、排队中与疑似卡住状态 */
+  getKnowledgeParseJob(kbId: string, docId: string) {
+    return request<KnowledgeParseJob>(
+      `/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(docId)}/parse-job`
+    )
+  },
+
+  /** 停止解析：终止任务并置文档为失败可重试，不破坏既有切片 */
+  stopKnowledgeParse(kbId: string, docId: string) {
+    return request<KnowledgeParseJob>(
+      `/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(docId)}/stop`,
+      { method: 'POST' }
+    )
+  },
+
+  /* ---- T-KB-16 上传任务面板 ---- */
+
+  /** 任务列表：不传 kbId 时返回当前用户可见库的最近任务（最多 100 条） */
+  listKnowledgeTasks(kbId?: string) {
+    const suffix = kbId ? `?kbId=${encodeURIComponent(kbId)}` : ''
+    return request<KnowledgeTaskView[]>(`/v1/knowledge-bases/tasks${suffix}`)
+  },
+
+  /** 取消任务：待执行直接取消，处理中由 Worker 在检查点收敛 */
+  cancelKnowledgeTask(taskId: string) {
+    return request<KnowledgeTaskView>(
+      `/v1/knowledge-bases/tasks/${encodeURIComponent(taskId)}/cancel`,
+      { method: 'POST' }
+    )
+  },
+
+  /**
+   * 带上传进度的文件上传（T-KB-16）：XMLHttpRequest 才能拿到 upload.onprogress。
+   * 失败 / 取消分别抛出带 code 的 ApiError，调用方按 code 区分取消（499）。
+   */
+  uploadKnowledgeFileWithProgress(
+    kbId: string,
+    file: File,
+    options: { chunkStrategy?: string; chunkSize?: number; chunkOverlap?: number } | undefined,
+    onProgress: (percent: number) => void,
+    abortSignal?: AbortSignal
+  ): Promise<KnowledgeDocView> {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest()
+      xhr.open('POST', apiUrl(`/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents/upload`))
+      const headers = authHeaders({ Accept: 'application/json' })
+      Object.entries(headers).forEach(([key, value]) => xhr.setRequestHeader(key, value))
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0) {
+          onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)))
+        }
+      }
+      xhr.onerror = () => reject(new ApiError(0, '网络异常，上传失败'))
+      xhr.onabort = () => reject(new ApiError(499, '已取消上传'))
+      xhr.onload = () => {
+        try {
+          const payload = JSON.parse(xhr.responseText || '{}') as {
+            code?: number
+            message?: string
+            data?: KnowledgeDocView
+          }
+          if (xhr.status >= 200 && xhr.status < 300 && payload.code === 0 && payload.data) {
+            resolve(payload.data)
+          } else {
+            reject(new ApiError(payload.code || xhr.status,
+              payload.message || `上传失败（${xhr.status}）`))
+          }
+        } catch {
+          reject(new ApiError(xhr.status, `上传失败（${xhr.status}）`))
+        }
+      }
+      if (abortSignal) {
+        if (abortSignal.aborted) {
+          xhr.abort()
+          return
+        }
+        abortSignal.addEventListener('abort', () => xhr.abort(), { once: true })
+      }
+      const form = new FormData()
+      form.append('file', file)
+      if (options?.chunkStrategy) form.append('chunkStrategy', options.chunkStrategy)
+      if (options?.chunkSize !== undefined) form.append('chunkSize', String(options.chunkSize))
+      if (options?.chunkOverlap !== undefined) form.append('chunkOverlap', String(options.chunkOverlap))
+      xhr.send(form)
+    })
+  },
+
+  /* ---- 第四批追加：批量重新解析 / 批量下载原始文件 ---- */
+
+  /** 批量重新解析：docIds 为空表示整库；返回提交 / 跳过 / 失败计数 */
+  batchReparseKnowledgeDocs(kbId: string, docIds?: string[]) {
+    return request<KnowledgeBatchReparseResponse>(
+      `/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents/batch-reparse`,
+      { method: 'POST', body: { docIds: docIds ?? [] } }
+    )
+  },
+
+  /** 批量下载原始文件（ZIP）：走 fetch 取 Blob 后触发浏览器下载，返回实际文件名 */
+  async downloadKnowledgeDocsZip(kbId: string, docIds?: string[]) {
+    const response = await fetch(
+      apiUrl(`/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents/batch-download`),
+      {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ docIds: docIds ?? [] })
+      }
+    )
+    if (!response.ok) {
+      let message = `下载失败（${response.status}）`
+      try {
+        const payload = (await response.json()) as { message?: string }
+        if (payload?.message) message = payload.message
+      } catch {
+        // 保留默认提示
+      }
+      throw new ApiError(response.status, message)
+    }
+    const blob = await response.blob()
+    const disposition = response.headers.get('Content-Disposition') || ''
+    let fileName = 'documents.zip'
+    const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(disposition)
+    const encodedName = utf8?.[1]
+    if (encodedName) {
+      try {
+        fileName = decodeURIComponent(encodedName)
+      } catch {
+        // 保留默认文件名
+      }
+    }
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = fileName
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    return fileName
+  },
+
   /* ---- T-KB-06 文件夹 / 标签 / 自定义元数据 ---- */
 
   /** 文件夹树：按 sortNo 升序，docCount 为直属文档数 */
@@ -495,6 +661,35 @@ export const runtime = {
     const query = q && q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''
     return request<KnowledgeImageItem[]>(
       `/v1/knowledge-bases/${encodeURIComponent(kbId)}/images${query}`
+    )
+  },
+
+  /** 图片画廊分页（T-KB-17）：返回 items + total + 来源文档聚合，docIds 空表示不限 */
+  listKnowledgeImagesPage(kbId: string, params: {
+    q?: string
+    docIds?: string[]
+    page?: number
+    size?: number
+  }) {
+    const query = new URLSearchParams()
+    if (params.q && params.q.trim()) query.set('q', params.q.trim())
+    if (params.docIds && params.docIds.length) query.set('docIds', params.docIds.join(','))
+    query.set('page', String(params.page ?? 1))
+    query.set('size', String(params.size ?? 12))
+    return request<KnowledgeImagePageView>(
+      `/v1/knowledge-bases/${encodeURIComponent(kbId)}/images/page?${query.toString()}`
+    )
+  },
+
+  /** 校对图片描述 / OCR 文本（T-KB-17）：带 expectedVersion 乐观锁，同步重算检索内容 */
+  updateKnowledgeImageText(chunkId: string, payload: {
+    imageDesc: string
+    ocrText: string
+    expectedVersion: number
+  }) {
+    return request<KnowledgeChunkView>(
+      `/v1/knowledge-bases/chunks/${encodeURIComponent(chunkId)}/image-text`,
+      { method: 'PUT', body: payload }
     )
   },
 

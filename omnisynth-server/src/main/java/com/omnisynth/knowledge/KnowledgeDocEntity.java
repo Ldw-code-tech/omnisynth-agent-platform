@@ -155,4 +155,16 @@ public class KnowledgeDocEntity {
      */
     @Column(columnDefinition = "TEXT")
     private String metadataJson;
+
+    /**
+     * 解析阶段时间线（T-KB-15）：JSON 数组，记录 受理 / 解析 / 切分 / 向量化 / 完成
+     * 各阶段的起止时间、耗时与失败原因，供解析详情弹窗展示。
+     *
+     * <p>历史文档为空，前端按「无阶段明细」展示，不影响既有解析链路。</p>
+     */
+    @Column(columnDefinition = "LONGTEXT")
+    private String stageLogJson;
+
+    /** 最近一次阶段更新时间（T-KB-15）：处理中超过阈值无进展判定为「疑似卡住」 */
+    private LocalDateTime lastStageAt;
 }

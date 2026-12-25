@@ -17,16 +17,24 @@
       </div>
 
       <a-tabs v-model:active-key="ingestTab" class="mt8" size="small">
-        <!-- 本地上传 -->
+        <!-- 本地上传（T-KB-16）：支持多选，最多 3 个并发上传，进度在右下角上传任务面板查看 -->
         <a-tab-pane key="upload" title="本地上传">
-          <a-upload draggable :auto-upload="false" :limit="1" :file-list="pendingFiles" @change="onFilePick" />
+          <a-upload draggable multiple :auto-upload="false" :file-list="pendingFiles" @change="onFilePick" />
           <div class="row between mt8">
-            <span class="small muted">切分策略</span>
+            <span class="small muted">
+              支持多选 · 最多 3 个并发上传，进度与解析状态在右下角「上传任务」查看
+            </span>
             <a-select v-model="ingestStrategy" size="small" style="width: 150px">
               <a-option v-for="s in STRATEGIES" :key="s.value" :value="s.value">{{ s.label }}</a-option>
             </a-select>
-            <a-button type="primary" size="small" :loading="uploading" @click="submitFileUpload">
-              上传并切分
+            <a-button
+              type="primary"
+              size="small"
+              :loading="uploading"
+              :disabled="!pendingFiles.length"
+              @click="submitFileUpload"
+            >
+              上传并切分{{ pendingFiles.length > 1 ? `（${pendingFiles.length}）` : '' }}
             </a-button>
           </div>
         </a-tab-pane>
@@ -184,6 +192,22 @@
                   {{ t.name }}（{{ t.docCount }}）
                 </a-option>
               </a-select>
+              <a-button
+                size="mini"
+                :loading="reparsing"
+                :disabled="!docList.length"
+                @click="batchReparse(selectedIds)"
+              >
+                {{ selectedIds.length ? `重新解析选中（${selectedIds.length}）` : '重新解析全部' }}
+              </a-button>
+              <a-button
+                size="mini"
+                :loading="downloading"
+                :disabled="!docList.length"
+                @click="batchDownload(selectedIds)"
+              >
+                {{ selectedIds.length ? `下载选中 ZIP（${selectedIds.length}）` : '下载全部 ZIP' }}
+              </a-button>
               <a-link v-if="serverMode" @click="loadDocs()">刷新状态</a-link>
             </div>
           </div>
@@ -229,11 +253,20 @@
             </div>
             <div v-if="d.errorMessage" class="small error-text">失败原因：{{ d.errorMessage }}</div>
             <div class="doc-acts">
+              <a-link @click="openTimeline(d)">解析详情</a-link>
               <a-link v-if="d.status === '失败'" @click="retryDoc(d)">重试解析</a-link>
+              <a-link
+                v-if="d.status === '待处理' || d.status === '处理中'"
+                status="danger"
+                @click="stopDoc(d)"
+              >
+                停止解析
+              </a-link>
               <a-link v-if="d.status === '已完成'" @click="openChunks(d)">分块编辑</a-link>
               <a-link @click="openDocTag(d)">标签</a-link>
               <a-link @click="openMetadata(d)">元数据</a-link>
               <a-link v-if="d.sourceUri" @click="openUri(d.sourceUri)">查看来源</a-link>
+              <a-link @click="batchDownload([d.id])">下载原始文件</a-link>
               <a-link v-if="d.status === '已完成'" @click="exportDocs([d.id])">回写工作空间</a-link>
               <a-link status="danger" @click="removeDoc(d)">删除</a-link>
             </div>
@@ -309,6 +342,16 @@
         :server-mode="serverMode"
         @close="chunkVisible = false"
       />
+
+      <!-- 解析详情（T-KB-15）：阶段时间线、失败原因、疑似卡住与停止 / 重试 -->
+      <ParseTimelineModal
+        :visible="timelineVisible"
+        :kb-id="kb?.id || ''"
+        :doc-id="timelineDoc?.id || ''"
+        :file-name="timelineDoc?.fileName"
+        @close="timelineVisible = false"
+        @changed="loadDocs()"
+      />
     </div>
   </a-modal>
 </template>
@@ -337,6 +380,8 @@ import type {
 } from '@/types'
 import { STRATEGIES, docStatusClass, sourceTypeLabel, strategyLabel } from './shared'
 import KnowledgeChunkDrawer from './KnowledgeChunkDrawer.vue'
+import ParseTimelineModal from './ParseTimelineModal.vue'
+import { useUploadTasks } from './uploadTasks'
 
 const props = defineProps<{
   visible: boolean
@@ -400,6 +445,24 @@ const metaDocId = ref('')
 /** 分块编辑抽屉（T-KB-07） */
 const chunkVisible = ref(false)
 const chunkDoc = ref<KnowledgeDocView | null>(null)
+/** 解析详情弹窗（T-KB-15） */
+const timelineVisible = ref(false)
+const timelineDoc = ref<KnowledgeDocView | null>(null)
+/** 批量重新解析 / 批量下载（第四批追加） */
+const reparsing = ref(false)
+const downloading = ref(false)
+/** 上传任务队列（T-KB-16）：入队后由右下角面板统一展示进度 */
+const { state: uploadState, enqueue } = useUploadTasks()
+
+/** 上传任务完成 / 失败 / 取消后自动刷新文档列表（T-KB-16） */
+watch(
+  () => uploadState.revision,
+  () => {
+    if (props.visible) {
+      loadDocs()
+    }
+  }
+)
 
 /** 每次打开重置表单与列表，并拉取最新文档与数据源清单 */
 watch(
@@ -653,33 +716,88 @@ function afterIngest(name: string) {
   }, 1800)
 }
 
-/** 选择文件：a-upload 受控模式，仅保留最新一个 */
-function onFilePick(_fileList: FileItem[], fileItem: FileItem) {
-  pendingFiles.value = fileItem ? [fileItem] : []
+/** 选择文件（T-KB-16）：受控模式保留多选结果，交给上传队列并发上传 */
+function onFilePick(fileList: FileItem[]) {
+  pendingFiles.value = fileList.filter(item => item.file)
 }
 
-/** 本地上传：multipart 提交，服务端按扩展名路由解析器 */
-async function submitFileUpload() {
+/** 本地上传（T-KB-16）：多文件入队，XHR 进度与解析状态在右下角上传任务面板展示 */
+function submitFileUpload() {
   const kb = props.kb
   if (!kb) return
   if (!props.serverMode) {
     Message.warning('演示环境未接入文档管理，请连接后端服务后操作')
     return
   }
-  const file = pendingFiles.value[0]?.file
-  if (!file) {
+  const files = pendingFiles.value
+    .map(item => item.file)
+    .filter((file): file is File => Boolean(file))
+  if (!files.length) {
     Message.warning('请先选择要上传的文件')
     return
   }
-  uploading.value = true
+  enqueue(kb, files, ingestStrategy.value)
+  pendingFiles.value = []
+  Message.success(`已加入上传队列（${files.length} 个文件），进度见右下角上传任务`)
+}
+
+/** 打开解析详情弹窗（T-KB-15） */
+function openTimeline(doc: KnowledgeDocView) {
+  timelineDoc.value = doc
+  timelineVisible.value = true
+}
+
+/** 停止解析（T-KB-15）：终止任务并置失败可重试，不破坏既有切片 */
+async function stopDoc(doc: KnowledgeDocView) {
+  const kb = props.kb
+  if (!kb) return
   try {
-    await runtime.uploadKnowledgeFile(kb.id, file, { chunkStrategy: ingestStrategy.value })
-    pendingFiles.value = []
-    afterIngest(file.name)
+    await runtime.stopKnowledgeParse(kb.id, doc.id)
+    Message.success('已停止解析，可重新提交重试')
+    loadDocs()
   } catch (e) {
-    Message.error((e as Error).message || '上传失败')
+    Message.error((e as Error).message || '停止解析失败')
+  }
+}
+
+/** 批量重新解析（第四批追加）：不选表示整库，按原始来源重解析 / 不可回溯时重建索引 */
+async function batchReparse(docIds: string[]) {
+  const kb = props.kb
+  if (!kb) return
+  reparsing.value = true
+  try {
+    const res = await runtime.batchReparseKnowledgeDocs(kb.id, docIds)
+    const summary = `共 ${res.total} 篇：提交 ${res.queued} 篇，跳过 ${res.skipped} 篇，失败 ${res.failed} 篇`
+    if (res.failed > 0) {
+      const reasons = res.items
+        .filter(item => item.status === 'failed')
+        .slice(0, 3)
+        .map(item => `${item.fileName}：${item.message || '提交失败'}`)
+        .join('；')
+      Message.warning(`批量重新解析完成（${summary}）${reasons ? ` · ${reasons}` : ''}`)
+    } else {
+      Message.success(`批量重新解析已提交（${summary}）`)
+    }
+    loadDocs()
+  } catch (e) {
+    Message.error((e as Error).message || '批量重新解析失败')
   } finally {
-    uploading.value = false
+    reparsing.value = false
+  }
+}
+
+/** 批量下载原始文件（第四批追加）：不选表示整库，浏览器直接下载 ZIP */
+async function batchDownload(docIds: string[]) {
+  const kb = props.kb
+  if (!kb) return
+  downloading.value = true
+  try {
+    const fileName = await runtime.downloadKnowledgeDocsZip(kb.id, docIds)
+    Message.success(`已开始下载：${fileName}`)
+  } catch (e) {
+    Message.error((e as Error).message || '批量下载失败')
+  } finally {
+    downloading.value = false
   }
 }
 

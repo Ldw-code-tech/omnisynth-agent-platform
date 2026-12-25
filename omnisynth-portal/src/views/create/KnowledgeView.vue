@@ -69,6 +69,27 @@
       />
     </div>
 
+    <!-- 列表筛选与排序（T-KB-18）：范围（全部 / 我负责的 / 收藏 / 最近访问）+ 排序字段与方向 -->
+    <div class="list-toolbar">
+      <a-radio-group v-model="scope" type="button" size="small" @change="reload">
+        <a-radio value="all">全部</a-radio>
+        <a-radio value="mine">我负责的</a-radio>
+        <a-radio value="favorite">收藏</a-radio>
+        <a-radio value="recent">最近访问</a-radio>
+      </a-radio-group>
+      <div class="row gap8">
+        <a-select v-model="sort" size="small" style="width: 140px" @change="reload">
+          <a-option v-if="scope === 'recent'" value="visitedAt">按访问时间</a-option>
+          <a-option value="updatedAt">按更新时间</a-option>
+          <a-option value="createdAt">按创建时间</a-option>
+          <a-option value="name">按名称</a-option>
+        </a-select>
+        <a-button size="small" @click="toggleOrder">
+          {{ order === 'desc' ? '降序 ↓' : '升序 ↑' }}
+        </a-button>
+      </div>
+    </div>
+
     <!-- 知识库列表：展示归属、文档/切片规模、检索方式、可见性与绑定智能体 -->
     <KnowledgeTable
       :list="list"
@@ -78,6 +99,7 @@
       @edit="openCreate"
       @detail="openDetail"
       @remove="removeKb"
+      @favorite="toggleFavorite"
     />
 
     <!-- 新建 / 编辑知识库：切分策略、向量后端、数据分级与访问白名单 -->
@@ -123,6 +145,9 @@
       @close="opsVisible = false"
       @migrated="reload"
     />
+
+    <!-- 上传任务面板（T-KB-16）：右下角常驻，多文件上传进度与解析状态 -->
+    <UploadTaskPanel @open-docs="openDocs" />
   </div>
 </template>
 
@@ -151,6 +176,8 @@ import KnowledgeTestDrawer from './knowledge/KnowledgeTestDrawer.vue'
 import KnowledgeDocDrawer from './knowledge/KnowledgeDocDrawer.vue'
 import KnowledgeDetailDrawer from './knowledge/KnowledgeDetailDrawer.vue'
 import KnowledgeOpsDrawer from './knowledge/KnowledgeOpsDrawer.vue'
+import UploadTaskPanel from './knowledge/UploadTaskPanel.vue'
+import { useUploadTasks } from './knowledge/uploadTasks'
 
 // 知识库全量列表：指标卡、表格与抽屉均复用该数据
 const list = ref<KnowledgeBase[]>([])
@@ -178,6 +205,12 @@ const detailKb = ref<KnowledgeBase | null>(null)
 const opsVisible = ref(false)
 // 知识库配额用量（T-KB-08）：存储 / 文档数 / 今日检索次数
 const quota = ref<KnowledgeQuota | null>(null)
+// 列表筛选与排序（T-KB-18）：范围 / 排序字段 / 方向
+const scope = ref<'all' | 'mine' | 'favorite' | 'recent'>('all')
+const sort = ref<'updatedAt' | 'createdAt' | 'name' | 'visitedAt'>('updatedAt')
+const order = ref<'desc' | 'asc'>('desc')
+// 上传任务队列（T-KB-16）：挂载时从后端恢复未完成任务
+const { syncFromServer: syncUploadTasks } = useUploadTasks()
 
 /** 配额用量拉取：失败不阻断页面，仅隐藏配额条 */
 async function loadQuota() {
@@ -213,14 +246,73 @@ const metrics = computed(() => {
   return { total, docs, chunks, vectorRate }
 })
 
-/** 重新拉取知识库列表：文档增删、迁移与编辑后统一调用 */
+/** 重新拉取知识库列表：文档增删、迁移与编辑后统一调用（T-KB-18 带范围与排序参数） */
 async function reload() {
   try {
-    list.value = serverMode.value ? await runtime.listKnowledgeBases() : await api.listKnowledge()
+    if (serverMode.value) {
+      // 「最近访问」按访问时间倒序；其余按所选字段与方向
+      const effectiveSort = scope.value === 'recent' ? 'visitedAt' : sort.value
+      list.value = await runtime.listKnowledgeBases({
+        scope: scope.value,
+        sort: effectiveSort as 'updatedAt' | 'createdAt' | 'name',
+        order: order.value
+      })
+    } else {
+      list.value = await mockFilteredList()
+    }
   } catch (e) {
     Message.error((e as Error).message || '知识库列表刷新失败')
   }
   await loadQuota()
+}
+
+/** 演示模式下的筛选与排序：仅做本地过滤，保持与后端一致的口径 */
+async function mockFilteredList(): Promise<KnowledgeBase[]> {
+  let raw = await api.listKnowledge()
+  if (scope.value === 'mine') raw = raw.filter(k => k.owner === '王主任')
+  if (scope.value === 'favorite') raw = raw.filter(k => k.favorite)
+  if (scope.value === 'recent') raw = raw.filter(k => k.visitedAt)
+  const dir = order.value === 'asc' ? 1 : -1
+  const key = scope.value === 'recent' ? 'visitedAt' : sort.value
+  return [...raw].sort((a, b) => {
+    const left = String((a as unknown as Record<string, unknown>)[key] ?? '')
+    const right = String((b as unknown as Record<string, unknown>)[key] ?? '')
+    return left.localeCompare(right, 'zh-CN') * dir
+  })
+}
+
+/** 切换排序方向并刷新 */
+function toggleOrder() {
+  order.value = order.value === 'desc' ? 'asc' : 'desc'
+  reload()
+}
+
+/** 切换收藏（T-KB-18）：后端模式调用接口，演示模式本地切换 */
+async function toggleFavorite(id: string) {
+  if (serverMode.value) {
+    try {
+      const res = await runtime.toggleKnowledgeFavorite(id)
+      Message.success(res.favorite ? '已收藏' : '已取消收藏')
+      await reload()
+    } catch (e) {
+      Message.error((e as Error).message || '收藏操作失败')
+    }
+    return
+  }
+  const kb = list.value.find(item => item.id === id)
+  if (kb) kb.favorite = !kb.favorite
+}
+
+/** 记录最近访问（T-KB-18）：打开文档管理 / 详情 / 检索测试时调用 */
+function recordVisit(id: string) {
+  if (!serverMode.value) return
+  void runtime.visitKnowledgeBase(id)
+    .then(() => {
+      if (scope.value === 'recent') reload()
+    })
+    .catch(() => {
+      // 访问记录失败不阻断主流程
+    })
 }
 
 /** 打开新建/编辑弹窗：传入已存在知识库即为编辑，字段由弹窗内部回填 */
@@ -262,18 +354,21 @@ function removeKb(id: string) {
 
 /** 打开检索测试：定位知识库并交给测试台抽屉 */
 function openTest(id: string) {
+  recordVisit(id)
   testKb.value = list.value.find(k => k.id === id) ?? null
   testVisible.value = true
 }
 
 /** 打开文档管理抽屉 */
 function openDocs(id: string) {
+  recordVisit(id)
   docKb.value = list.value.find(k => k.id === id) ?? null
   docVisible.value = true
 }
 
 /** 打开详情抽屉 */
 function openDetail(id: string) {
+  recordVisit(id)
   detailKb.value = list.value.find(k => k.id === id) ?? null
   detailVisible.value = true
 }
@@ -284,10 +379,16 @@ onMounted(async () => {
   try {
     serverMode.value = await runtimeAvailable()
     if (serverMode.value) {
-      list.value = await runtime.listKnowledgeBases()
+      list.value = await runtime.listKnowledgeBases({
+        scope: scope.value,
+        sort: sort.value as 'updatedAt' | 'createdAt' | 'name',
+        order: order.value
+      })
       // 文件类型清单用于上传提示，失败不影响主流程
       fileTypes.value = await runtime.listKnowledgeFileTypes().catch(() => [])
       await loadQuota()
+      // T-KB-16：恢复未完成的上传 / 解析任务到右下角任务面板
+      void syncUploadTasks()
     } else {
       list.value = await api.listKnowledge()
     }
@@ -306,5 +407,13 @@ onMounted(async () => {
   border-radius: 8px;
   padding: 10px 14px;
   margin-bottom: 12px;
+}
+.list-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
 }
 </style>

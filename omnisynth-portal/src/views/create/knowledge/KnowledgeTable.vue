@@ -7,10 +7,26 @@
     </div>
     <a-table :data="list" :loading="loading" :pagination="false" row-key="id" :scroll="{ x: 1240 }">
       <template #columns>
-        <a-table-column title="名称" :width="200">
+        <a-table-column title="名称" :width="220">
           <template #cell="{ record }">
-            <div class="tbl-title">{{ record.name }}</div>
-            <div class="tbl-sub">Owner {{ record.owner }}</div>
+            <div class="row gap8">
+              <!-- 收藏（T-KB-18）：点击切换当前用户收藏，不影响他人 -->
+              <span
+                class="fav-star"
+                :class="{ active: record.favorite }"
+                :title="record.favorite ? '取消收藏' : '收藏'"
+                @click.stop="emit('favorite', record.id)"
+              >
+                {{ record.favorite ? '★' : '☆' }}
+              </span>
+              <div class="name-main">
+                <div class="tbl-title">{{ record.name }}</div>
+                <div class="tbl-sub">
+                  Owner {{ record.owner }}
+                  <template v-if="record.visitedAt"> · 最近访问 {{ record.visitedAt }}</template>
+                </div>
+              </div>
+            </div>
           </template>
         </a-table-column>
         <a-table-column title="归属部门" data-index="department" :width="110" />
@@ -85,5 +101,28 @@ const emit = defineEmits<{
   edit: [kb: KnowledgeBase]
   detail: [id: string]
   remove: [id: string]
+  favorite: [id: string]
 }>()
 </script>
+
+<style scoped>
+.fav-star {
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--color-text-3, #86909c);
+  user-select: none;
+  flex: none;
+  transition: transform 0.12s ease, color 0.12s ease;
+}
+.fav-star:hover {
+  transform: scale(1.15);
+  color: #f7ba1e;
+}
+.fav-star.active {
+  color: #f7ba1e;
+}
+.name-main {
+  min-width: 0;
+}
+</style>

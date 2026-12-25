@@ -196,6 +196,82 @@ public class KnowledgeChunkEditService {
         return toView(chunk);
     }
 
+    /**
+     * 校对图片描述 / OCR 文本（T-KB-17）。
+     *
+     * <p>图片切片的正文由「图片描述 + 图片文字」拼成，人工校对后同步重写正文、
+     * 留存旧版本快照并重算关键词与向量，保证检索立即命中新内容；
+     * 仍以 expectedVersion 做乐观锁，并发冲突返回 409。</p>
+     */
+    @Transactional
+    public KnowledgeDtos.ChunkView updateImageText(String chunkId,
+                                                   KnowledgeDtos.ImageTextUpdateRequest request) {
+        KnowledgeChunkEntity chunk = requireChunk(chunkId);
+        KnowledgeBaseEntity kb = requireKb(chunk.getKbId());
+        String actor = ActorContext.get();
+        if (!permissionService.canManage(kb, actor)) {
+            throw new BizException(403, "无权编辑该知识库的图片文本");
+        }
+        if (!"image".equals(chunk.getChunkType())) {
+            throw BizException.badRequest("只有图片切片支持校对图片描述与 OCR 文本");
+        }
+        if (request == null || request.expectedVersion() == null) {
+            throw BizException.badRequest("缺少 expectedVersion，无法校验并发冲突");
+        }
+        if (request.expectedVersion() != chunk.getVersionNo()) {
+            throw BizException.conflict("图片切片已被他人修改（当前 v" + chunk.getVersionNo()
+                    + "，你基于 v" + request.expectedVersion() + "），请刷新后重试");
+        }
+        String imageDesc = request.imageDesc() == null ? "" : request.imageDesc().trim();
+        String ocrText = request.ocrText() == null ? "" : request.ocrText().trim();
+        if (imageDesc.isEmpty() && ocrText.isEmpty()) {
+            throw BizException.badRequest("图片描述与 OCR 文字不能同时为空");
+        }
+        String content = composeImageContent(imageDesc, ocrText, chunk.getDocName());
+        boolean unchanged = content.equals(chunk.getContent())
+                && imageDesc.equals(defaultIfBlank(chunk.getImageDesc()))
+                && ocrText.equals(defaultIfBlank(chunk.getOcrText()));
+        if (unchanged) {
+            return toView(chunk);
+        }
+        int oldVersion = chunk.getVersionNo();
+        ensureSnapshot(chunk, oldVersion, chunk.getContent(), null);
+        int newVersion = oldVersion + 1;
+        chunk.setImageDesc(imageDesc.isEmpty() ? null : imageDesc);
+        chunk.setOcrText(ocrText.isEmpty() ? null : ocrText);
+        chunk.setContent(content);
+        chunk.setVersionNo(newVersion);
+        refreshIndexFields(chunk, kb, content);
+        chunkRepository.save(chunk);
+        saveVersion(chunkId, newVersion, content, actor);
+        syncVector(chunk, kb);
+        auditService.success("校对图片文字", docNameOf(chunk), "知识库",
+                "切片 #" + chunk.getSeq() + " v" + oldVersion + " → v" + newVersion);
+        return toView(chunk);
+    }
+
+    /** 图片切片正文：描述 + OCR，两者都缺失时用文档名兜底，与入库口径一致 */
+    private String composeImageContent(String imageDesc, String ocrText, String docName) {
+        StringBuilder sb = new StringBuilder();
+        if (!imageDesc.isEmpty()) {
+            sb.append("图片描述：").append(imageDesc);
+        }
+        if (!ocrText.isEmpty()) {
+            if (sb.length() > 0) {
+                sb.append('\n');
+            }
+            sb.append("图片文字：").append(ocrText);
+        }
+        if (sb.length() == 0) {
+            sb.append("图片：").append(docName == null ? "未命名" : docName);
+        }
+        return sb.toString();
+    }
+
+    private static String defaultIfBlank(String value) {
+        return value == null ? "" : value;
+    }
+
     /* ============================================================
      * 清理：切片被整体替换（删除文档 / 重建索引 / 删除知识库）时调用
      * ============================================================ */
