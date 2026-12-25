@@ -98,6 +98,11 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-quartz</artifactId>
         </dependency>
+        <!-- T-KB-09：知识库持久化任务队列，Redis 列表做即时唤醒，数据库为任务事实源 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis</artifactId>
+        </dependency>
         <!-- 健康检查与运行指标暴露（生产监控接入 Prometheus 的基础） -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

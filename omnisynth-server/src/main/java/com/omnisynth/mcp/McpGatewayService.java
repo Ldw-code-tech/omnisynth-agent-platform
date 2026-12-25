@@ -69,6 +69,8 @@ public class McpGatewayService {
     private final TenantQuotaService tenantQuotaService;
     /** M14 治理口径的严格参数校验：不合规参数拒绝执行并返回结构化错误（T-M14-04） */
     private final ToolParamValidator toolParamValidator;
+    /** 平台内置知识库 MCP 服务：进程内执行，不经过 HTTP 转发（T-KB-11） */
+    private final KnowledgeMcpServer knowledgeMcpServer;
 
     /** 滑动窗口限流数据：服务 ID → 最近 1 秒的调用时间戳 */
     private final ConcurrentHashMap<String, Deque<Long>> rateWindows = new ConcurrentHashMap<>();
@@ -88,7 +90,8 @@ public class McpGatewayService {
                              com.omnisynth.common.TenantScope tenantScope,
                              GovernanceService governanceService,
                              TenantQuotaService tenantQuotaService,
-                             ToolParamValidator toolParamValidator) {
+                             ToolParamValidator toolParamValidator,
+                             KnowledgeMcpServer knowledgeMcpServer) {
         this.serviceRepository = serviceRepository;
         this.toolRepository = toolRepository;
         this.auditService = auditService;
@@ -101,6 +104,7 @@ public class McpGatewayService {
         this.governanceService = governanceService;
         this.tenantQuotaService = tenantQuotaService;
         this.toolParamValidator = toolParamValidator;
+        this.knowledgeMcpServer = knowledgeMcpServer;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(properties.getMcp().getCallTimeoutMs()))
                 .build();
@@ -140,6 +144,7 @@ public class McpGatewayService {
         entity.setName(name);
         entity.setCode(code);
         entity.setSystem(defaultIfBlank(request.system(), "其他"));
+        entity.setSource("外部接入");
         entity.setTransport(defaultIfBlank(request.transport(), "Streamable HTTP"));
         entity.setAuth(defaultIfBlank(request.auth(), "API Key"));
         entity.setEndpoint(defaultIfBlank(request.endpoint(), "mock://" + code));
@@ -449,13 +454,14 @@ public class McpGatewayService {
         boolean ok;
         String message;
         String endpoint = service.getEndpoint();
-        boolean mock = endpoint == null || endpoint.isBlank()
+        boolean builtin = KnowledgeMcpServer.supports(service);
+        boolean mock = builtin || endpoint == null || endpoint.isBlank()
                 || endpoint.startsWith("mock://")
                 || !properties.getMcp().isAllowRealCalls();
         try {
             if (mock) {
                 ok = true;
-                message = "演示端点连通正常";
+                message = builtin ? "平台内置服务，进程内直连" : "演示端点连通正常";
             } else {
                 validateEndpoint(endpoint);
                 StringBuilder detail = new StringBuilder();
@@ -557,6 +563,80 @@ public class McpGatewayService {
     }
 
     /**
+     * 平台 MCP 服务端入口（T-KB-11）：标准 JSON-RPC 2.0。
+     *
+     * <p>外部 IDE / Agent 以 Streamable HTTP 方式接入
+     * {@code POST /api/v1/mcp/services/{id}/rpc}，支持 {@code initialize}、
+     * {@code tools/list} 与 {@code tools/call}。调用沿用网关的鉴权、参数校验、
+     * 限流熔断、配额计量与审计链路，调用记录统一进入「调用 MCP 工具」审计。</p>
+     */
+    public Map<String, Object> handleRpc(String serviceId, Map<String, Object> body) {
+        Object id = body == null ? null : body.get("id");
+        String method = body == null || body.get("method") == null
+                ? "" : String.valueOf(body.get("method"));
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("jsonrpc", "2.0");
+        if (id != null) {
+            response.put("id", id);
+        }
+        try {
+            McpServiceEntity service = require(serviceId);
+            Object result;
+            if ("initialize".equals(method)) {
+                result = Map.of(
+                        "protocolVersion", "2024-11-05",
+                        "capabilities", Map.of("tools", Map.of()),
+                        "serverInfo", Map.of("name", service.getName(), "version", "1.0.0"));
+            } else if ("tools/list".equals(method)) {
+                List<Map<String, Object>> tools = new ArrayList<>();
+                for (McpToolEntity tool : toolRepository.findByServiceIdOrderByNameAsc(serviceId)) {
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("name", tool.getName());
+                    item.put("description", tool.getDescription());
+                    item.put("inputSchema", parseSample(tool.getInputSchema()));
+                    tools.add(item);
+                }
+                result = Map.of("tools", tools);
+            } else if ("tools/call".equals(method)) {
+                result = rpcToolsCall(service, body);
+            } else if ("notifications/initialized".equals(method) || "ping".equals(method)) {
+                result = Map.of();
+            } else {
+                response.put("error", Map.of("code", -32601, "message", "不支持的方法：" + method));
+                return response;
+            }
+            response.put("result", result);
+        } catch (BizException e) {
+            response.put("error", Map.of("code", -32000, "message", e.getMessage()));
+        } catch (Exception e) {
+            log.warn("平台 MCP 端点调用异常：{} {}", method, e.getMessage());
+            response.put("error", Map.of("code", -32603, "message", "服务端异常：" + e.getMessage()));
+        }
+        return response;
+    }
+
+    /** JSON-RPC tools/call：解析 params.name / params.arguments 后复用统一调用主流程 */
+    @SuppressWarnings("unchecked")
+    private Object rpcToolsCall(McpServiceEntity service, Map<String, Object> body) {
+        Object paramsNode = body.get("params");
+        if (!(paramsNode instanceof Map<?, ?> rawParams)) {
+            throw BizException.badRequest("tools/call 缺少 params");
+        }
+        String toolName = rawParams.get("name") == null ? "" : String.valueOf(rawParams.get("name"));
+        if (toolName.isBlank()) {
+            throw BizException.badRequest("tools/call 缺少工具名称");
+        }
+        Map<String, Object> args = rawParams.get("arguments") instanceof Map<?, ?> rawArgs
+                ? new LinkedHashMap<>((Map<String, Object>) rawArgs) : new LinkedHashMap<>();
+        McpToolEntity tool = toolRepository.findByServiceIdAndName(service.getId(), toolName)
+                .orElseThrow(() -> BizException.notFound("工具不存在：" + toolName));
+        if (!tool.isEnabled()) {
+            throw BizException.badRequest("工具已停用：" + toolName);
+        }
+        return doInvoke(service, tool, args, false).result();
+    }
+
+    /**
      * 运行引擎调用：根据 tool 节点配置解析服务与工具。
      *
      * <p>支持两种写法：</p>
@@ -641,6 +721,10 @@ public class McpGatewayService {
 
     /** 按传输协议转发：stdio / SSE / Streamable HTTP 三种传输统一 JSON-RPC 信封 */
     private Object call(McpServiceEntity service, String tool, Map<String, Object> params, String traceId) throws Exception {
+        // 平台内置服务（T-KB-11）：进程内直连知识库检索实现，不走 HTTP 转发
+        if (KnowledgeMcpServer.supports(service)) {
+            return knowledgeMcpServer.call(tool, params);
+        }
         String transport = service.getTransport() == null ? "Streamable HTTP" : service.getTransport();
         if ("stdio".equalsIgnoreCase(transport)) {
             return realStdioCall(service, tool, params, traceId);
@@ -1226,6 +1310,7 @@ public class McpGatewayService {
         entity.setName(name);
         entity.setCode(code);
         entity.setSystem(system);
+        entity.setSource("外部接入");
         entity.setTransport(transport);
         entity.setAuth(auth);
         entity.setEndpoint(endpoint);
@@ -1450,7 +1535,8 @@ public class McpGatewayService {
                 entity.getUpdatedAt() == null ? "" : entity.getUpdatedAt().format(TIME_FMT),
                 entity.getHealthStatus(), entity.getLastHealthAt() == null ? ""
                         : entity.getLastHealthAt().format(TIME_FMT),
-                entity.getHealthLatency());
+                entity.getHealthLatency(),
+                entity.getSource() == null ? "外部接入" : entity.getSource());
     }
 
     private McpDtos.ToolView toToolView(McpToolEntity tool) {

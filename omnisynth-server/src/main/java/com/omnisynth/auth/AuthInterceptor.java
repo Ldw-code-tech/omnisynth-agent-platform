@@ -68,6 +68,14 @@ public class AuthInterceptor implements HandlerInterceptor {
             return true;
         }
 
+        // 平台 MCP 端点（T-KB-11）：外部 IDE / Agent 仅携带 X-App-Key 接入，
+        // 密钥由控制器校验，并通过 ActorContext 覆盖为应用身份
+        if (uri.startsWith("/api/v1/mcp/services/") && uri.endsWith("/rpc")
+                && request.getHeader("X-App-Key") != null) {
+            ActorContext.set("MCP 应用");
+            return true;
+        }
+
         if (!properties.getAuth().isEnabled()) {
             // 开发态：优先使用有效 JWT 解析出的操作人（JwtAuthenticationFilter 已写入），
             // 保证租户隔离与配额计量在联调时按真实身份生效

@@ -110,44 +110,199 @@
       </a-tabs>
 
       <a-divider />
-      <div class="row between mb8">
-        <span class="small muted">已有文档 {{ docList.length }} 篇</span>
-        <a-link v-if="serverMode" @click="loadDocs()">刷新状态</a-link>
-      </div>
-      <div v-if="!docList.length" class="empty-box">
-        <icon-file :size="24" />
-        <div class="mt8">
-          {{ serverMode ? '暂无文档，先上传一篇试试' : '演示环境未接入文档管理，请连接后端服务' }}
+      <div class="doc-layout">
+        <!-- 文件夹树（T-KB-06）：支持三级层级，点击按文件夹过滤文档 -->
+        <div class="folder-pane">
+          <div class="folder-item" :class="{ active: !activeFolderId }" @click="selectFolder('')">
+            全部文档
+          </div>
+          <div
+            class="folder-item"
+            :class="{ active: activeFolderId === 'root' }"
+            @click="selectFolder('root')"
+          >
+            根目录
+          </div>
+          <div
+            v-for="f in folders"
+            :key="f.id"
+            class="folder-item"
+            :class="{ active: activeFolderId === f.id }"
+            :style="{ paddingLeft: `${8 + folderDepth(f) * 12}px` }"
+            @click="selectFolder(f.id)"
+          >
+            {{ f.name }}<span class="small muted"> {{ f.docCount }}</span>
+          </div>
+          <div v-if="folderAdding" class="mt8">
+            <a-input
+              v-model="folderName"
+              size="small"
+              placeholder="文件夹名称"
+              @press-enter="createFolder"
+            />
+            <div class="row between mt8">
+              <a-link class="small" @click="folderAdding = false">取消</a-link>
+              <a-link class="small" @click="createFolder">创建</a-link>
+            </div>
+          </div>
+          <template v-else>
+            <a-link class="folder-act" @click="folderAdding = true">+ 新建文件夹</a-link>
+            <a-link
+              v-if="activeFolderId && activeFolderId !== 'root'"
+              class="folder-act"
+              status="danger"
+              @click="removeFolder"
+            >
+              删除当前文件夹
+            </a-link>
+          </template>
+        </div>
+
+        <div class="doc-pane">
+          <div class="row between mb8">
+            <span class="small muted">
+              已有文档 {{ docList.length }} 篇<span v-if="selectedIds.length">
+                ，已选 {{ selectedIds.length }} 篇</span
+              >
+            </span>
+            <div class="row gap8">
+              <a-select
+                v-model="activeTagId"
+                size="small"
+                placeholder="标签筛选"
+                allow-clear
+                style="width: 130px"
+                @change="loadDocs()"
+              >
+                <a-option v-for="t in tags" :key="t.id" :value="t.id">
+                  {{ t.name }}（{{ t.docCount }}）
+                </a-option>
+              </a-select>
+              <a-link v-if="serverMode" @click="loadDocs()">刷新状态</a-link>
+            </div>
+          </div>
+          <div v-if="selectedIds.length" class="row gap8 mb8">
+            <a-button size="mini" @click="openBatchTag">批量打标签</a-button>
+            <a-button size="mini" @click="openBatchMove">批量移动</a-button>
+            <a-link class="small" @click="selectedIds = []">清空选择</a-link>
+          </div>
+          <div v-if="!docList.length" class="empty-box">
+            <icon-file :size="24" />
+            <div class="mt8">
+              {{ serverMode ? '暂无文档，先上传一篇试试' : '演示环境未接入文档管理，请连接后端服务' }}
+            </div>
+          </div>
+          <div v-for="d in docList" :key="d.id" class="cite-item">
+            <div class="row between">
+              <b class="row gap8">
+                <a-checkbox
+                  :model-value="selectedIds.includes(d.id)"
+                  @change="checked => toggleSelect(d.id, Boolean(checked))"
+                />
+                {{ d.fileName }}
+              </b>
+              <span class="chip" :class="docStatusClass(d.status)">{{ d.status }}</span>
+            </div>
+            <span class="small muted">
+              {{ d.fileType }} · {{ d.sizeBytes }} B · {{ d.chunks }} 段 ·
+              {{ sourceTypeLabel(d.sourceType) }} · v{{ d.versionNo ?? 1 }} · {{ d.uploadedAt }}
+            </span>
+            <div v-if="d.tags?.length" class="tag-row mt8">
+              <span v-for="t in d.tags" :key="t.id" class="chip">{{ t.name }}</span>
+            </div>
+            <div v-if="metaEntries(d).length" class="small muted mt8 meta-row">
+              <span v-for="[key, value] in metaEntries(d)" :key="key" class="meta-chip">
+                {{ key }}：{{ value }}
+              </span>
+            </div>
+            <div
+              v-if="d.status === '处理中' || ((d.progress ?? 0) > 0 && d.status !== '已完成')"
+              class="bar thin mt8"
+            >
+              <i :style="{ width: `${Math.min(100, d.progress ?? 0)}%` }"></i>
+            </div>
+            <div v-if="d.errorMessage" class="small error-text">失败原因：{{ d.errorMessage }}</div>
+            <div class="doc-acts">
+              <a-link v-if="d.status === '失败'" @click="retryDoc(d)">重试解析</a-link>
+              <a-link v-if="d.status === '已完成'" @click="openChunks(d)">分块编辑</a-link>
+              <a-link @click="openDocTag(d)">标签</a-link>
+              <a-link @click="openMetadata(d)">元数据</a-link>
+              <a-link v-if="d.sourceUri" @click="openUri(d.sourceUri)">查看来源</a-link>
+              <a-link v-if="d.status === '已完成'" @click="exportDocs([d.id])">回写工作空间</a-link>
+              <a-link status="danger" @click="removeDoc(d)">删除</a-link>
+            </div>
+          </div>
+          <div v-if="exportableCount > 0" class="row between mt8">
+            <span class="small muted">已完成的文档可一键回写到工作空间，供任务直接引用</span>
+            <a-button size="small" :loading="exporting" @click="exportDocs([])">
+              全部回写（{{ exportableCount }}）
+            </a-button>
+          </div>
         </div>
       </div>
-      <div v-for="d in docList" :key="d.id" class="cite-item">
-        <div class="row between">
-          <b>{{ d.fileName }}</b>
-          <span class="chip" :class="docStatusClass(d.status)">{{ d.status }}</span>
+
+      <!-- 标签设置：覆盖式保存，留空表示清空 -->
+      <a-modal
+        v-model:visible="tagModalVisible"
+        title="设置文档标签"
+        :on-before-ok="saveTags"
+        ok-text="保存"
+        cancel-text="取消"
+      >
+        <div v-if="!tags.length" class="small muted">暂无标签，可在下方直接新建</div>
+        <a-checkbox-group v-model="tagDraft">
+          <a-checkbox v-for="t in tags" :key="t.id" :value="t.id">{{ t.name }}</a-checkbox>
+        </a-checkbox-group>
+        <a-divider />
+        <div class="row gap8">
+          <a-input v-model="newTagName" size="small" placeholder="新标签名称" style="width: 160px" />
+          <a-button size="small" :loading="tagCreating" @click="createTag">新建标签</a-button>
         </div>
-        <span class="small muted">
-          {{ d.fileType }} · {{ d.sizeBytes }} B · {{ d.chunks }} 段 · {{ sourceTypeLabel(d.sourceType) }} · v{{
-            d.versionNo ?? 1
-          }}
-          · {{ d.uploadedAt }}
-        </span>
-        <div v-if="d.status === '处理中' || ((d.progress ?? 0) > 0 && d.status !== '已完成')" class="bar thin mt8">
-          <i :style="{ width: `${Math.min(100, d.progress ?? 0)}%` }"></i>
+      </a-modal>
+
+      <!-- 批量移动：不选表示移到根目录 -->
+      <a-modal
+        v-model:visible="moveModalVisible"
+        title="移动到文件夹"
+        :on-before-ok="saveMove"
+        ok-text="移动"
+        cancel-text="取消"
+      >
+        <a-select
+          v-model="moveFolderId"
+          placeholder="根目录（不选表示根目录）"
+          allow-clear
+          style="width: 100%"
+        >
+          <a-option v-for="f in folders" :key="f.id" :value="f.id">{{ f.path }}</a-option>
+        </a-select>
+      </a-modal>
+
+      <!-- 自定义元数据：整体覆盖，最多 20 项 -->
+      <a-modal
+        v-model:visible="metaModalVisible"
+        title="自定义元数据"
+        :on-before-ok="saveMetadata"
+        ok-text="保存"
+        cancel-text="取消"
+      >
+        <div class="small muted mb8">最多 20 项，例如 部门 / 密级 / 版本号 / 生效日期</div>
+        <div v-for="(item, idx) in metaDraft" :key="idx" class="row gap8 mb8">
+          <a-input v-model="item.key" placeholder="字段名" size="small" style="width: 150px" />
+          <a-input v-model="item.value" placeholder="值" size="small" style="flex: 1" />
+          <a-link class="small" status="danger" @click="metaDraft.splice(idx, 1)">删除</a-link>
         </div>
-        <div v-if="d.errorMessage" class="small error-text">失败原因：{{ d.errorMessage }}</div>
-        <div class="doc-acts">
-          <a-link v-if="d.status === '失败'" @click="retryDoc(d)">重试解析</a-link>
-          <a-link v-if="d.sourceUri" @click="openUri(d.sourceUri)">查看来源</a-link>
-          <a-link v-if="d.status === '已完成'" @click="exportDocs([d.id])">回写工作空间</a-link>
-          <a-link status="danger" @click="removeDoc(d)">删除</a-link>
-        </div>
-      </div>
-      <div v-if="exportableCount > 0" class="row between mt8">
-        <span class="small muted">已完成的文档可一键回写到工作空间，供任务直接引用</span>
-        <a-button size="small" :loading="exporting" @click="exportDocs([])">
-          全部回写（{{ exportableCount }}）
-        </a-button>
-      </div>
+        <a-link class="small" @click="metaDraft.push({ key: '', value: '' })">+ 添加字段</a-link>
+      </a-modal>
+
+      <!-- 分块编辑：切片编辑、历史版本与回滚 -->
+      <KnowledgeChunkDrawer
+        :visible="chunkVisible"
+        :kb="kb"
+        :doc="chunkDoc"
+        :server-mode="serverMode"
+        @close="chunkVisible = false"
+      />
     </div>
   </a-drawer>
 </template>
@@ -169,10 +324,13 @@ import type {
   ChunkStrategy,
   KnowledgeBase,
   KnowledgeDocView,
+  KnowledgeFolderView,
   KnowledgeSource,
-  KnowledgeSourceItem
+  KnowledgeSourceItem,
+  KnowledgeTagView
 } from '@/types'
 import { STRATEGIES, docStatusClass, sourceTypeLabel, strategyLabel } from './shared'
+import KnowledgeChunkDrawer from './KnowledgeChunkDrawer.vue'
 
 const props = defineProps<{
   visible: boolean
@@ -210,6 +368,33 @@ const previewLoading = ref(false)
 /** 当前选中的数据源定义：用于渲染动态参数表单 */
 const currentSource = computed(() => sources.value.find(s => s.code === dsForm.code) ?? null)
 
+/* ---- T-KB-06 文件夹 / 标签 / 自定义元数据 ---- */
+
+const folders = ref<KnowledgeFolderView[]>([])
+const tags = ref<KnowledgeTagView[]>([])
+/** 当前文件夹过滤：空表示全部，root 表示根目录 */
+const activeFolderId = ref('')
+const activeTagId = ref('')
+/** 选中的文档：批量移动与批量打标签 */
+const selectedIds = ref<string[]>([])
+const folderAdding = ref(false)
+const folderName = ref('')
+/** 标签弹窗 */
+const tagModalVisible = ref(false)
+const tagDraft = ref<string[]>([])
+const newTagName = ref('')
+const tagCreating = ref(false)
+/** 移动弹窗 */
+const moveModalVisible = ref(false)
+const moveFolderId = ref('')
+/** 元数据弹窗 */
+const metaModalVisible = ref(false)
+const metaDraft = ref<{ key: string; value: string }[]>([])
+const metaDocId = ref('')
+/** 分块编辑抽屉（T-KB-07） */
+const chunkVisible = ref(false)
+const chunkDoc = ref<KnowledgeDocView | null>(null)
+
 /** 每次打开重置表单与列表，并拉取最新文档与数据源清单 */
 watch(
   () => props.visible,
@@ -228,10 +413,16 @@ watch(
     dsForm.code = ''
     dsForm.params = {}
     dsForm.itemId = ''
+    activeFolderId.value = ''
+    activeTagId.value = ''
+    selectedIds.value = []
+    folderAdding.value = false
+    folderName.value = ''
     if (props.serverMode) {
       try {
         docList.value = await runtime.listKnowledgeDocs(kb?.id ?? '')
         sources.value = await runtime.listKnowledgeSources()
+        await loadGovernance()
       } catch (e) {
         Message.error((e as Error).message || '文档列表加载失败')
       }
@@ -243,16 +434,207 @@ function close() {
   emit('close')
 }
 
-/** 刷新文档状态：异步入库完成后可看到切片数与最终状态 */
+/** 刷新文档状态：带文件夹与标签过滤，入库完成后可看到切片数与最终状态 */
 async function loadDocs() {
   const kb = props.kb
   if (!kb) return
   try {
-    docList.value = await runtime.listKnowledgeDocs(kb.id)
+    docList.value = await runtime.listKnowledgeDocs(kb.id, {
+      folderId: activeFolderId.value || undefined,
+      tagId: activeTagId.value || undefined
+    })
     emit('changed')
   } catch (e) {
     Message.error((e as Error).message || '文档列表刷新失败')
   }
+}
+
+/** 加载文件夹与标签：文档增删、移动或打标签后需要刷新计数 */
+async function loadGovernance() {
+  const kb = props.kb
+  if (!kb) return
+  try {
+    folders.value = await runtime.listKnowledgeFolders(kb.id)
+    tags.value = await runtime.listKnowledgeTags()
+  } catch {
+    folders.value = []
+    tags.value = []
+  }
+}
+
+/** 切换文件夹过滤 */
+function selectFolder(folderId: string) {
+  activeFolderId.value = folderId
+  loadDocs()
+}
+
+/** 文件夹层级：按路径段数估算缩进，最多两级缩进避免撑破窄栏 */
+function folderDepth(folder: KnowledgeFolderView): number {
+  return Math.min(2, Math.max(0, folder.path.split('/').filter(Boolean).length - 1))
+}
+
+/** 新建文件夹：当前选中普通文件夹时作为父级，选中全部/根目录时建在根目录 */
+async function createFolder() {
+  const kb = props.kb
+  if (!kb) return
+  const name = folderName.value.trim()
+  if (!name) {
+    Message.warning('请填写文件夹名称')
+    return
+  }
+  try {
+    const parentId = activeFolderId.value && activeFolderId.value !== 'root'
+      ? activeFolderId.value
+      : undefined
+    await runtime.createKnowledgeFolder(kb.id, { name, parentId })
+    folderName.value = ''
+    folderAdding.value = false
+    Message.success(`文件夹「${name}」已创建`)
+    await loadGovernance()
+  } catch (e) {
+    Message.error((e as Error).message || '文件夹创建失败')
+  }
+}
+
+/** 删除当前文件夹：非空文件夹后端会拒绝，前端先提示 */
+function removeFolder() {
+  const kb = props.kb
+  if (!kb || !activeFolderId.value || activeFolderId.value === 'root') return
+  const folderId = activeFolderId.value
+  const folder = folders.value.find(f => f.id === folderId)
+  Modal.confirm({
+    title: '删除文件夹',
+    content: `确认删除文件夹「${folder?.name || ''}」？仅空文件夹可删除。`,
+    okText: '删除',
+    cancelText: '取消',
+    onOk: async () => {
+      await runtime.deleteKnowledgeFolder(kb.id, folderId)
+      activeFolderId.value = ''
+      Message.success('文件夹已删除')
+      await loadGovernance()
+      await loadDocs()
+    }
+  })
+}
+
+/** 勾选文档：批量操作的范围 */
+function toggleSelect(docId: string, checked: boolean) {
+  const next = new Set(selectedIds.value)
+  if (checked) next.add(docId)
+  else next.delete(docId)
+  selectedIds.value = Array.from(next)
+}
+
+/** 文档元数据键值对：模板中按 [key, value] 渲染 */
+function metaEntries(doc: KnowledgeDocView): [string, string][] {
+  return Object.entries(doc.metadata ?? {})
+}
+
+/** 打开单文档标签弹窗：回填当前标签 */
+function openDocTag(doc: KnowledgeDocView) {
+  selectedIds.value = [doc.id]
+  tagDraft.value = (doc.tags ?? []).map(t => t.id)
+  tagModalVisible.value = true
+}
+
+/** 打开批量打标签：以已选文档为范围 */
+function openBatchTag() {
+  tagDraft.value = []
+  tagModalVisible.value = true
+}
+
+/** 保存标签：覆盖式设置 */
+async function saveTags() {
+  const kb = props.kb
+  if (!kb || !selectedIds.value.length) return true
+  try {
+    await runtime.tagKnowledgeDocs(kb.id, selectedIds.value, tagDraft.value)
+    Message.success('标签已更新')
+    tagModalVisible.value = false
+    await loadGovernance()
+    await loadDocs()
+  } catch (e) {
+    Message.error((e as Error).message || '标签保存失败')
+  }
+  return true
+}
+
+/** 弹窗内新建标签：创建后自动勾选，省去二次选择 */
+async function createTag() {
+  const name = newTagName.value.trim()
+  if (!name) {
+    Message.warning('请填写标签名称')
+    return
+  }
+  tagCreating.value = true
+  try {
+    const created = await runtime.createKnowledgeTag({ name })
+    tags.value = await runtime.listKnowledgeTags()
+    tagDraft.value = [...tagDraft.value, created.id]
+    newTagName.value = ''
+    Message.success(`标签「${name}」已创建`)
+  } catch (e) {
+    Message.error((e as Error).message || '标签创建失败')
+  } finally {
+    tagCreating.value = false
+  }
+}
+
+/** 打开批量移动 */
+function openBatchMove() {
+  moveFolderId.value = ''
+  moveModalVisible.value = true
+}
+
+/** 保存移动：不选文件夹表示移到根目录 */
+async function saveMove() {
+  const kb = props.kb
+  if (!kb || !selectedIds.value.length) return true
+  try {
+    await runtime.moveKnowledgeDocs(kb.id, selectedIds.value, moveFolderId.value || undefined)
+    Message.success('文档已移动')
+    moveModalVisible.value = false
+    selectedIds.value = []
+    await loadGovernance()
+    await loadDocs()
+  } catch (e) {
+    Message.error((e as Error).message || '移动失败')
+  }
+  return true
+}
+
+/** 打开元数据编辑：回填现有键值对 */
+function openMetadata(doc: KnowledgeDocView) {
+  metaDocId.value = doc.id
+  metaDraft.value = Object.entries(doc.metadata ?? {}).map(([key, value]) => ({ key, value }))
+  if (!metaDraft.value.length) metaDraft.value = [{ key: '', value: '' }]
+  metaModalVisible.value = true
+}
+
+/** 保存元数据：整体覆盖，空字段名忽略 */
+async function saveMetadata() {
+  const kb = props.kb
+  if (!kb || !metaDocId.value) return true
+  const metadata: Record<string, string> = {}
+  for (const item of metaDraft.value) {
+    const key = item.key.trim()
+    if (key) metadata[key] = item.value.trim()
+  }
+  try {
+    await runtime.updateKnowledgeDocMetadata(kb.id, metaDocId.value, metadata)
+    Message.success('元数据已保存')
+    metaModalVisible.value = false
+    await loadDocs()
+  } catch (e) {
+    Message.error((e as Error).message || '元数据保存失败')
+  }
+  return true
+}
+
+/** 打开分块编辑（T-KB-07） */
+function openChunks(doc: KnowledgeDocView) {
+  chunkDoc.value = doc
+  chunkVisible.value = true
 }
 
 /** 入库成功统一后处理：刷新文档与知识库列表，并延时补刷一次以看到异步入库最终状态 */
@@ -540,5 +922,59 @@ async function exportDocs(docIds: string[]) {
 }
 .bar.thin {
   height: 4px;
+}
+/* 文档区左右分栏：左侧文件夹树，右侧文档列表 */
+.doc-layout {
+  display: flex;
+  gap: 12px;
+}
+.folder-pane {
+  width: 150px;
+  flex: none;
+  border-right: 1px dashed var(--line-2);
+  padding-right: 10px;
+}
+.folder-item {
+  font-size: 12.5px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.folder-item:hover {
+  background: var(--fill-1);
+}
+.folder-item.active {
+  background: var(--fill-2, var(--fill-1));
+  color: var(--primary-6, #165dff);
+  font-weight: 600;
+}
+.folder-act {
+  display: block;
+  font-size: 12px;
+  margin-top: 8px;
+}
+.doc-pane {
+  flex: 1;
+  min-width: 0;
+}
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.meta-chip {
+  background: var(--fill-1);
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 11.5px;
 }
 </style>

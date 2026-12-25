@@ -46,6 +46,29 @@
       </div>
     </div>
 
+    <!-- 配额用量（T-KB-08）：存储 / 文档数 / 今日检索次数，超限时后端直接拦截 -->
+    <div v-if="quota" class="quota-bar">
+      <div class="row between">
+        <span class="small">
+          存储 {{ formatBytes(quota.storageUsedBytes) }} /
+          {{ quota.storageLimitBytes ? formatBytes(quota.storageLimitBytes) : '不限' }}
+          <span class="muted">（{{ quota.storagePercent }}%）</span>
+        </span>
+        <span class="small">
+          文档 {{ quota.docUsed }} / {{ quota.docLimit || '不限' }} 篇
+        </span>
+        <span class="small">
+          今日检索 {{ quota.retrieveUsedToday }} / {{ quota.retrievePerDay || '不限' }} 次
+        </span>
+      </div>
+      <a-progress
+        :percent="Math.min(100, quota.storagePercent) / 100"
+        :show-text="false"
+        size="small"
+        class="mt8"
+      />
+    </div>
+
     <!-- 知识库列表：展示归属、文档/切片规模、检索方式、可见性与绑定智能体 -->
     <KnowledgeTable
       :list="list"
@@ -121,7 +144,7 @@ import { Message, Modal } from '@arco-design/web-vue'
 import { IconBook, IconFile, IconPlus, IconStorage, IconThunderbolt, IconTool } from '@arco-design/web-vue/es/icon'
 import { api } from '@/api'
 import { runtime, runtimeAvailable } from '@/api/runtime'
-import type { KnowledgeBase } from '@/types'
+import type { KnowledgeBase, KnowledgeQuota } from '@/types'
 import KnowledgeTable from './knowledge/KnowledgeTable.vue'
 import KnowledgeFormModal from './knowledge/KnowledgeFormModal.vue'
 import KnowledgeTestDrawer from './knowledge/KnowledgeTestDrawer.vue'
@@ -153,6 +176,31 @@ const detailVisible = ref(false)
 const detailKb = ref<KnowledgeBase | null>(null)
 // 运维与迁移抽屉
 const opsVisible = ref(false)
+// 知识库配额用量（T-KB-08）：存储 / 文档数 / 今日检索次数
+const quota = ref<KnowledgeQuota | null>(null)
+
+/** 配额用量拉取：失败不阻断页面，仅隐藏配额条 */
+async function loadQuota() {
+  if (!serverMode.value) return
+  try {
+    quota.value = await runtime.getKnowledgeQuota()
+  } catch {
+    quota.value = null
+  }
+}
+
+/** 字节转可读体积：配额条展示用 */
+function formatBytes(bytes: number): string {
+  if (!bytes) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let value = bytes
+  let unit = 0
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024
+    unit += 1
+  }
+  return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`
+}
 
 /** 头部指标：知识库数、文档数、切片数与向量化完成率，用于评估知识资产健康度 */
 const metrics = computed(() => {
@@ -172,6 +220,7 @@ async function reload() {
   } catch (e) {
     Message.error((e as Error).message || '知识库列表刷新失败')
   }
+  await loadQuota()
 }
 
 /** 打开新建/编辑弹窗：传入已存在知识库即为编辑，字段由弹窗内部回填 */
@@ -238,6 +287,7 @@ onMounted(async () => {
       list.value = await runtime.listKnowledgeBases()
       // 文件类型清单用于上传提示，失败不影响主流程
       fileTypes.value = await runtime.listKnowledgeFileTypes().catch(() => [])
+      await loadQuota()
     } else {
       list.value = await api.listKnowledge()
     }
@@ -248,3 +298,13 @@ onMounted(async () => {
   }
 })
 </script>
+
+<style scoped>
+.quota-bar {
+  border: 1px solid var(--line-2);
+  background: var(--fill-1);
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+}
+</style>

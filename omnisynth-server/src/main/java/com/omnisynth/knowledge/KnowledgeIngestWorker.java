@@ -49,6 +49,10 @@ public class KnowledgeIngestWorker {
     private final VectorStoreRouter vectorStoreRouter;
     private final TransactionTemplate transactionTemplate;
     private final ObjectMapper objectMapper;
+    /** 任务状态流转（T-KB-09）：成功完成 / 失败退避 / 最终失败 */
+    private final KnowledgeTaskStore taskStore;
+    /** 切片版本历史（T-KB-07）：重建索引替换切片时一并清理 */
+    private final KnowledgeChunkVersionRepository versionRepository;
 
     public KnowledgeIngestWorker(KnowledgeDocRepository docRepository,
                                  KnowledgeChunkRepository chunkRepository,
@@ -58,7 +62,9 @@ public class KnowledgeIngestWorker {
                                  ChunkStrategies chunkStrategies,
                                  VectorStoreRouter vectorStoreRouter,
                                  PlatformTransactionManager transactionManager,
-                                 ObjectMapper objectMapper) {
+                                 ObjectMapper objectMapper,
+                                 KnowledgeTaskStore taskStore,
+                                 KnowledgeChunkVersionRepository versionRepository) {
         this.docRepository = docRepository;
         this.chunkRepository = chunkRepository;
         this.baseRepository = baseRepository;
@@ -68,92 +74,55 @@ public class KnowledgeIngestWorker {
         this.vectorStoreRouter = vectorStoreRouter;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.objectMapper = objectMapper;
+        this.taskStore = taskStore;
+        this.versionRepository = versionRepository;
     }
 
     /**
-     * 异步入库入口（兼容一期签名）：按知识库配置的默认策略切分。
+     * 任务执行入口（T-KB-09）：由派发器认领任务后投递到知识库线程池。
      *
-     * @param docId   文档 ID
-     * @param kbId    所属知识库 ID
-     * @param content 已清洗的正文
+     * <p>任务状态（尝试次数、退避重排、最终失败）由 {@link KnowledgeTaskStore}
+     * 统一维护：成功标记完成；失败时未达上限则退避重试并让文档回到「待处理」，
+     * 达到上限才把文档置为「失败」并写明原因。</p>
      */
     @Async("knowledgeExecutor")
-    public void ingestAsync(String docId, String kbId, String content) {
-        ingestAsync(docId, kbId, content, null);
-    }
-
-    /**
-     * 异步入库（M17 增强）：支持指定切分策略与页码信息。
-     *
-     * @param docId    文档 ID
-     * @param kbId     所属知识库 ID
-     * @param content  已解析正文
-     * @param pageSpans 页码区间，可为空（此时按字符量估算页码）
-     */
-    @Async("knowledgeExecutor")
-    public void ingestAsync(String docId, String kbId, String content,
-                            List<KnowledgeDtos.PageSpan> pageSpans) {
+    public void executeTask(String taskId) {
+        KnowledgeTaskEntity task = taskStore.get(taskId);
+        if (task == null || !"处理中".equals(task.getStatus())) {
+            return;
+        }
+        String docId = task.getDocId();
         long start = System.currentTimeMillis();
-        markProcessing(docId);
         try {
-            KnowledgeDocEntity doc = docRepository.findById(docId).orElse(null);
-            if (doc == null) {
-                log.warn("知识文档已不存在，跳过入库：doc={}", docId);
-                return;
+            KnowledgeTaskStore.TaskPayload payload = taskStore.payloadOf(task);
+            if ("reindex".equals(task.getType())) {
+                prepareReindex(docId);
             }
-            KnowledgeBaseEntity kb = baseRepository.findById(kbId).orElse(null);
-            // 切分参数：文档快照优先，其次知识库配置，最后全局默认
-            String strategy = firstNonBlank(doc.getChunkStrategy(),
-                    kb == null ? null : kb.getChunkStrategy(), textProcessor.defaultStrategy());
-            int size = firstNonZero(doc.getChunkSize(),
-                    kb == null ? null : kb.getChunkSize(), textProcessor.defaultChunkSize());
-            int overlap = doc.getChunkOverlap() > 0 ? doc.getChunkOverlap()
-                    : (kb != null && kb.getChunkOverlap() != null ? kb.getChunkOverlap()
-                    : textProcessor.defaultChunkOverlap());
-
-            List<KnowledgeDtos.PageSpan> spans = pageSpans == null || pageSpans.isEmpty()
-                    ? List.of() : pageSpans;
-            KnowledgeDtos.ParsedContent parsed = new KnowledgeDtos.ParsedContent(
-                    content, Math.max(1, spans.size()), spans, tablesOf(doc), List.of(), doc.getFileName());
-            List<KnowledgeDtos.ChunkPreviewItem> items =
-                    chunkStrategies.split(parsed, strategy, size, overlap);
-            if (items.isEmpty()) {
-                throw new IllegalStateException("未能切分出有效切片，文档可能为空或全部为空白字符");
-            }
-
-            // 向量化在事务外完成（可能走远程 embedding 接口）
-            List<String> texts = items.stream().map(KnowledgeDtos.ChunkPreviewItem::content).toList();
-            List<double[]> vectors = embeddingClient.embedAll(texts);
-
-            List<KnowledgeChunkEntity> saved = transactionTemplate.execute(status ->
-                    persist(docId, kbId, doc, kb, items, vectors, strategy, size, overlap));
-            // MySQL 提交后再写向量库：失败只标记待补偿，主数据不回滚
-            syncVectors(kb, saved);
-
-            long cost = System.currentTimeMillis() - start;
-            transactionTemplate.executeWithoutResult(status -> docRepository.findById(docId)
-                    .ifPresent(entity -> {
-                        entity.setProgress(100);
-                        entity.setParseCostMs(cost);
-                        docRepository.save(entity);
-                    }));
-            log.info("知识文档入库完成：doc={} 策略={} 切片={} 耗时={}ms",
-                    docId, strategy, items.size(), cost);
+            runIngest(docId, task.getKbId(), payload.content(), payload.pageSpans());
+            taskStore.complete(taskId);
+            log.info("知识库任务完成：task={} doc={} 类型={} 尝试={} 耗时={}ms",
+                    taskId, docId, task.getType(), task.getAttempts(), System.currentTimeMillis() - start);
         } catch (Exception e) {
-            log.warn("知识文档入库失败：doc={} 原因={}", docId, e.getMessage());
-            transactionTemplate.executeWithoutResult(status -> markFailed(docId, e.getMessage()));
+            log.warn("知识库任务执行失败：task={} doc={} 第 {} 次尝试 原因={}",
+                    taskId, docId, task.getAttempts(), e.getMessage());
+            boolean willRetry = taskStore.rescheduleOrFail(taskId, e.getMessage());
+            if (willRetry) {
+                transactionTemplate.executeWithoutResult(status -> markQueuedForRetry(docId));
+            } else {
+                transactionTemplate.executeWithoutResult(status -> markFailed(docId, e.getMessage()));
+            }
         }
     }
 
-    /**
-     * 重建索引（T-M17-14）：删除旧切片后按当前配置重新切分向量化。
-     *
-     * <p>与首次入库共用同一条管线，保证重建结果与「重新上传」完全一致。</p>
-     */
-    @Async("knowledgeExecutor")
-    public void reindexAsync(String docId, String content, List<KnowledgeDtos.PageSpan> spans) {
+    /** 重建索引前置（T-M17-14）：先删旧切片并重置文档状态，再走同一条入库管线 */
+    private void prepareReindex(String docId) {
         transactionTemplate.executeWithoutResult(status -> {
-            // 先删旧切片：避免重建后出现重复切片
+            // 先删旧切片：避免重建后出现重复切片；T-KB-07：版本历史随旧切片一并清理
+            List<String> oldChunkIds = chunkRepository.findByDocIdOrderBySeqAsc(docId).stream()
+                    .map(KnowledgeChunkEntity::getId).toList();
+            if (!oldChunkIds.isEmpty()) {
+                versionRepository.deleteByChunkIdIn(oldChunkIds);
+            }
             chunkRepository.deleteByDocId(docId);
             docRepository.findById(docId).ifPresent(doc -> {
                 doc.setStatus("待处理");
@@ -163,8 +132,61 @@ public class KnowledgeIngestWorker {
                 docRepository.save(doc);
             });
         });
-        ingestAsync(docId, docRepository.findById(docId)
-                .map(KnowledgeDocEntity::getKbId).orElse(""), content, spans);
+    }
+
+    /**
+     * 入库主流程：切分 → 向量化 → 落库 → 写向量库。
+     *
+     * <p>异常直接向上抛出，由 {@link #executeTask} 统一按任务策略重试或置失败，
+     * 避免两处各自处理状态造成口径不一致。</p>
+     */
+    private void runIngest(String docId, String kbId, String content,
+                           List<KnowledgeDtos.PageSpan> pageSpans) {
+        long start = System.currentTimeMillis();
+        markProcessing(docId);
+        KnowledgeDocEntity doc = docRepository.findById(docId).orElse(null);
+        if (doc == null) {
+            log.warn("知识文档已不存在，跳过入库：doc={}", docId);
+            return;
+        }
+        KnowledgeBaseEntity kb = baseRepository.findById(kbId).orElse(null);
+        // 切分参数：文档快照优先，其次知识库配置，最后全局默认
+        String strategy = firstNonBlank(doc.getChunkStrategy(),
+                kb == null ? null : kb.getChunkStrategy(), textProcessor.defaultStrategy());
+        int size = firstNonZero(doc.getChunkSize(),
+                kb == null ? null : kb.getChunkSize(), textProcessor.defaultChunkSize());
+        int overlap = doc.getChunkOverlap() > 0 ? doc.getChunkOverlap()
+                : (kb != null && kb.getChunkOverlap() != null ? kb.getChunkOverlap()
+                : textProcessor.defaultChunkOverlap());
+
+        List<KnowledgeDtos.PageSpan> spans = pageSpans == null || pageSpans.isEmpty()
+                ? List.of() : pageSpans;
+        KnowledgeDtos.ParsedContent parsed = new KnowledgeDtos.ParsedContent(
+                content, Math.max(1, spans.size()), spans, tablesOf(doc), List.of(), doc.getFileName());
+        List<KnowledgeDtos.ChunkPreviewItem> items =
+                chunkStrategies.split(parsed, strategy, size, overlap);
+        if (items.isEmpty()) {
+            throw new IllegalStateException("未能切分出有效切片，文档可能为空或全部为空白字符");
+        }
+
+        // 向量化在事务外完成（可能走远程 embedding 接口）
+        List<String> texts = items.stream().map(KnowledgeDtos.ChunkPreviewItem::content).toList();
+        List<double[]> vectors = embeddingClient.embedAll(texts);
+
+        List<KnowledgeChunkEntity> saved = transactionTemplate.execute(status ->
+                persist(docId, kbId, doc, kb, items, vectors, strategy, size, overlap));
+        // MySQL 提交后再写向量库：失败只标记待补偿，主数据不回滚
+        syncVectors(kb, saved);
+
+        long cost = System.currentTimeMillis() - start;
+        transactionTemplate.executeWithoutResult(status -> docRepository.findById(docId)
+                .ifPresent(entity -> {
+                    entity.setProgress(100);
+                    entity.setParseCostMs(cost);
+                    docRepository.save(entity);
+                }));
+        log.info("知识文档入库完成：doc={} 策略={} 切片={} 耗时={}ms",
+                docId, strategy, items.size(), cost);
     }
 
     /* ============================================================
@@ -291,6 +313,17 @@ public class KnowledgeIngestWorker {
                     doc.setParsedAt(LocalDateTime.now());
                     docRepository.save(doc);
                 }));
+    }
+
+    /** 失败待重试（T-KB-09）：文档回到「待处理」，刷新 parsed_at 避免被僵尸巡检误判 */
+    private void markQueuedForRetry(String docId) {
+        docRepository.findById(docId).ifPresent(doc -> {
+            doc.setStatus("待处理");
+            doc.setProgress(0);
+            doc.setErrorMessage(null);
+            doc.setParsedAt(LocalDateTime.now());
+            docRepository.save(doc);
+        });
     }
 
     /** 失败回写：文档置为「失败」并保存可读原因 */

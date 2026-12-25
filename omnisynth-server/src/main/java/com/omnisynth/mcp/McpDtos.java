@@ -34,7 +34,9 @@ public final class McpDtos {
             String updatedAt,
             String healthStatus,
             String lastHealthAt,
-            long healthLatency
+            long healthLatency,
+            /* ---- T-KB-11 追加：平台内置 / 外部接入 ---- */
+            String source
     ) {
     }
 

@@ -618,6 +618,8 @@ export interface McpService {
   healthStatus?: '健康' | '异常' | '未知'
   lastHealthAt?: string
   healthLatency?: number
+  /** 服务来源（T-KB-11）：平台内置 / 外部接入 */
+  source?: '平台内置' | '外部接入'
 }
 
 /** 用户与 RBAC */
@@ -1183,6 +1185,81 @@ export interface KnowledgeDocView {
   chunkStrategy?: string
   embeddingModel?: string
   parsedAt?: string
+  /** ---- T-KB-06 追加：治理字段 ---- */
+  folderId?: string
+  metadata?: Record<string, string>
+  tags?: KnowledgeTagView[]
+}
+
+/** 知识库文件夹（T-KB-06）：path 为完整路径，docCount 为直属文档数 */
+export interface KnowledgeFolderView {
+  id: string
+  kbId: string
+  parentId?: string
+  path: string
+  name: string
+  sortNo: number
+  docCount: number
+}
+
+/** 知识库标签（T-KB-06） */
+export interface KnowledgeTagView {
+  id: string
+  name: string
+  color?: string
+  docCount: number
+}
+
+/** 文档切片（T-KB-07）：分块编辑区展示与编辑 */
+export interface KnowledgeChunkView {
+  id: string
+  kbId: string
+  docId: string
+  docName: string
+  seq: number
+  content: string
+  chunkType: string
+  pageFrom: number
+  pageTo: number
+  headingPath?: string
+  charStart: number
+  charEnd: number
+  versionNo: number
+}
+
+/** 切片历史版本（T-KB-07） */
+export interface KnowledgeChunkVersionView {
+  versionNo: number
+  content: string
+  editor: string
+  createdAt: string
+}
+
+/** 知识库配额与用量（T-KB-08）：上限为 0 表示不限量，剩余额度返回 -1 */
+export interface KnowledgeQuota {
+  tenantId: string
+  storageLimitBytes: number
+  storageUsedBytes: number
+  storageRemainingBytes: number
+  storagePercent: number
+  docLimit: number
+  docUsed: number
+  docRemaining: number
+  docPercent: number
+  retrievePerDay: number
+  retrieveUsedToday: number
+  retrieveRemainingToday: number
+}
+
+/** 知识库活动流条目（T-KB-10） */
+export interface KnowledgeActivity {
+  id: string
+  time: string
+  actor: string
+  action: string
+  result: string
+  resource: string
+  detail: string
 }
 
 /** 解析任务视图（T-M17-02）：进度轮询用 */

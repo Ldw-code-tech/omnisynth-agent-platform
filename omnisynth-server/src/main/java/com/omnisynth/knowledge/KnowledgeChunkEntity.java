@@ -126,4 +126,12 @@ public class KnowledgeChunkEntity {
      */
     @Column(length = 20)
     private String chunkType = "text";
+
+    /**
+     * 切片当前版本号（T-KB-07）：初始 1，每次编辑/回滚 +1。
+     *
+     * <p>同时作为并发编辑的乐观锁依据：编辑请求必须携带 expectedVersion，
+     * 与当前版本不一致说明期间有人改过，返回 409 让调用方刷新后重试。</p>
+     */
+    private int versionNo = 1;
 }

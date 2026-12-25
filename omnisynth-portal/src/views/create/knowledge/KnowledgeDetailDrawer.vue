@@ -6,6 +6,8 @@
     </template>
     <div v-if="kb" class="detail-title">{{ kb.name }}</div>
     <div v-if="kb">
+      <a-tabs v-model:active-key="activeTab" size="small">
+        <a-tab-pane key="info" title="治理信息">
       <div class="kv"><span class="small muted">描述</span><span>{{ kb.description || '—' }}</span></div>
       <div class="kv"><span class="small muted">归属部门</span><span>{{ kb.department }}</span></div>
       <div class="kv"><span class="small muted">负责人</span><span>{{ kb.owner }}</span></div>
@@ -60,6 +62,24 @@
           </div>
         </div>
       </a-spin>
+        </a-tab-pane>
+
+        <!-- 活动流（T-KB-10）：建库/改配置/上传/删除/重建索引/检索等事件按时间倒序 -->
+        <a-tab-pane key="activity" title="活动">
+          <a-spin :loading="activityLoading" style="width: 100%">
+            <div v-if="!activities.length" class="small muted">暂无活动记录</div>
+            <div v-for="a in activities" :key="a.id" class="activity-item">
+              <div class="row between">
+                <span class="small">{{ a.action }}</span>
+                <span class="small muted">{{ a.time }}</span>
+              </div>
+              <div class="small muted">
+                {{ a.actor }} · {{ a.result }}<span v-if="a.detail"> · {{ a.detail }}</span>
+              </div>
+            </div>
+          </a-spin>
+        </a-tab-pane>
+      </a-tabs>
     </div>
   </a-drawer>
 </template>
@@ -73,7 +93,7 @@
 import { ref, watch } from 'vue'
 import { Message } from '@arco-design/web-vue'
 import { runtime } from '@/api/runtime'
-import type { KnowledgeBase, KnowledgeStats } from '@/types'
+import type { KnowledgeActivity, KnowledgeBase, KnowledgeStats } from '@/types'
 import { strategyLabel, visibilityClass } from './shared'
 
 const props = defineProps<{
@@ -86,21 +106,36 @@ const emit = defineEmits<{ close: [] }>()
 
 const stats = ref<KnowledgeStats | null>(null)
 const statsLoading = ref(false)
+/** 页签：治理信息 / 活动流 */
+const activeTab = ref('info')
+/** 活动流（T-KB-10）：该知识库的建库、改配置、入库、检索等事件 */
+const activities = ref<KnowledgeActivity[]>([])
+const activityLoading = ref(false)
 
-/** 打开详情：拉取统计看板，失败不影响基础信息展示 */
+/** 打开详情：拉取统计看板与活动流，失败不影响基础信息展示 */
 watch(
   () => props.visible,
   async shown => {
     if (!shown || !props.kb) return
     stats.value = null
+    activities.value = []
+    activeTab.value = 'info'
     if (!props.serverMode) return
     statsLoading.value = true
+    activityLoading.value = true
     try {
       stats.value = await runtime.getKnowledgeStats()
     } catch (e) {
       Message.error((e as Error).message || '统计看板加载失败')
     } finally {
       statsLoading.value = false
+    }
+    try {
+      activities.value = await runtime.listKnowledgeActivities(props.kb.id, 30)
+    } catch {
+      activities.value = []
+    } finally {
+      activityLoading.value = false
     }
   }
 )
@@ -140,5 +175,12 @@ watch(
   font-size: 18px;
   font-weight: 600;
   margin-top: 4px;
+}
+.activity-item {
+  border-bottom: 1px dashed var(--line-2);
+  padding: 8px 0;
+}
+.activity-item:last-child {
+  border-bottom: none;
 }
 </style>

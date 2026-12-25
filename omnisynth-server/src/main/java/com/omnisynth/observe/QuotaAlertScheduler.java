@@ -117,7 +117,7 @@ public class QuotaAlertScheduler {
      * 告警收件人：显式订阅了 {@code quota} 的用户优先；
      * 无人订阅时退化为全部管理员（默认行为，保证告警不丢）。
      */
-    private List<String> receivers() {
+    public List<String> receivers() {
         List<String> subscribed = subscriptionRepository.findByTopic("quota").stream()
                 .map(ObserveSubscriptionEntity::getUserId)
                 .filter(name -> name != null && !name.isBlank())

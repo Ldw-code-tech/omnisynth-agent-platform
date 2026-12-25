@@ -38,9 +38,21 @@ public class KnowledgeController {
     private static final long MAX_UPLOAD_BYTES = 20L * 1024 * 1024;
 
     private final KnowledgeService knowledgeService;
+    /** 治理能力（T-KB-06）：文件夹树、标签与自定义元数据 */
+    private final KnowledgeGovernanceService governanceService;
+    /** 切片编辑（T-KB-07）：分块编辑、版本历史、回滚 */
+    private final KnowledgeChunkEditService chunkEditService;
+    /** 配额与限流（T-KB-08） */
+    private final KnowledgeQuotaService quotaService;
 
-    public KnowledgeController(KnowledgeService knowledgeService) {
+    public KnowledgeController(KnowledgeService knowledgeService,
+                               KnowledgeGovernanceService governanceService,
+                               KnowledgeChunkEditService chunkEditService,
+                               KnowledgeQuotaService quotaService) {
         this.knowledgeService = knowledgeService;
+        this.governanceService = governanceService;
+        this.chunkEditService = chunkEditService;
+        this.quotaService = quotaService;
     }
 
     /* ============================================================
@@ -79,9 +91,16 @@ public class KnowledgeController {
      * 文档
      * ============================================================ */
 
+    /**
+     * 文档列表（T-KB-06 支持筛选）：tagId 按标签筛选，folderId 按文件夹筛选
+     * （folderId=root 表示根目录）。
+     */
     @GetMapping("/{id}/documents")
-    public ApiResult<List<KnowledgeDtos.DocView>> documents(@PathVariable String id) {
-        return ApiResult.ok(knowledgeService.listDocuments(id));
+    public ApiResult<List<KnowledgeDtos.DocView>> documents(
+            @PathVariable String id,
+            @RequestParam(required = false) String tagId,
+            @RequestParam(required = false) String folderId) {
+        return ApiResult.ok(knowledgeService.listDocuments(id, tagId, folderId));
     }
 
     /** 解析任务列表（T-M17-02）：仅返回未完成的文档，供前端进度轮询 */
@@ -170,6 +189,153 @@ public class KnowledgeController {
     @PostMapping("/{id}/documents/{docId}/retry")
     public ApiResult<KnowledgeDtos.DocView> retry(@PathVariable String id, @PathVariable String docId) {
         return ApiResult.ok(knowledgeService.retryParse(id, docId));
+    }
+
+    /* ============================================================
+     * 切片编辑 / 版本快照 / 回滚（T-KB-07）
+     * ============================================================ */
+
+    /** 文档切片列表：分块编辑区数据源 */
+    @GetMapping("/{id}/documents/{docId}/chunks")
+    public ApiResult<List<KnowledgeDtos.ChunkView>> chunks(@PathVariable String id,
+                                                           @PathVariable String docId) {
+        return ApiResult.ok(chunkEditService.listChunks(id, docId));
+    }
+
+    /** 编辑切片：带 expectedVersion 乐观锁，版本不一致返回 409 */
+    @PutMapping("/chunks/{chunkId}")
+    public ApiResult<KnowledgeDtos.ChunkView> updateChunk(
+            @PathVariable String chunkId,
+            @Valid @RequestBody KnowledgeDtos.ChunkUpdateRequest request) {
+        return ApiResult.ok(chunkEditService.updateChunk(chunkId, request));
+    }
+
+    /** 切片历史版本：新版本在前 */
+    @GetMapping("/chunks/{chunkId}/versions")
+    public ApiResult<List<KnowledgeDtos.ChunkVersionView>> chunkVersions(@PathVariable String chunkId) {
+        return ApiResult.ok(chunkEditService.versions(chunkId));
+    }
+
+    /** 回滚切片到指定历史版本（生成新版本，不删除历史） */
+    @PostMapping("/chunks/{chunkId}/rollback")
+    public ApiResult<KnowledgeDtos.ChunkView> rollbackChunk(
+            @PathVariable String chunkId,
+            @RequestBody KnowledgeDtos.ChunkRollbackRequest request) {
+        return ApiResult.ok(chunkEditService.rollback(chunkId, request));
+    }
+
+    /* ============================================================
+     * 治理能力：文件夹树 / 标签 / 自定义元数据（T-KB-06）
+     * ============================================================ */
+
+    /** 文件夹列表：平铺返回，path 表达层级 */
+    @GetMapping("/{id}/folders")
+    public ApiResult<List<KnowledgeDtos.FolderView>> folders(@PathVariable String id) {
+        return ApiResult.ok(governanceService.listFolders(id));
+    }
+
+    /** 新建文件夹 */
+    @PostMapping("/{id}/folders")
+    public ApiResult<KnowledgeDtos.FolderView> createFolder(
+            @PathVariable String id,
+            @Valid @RequestBody KnowledgeDtos.FolderCreateRequest request) {
+        return ApiResult.ok(governanceService.createFolder(id, request));
+    }
+
+    /** 更新/移动文件夹 */
+    @PutMapping("/{id}/folders/{folderId}")
+    public ApiResult<KnowledgeDtos.FolderView> updateFolder(
+            @PathVariable String id,
+            @PathVariable String folderId,
+            @RequestBody KnowledgeDtos.FolderUpdateRequest request) {
+        return ApiResult.ok(governanceService.updateFolder(id, folderId, request));
+    }
+
+    /** 删除文件夹：非空时拒绝 */
+    @DeleteMapping("/{id}/folders/{folderId}")
+    public ApiResult<Void> deleteFolder(@PathVariable String id, @PathVariable String folderId) {
+        governanceService.deleteFolder(id, folderId);
+        return ApiResult.ok();
+    }
+
+    /** 批量移动文档到文件夹 */
+    @PostMapping("/{id}/documents/batch-move")
+    public ApiResult<Map<String, Object>> moveDocuments(
+            @PathVariable String id,
+            @RequestBody KnowledgeDtos.DocBatchMoveRequest request) {
+        int moved = governanceService.moveDocs(id, request);
+        return ApiResult.ok(Map.of("moved", moved));
+    }
+
+    /** 批量设置文档标签（覆盖原标签，空列表表示清空） */
+    @PostMapping("/{id}/documents/batch-tags")
+    public ApiResult<Map<String, Object>> setDocumentTags(
+            @PathVariable String id,
+            @RequestBody KnowledgeDtos.DocBatchTagRequest request) {
+        int updated = governanceService.setDocTags(id, request);
+        return ApiResult.ok(Map.of("updated", updated));
+    }
+
+    /** 设置文档自定义元数据（整体覆盖，最多 20 项） */
+    @PutMapping("/{id}/documents/{docId}/metadata")
+    public ApiResult<Map<String, String>> setDocumentMetadata(
+            @PathVariable String id,
+            @PathVariable String docId,
+            @RequestBody KnowledgeDtos.DocMetadataRequest request) {
+        return ApiResult.ok(governanceService.updateMetadata(id, docId, request));
+    }
+
+    /* ============================================================
+     * 配额与限流（T-KB-08）
+     * ============================================================ */
+
+    /** 知识库活动流（T-KB-10）：按时间倒序聚合该库操作与检索事件 */
+    @GetMapping("/{id}/activities")
+    public ApiResult<List<KnowledgeDtos.ActivityView>> activities(
+            @PathVariable String id,
+            @RequestParam(defaultValue = "50") int limit) {
+        return ApiResult.ok(knowledgeService.activities(id, limit));
+    }
+
+    /** 当前租户知识库配额与用量 */
+    @GetMapping("/quota")
+    public ApiResult<KnowledgeDtos.QuotaView> quota() {
+        return ApiResult.ok(quotaService.currentQuota());
+    }
+
+    /** 调整当前租户知识库配额：仅管理员，字段为空不改，0 表示不限量 */
+    @PutMapping("/quota")
+    public ApiResult<KnowledgeDtos.QuotaView> updateQuota(
+            @RequestBody KnowledgeDtos.QuotaUpdateRequest request) {
+        return ApiResult.ok(quotaService.updateQuota(request));
+    }
+
+    /** 标签列表（租户级） */
+    @GetMapping("/tags")
+    public ApiResult<List<KnowledgeDtos.TagView>> tags() {
+        return ApiResult.ok(governanceService.listTags());
+    }
+
+    /** 新建标签 */
+    @PostMapping("/tags")
+    public ApiResult<KnowledgeDtos.TagView> createTag(
+            @Valid @RequestBody KnowledgeDtos.TagCreateRequest request) {
+        return ApiResult.ok(governanceService.createTag(request));
+    }
+
+    /** 更新标签 */
+    @PutMapping("/tags/{tagId}")
+    public ApiResult<KnowledgeDtos.TagView> updateTag(
+            @PathVariable String tagId,
+            @RequestBody KnowledgeDtos.TagUpdateRequest request) {
+        return ApiResult.ok(governanceService.updateTag(tagId, request));
+    }
+
+    /** 删除标签 */
+    @DeleteMapping("/tags/{tagId}")
+    public ApiResult<Void> deleteTag(@PathVariable String tagId) {
+        governanceService.deleteTag(tagId);
+        return ApiResult.ok();
     }
 
     /* ============================================================

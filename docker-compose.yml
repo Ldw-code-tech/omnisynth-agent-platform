@@ -48,8 +48,13 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+      redis:
+        condition: service_started
     environment:
       SPRING_PROFILES_ACTIVE: prod
+      # 知识库持久化任务队列（T-KB-09）：Redis 做即时唤醒，数据库为任务事实源
+      SPRING_DATA_REDIS_HOST: ${REDIS_HOST:-redis}
+      SPRING_DATA_REDIS_PORT: ${REDIS_PORT:-6379}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-omnisynth}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
       SPRING_DATASOURCE_USERNAME: ${MYSQL_USER:-omnisynth}
       SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:?请设置 MYSQL_PASSWORD}

@@ -6,9 +6,10 @@
  */
 import type {
   ChunkPreviewResult, CloneResult, CommentPage, CommentView, ExecutionReplayView, ExecutionView, FlowEdge,
-  FlowNode, HitlView, KnowledgeBase,
-  KnowledgeDocView, KnowledgeMigrateResult, KnowledgeParseJob, KnowledgeRetrieveResult, KnowledgeSource,
-  KnowledgeSourceItem, KnowledgeStats, VectorBackendStatus,
+  FlowNode, HitlView, KnowledgeActivity, KnowledgeBase, KnowledgeChunkVersionView, KnowledgeChunkView,
+  KnowledgeDocView, KnowledgeFolderView, KnowledgeMigrateResult, KnowledgeParseJob, KnowledgeQuota,
+  KnowledgeRetrieveResult, KnowledgeSource, KnowledgeSourceItem, KnowledgeStats, KnowledgeTagView,
+  VectorBackendStatus,
   McpHealthResult, McpInvokeResult, McpService, McpStats, McpToolView,
   CustomModelPayload, ModelChatResult, ModelConnectionResult, ModelItem, ModelPingResult, ModelStats,
   RankingItem, RatingRequest, RatingSummary, RuntimeLoginResult, SceneInstallResult, ScenePackageRequest,
@@ -254,9 +255,13 @@ export const runtime = {
     return request<void>(`/v1/knowledge-bases/${encodeURIComponent(id)}`, { method: 'DELETE' })
   },
 
-  /** 文档列表 */
-  listKnowledgeDocs(kbId: string) {
-    return request<KnowledgeDocView[]>(`/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents`)
+  /** 文档列表：可按文件夹（folderId=root 表示根目录）或标签过滤 */
+  listKnowledgeDocs(kbId: string, filter?: { folderId?: string; tagId?: string }) {
+    const query = new URLSearchParams()
+    if (filter?.folderId) query.set('folderId', filter.folderId)
+    if (filter?.tagId) query.set('tagId', filter.tagId)
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return request<KnowledgeDocView[]>(`/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents${suffix}`)
   },
 
   /** 检索测试：返回带引用来源的命中片段 */
@@ -365,6 +370,139 @@ export const runtime = {
     return request<KnowledgeDocView>(
       `/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(docId)}/retry`,
       { method: 'POST' }
+    )
+  },
+
+  /* ---- T-KB-06 文件夹 / 标签 / 自定义元数据 ---- */
+
+  /** 文件夹树：按 sortNo 升序，docCount 为直属文档数 */
+  listKnowledgeFolders(kbId: string) {
+    return request<KnowledgeFolderView[]>(`/v1/knowledge-bases/${encodeURIComponent(kbId)}/folders`)
+  },
+
+  /** 新建文件夹：parentId 为空表示根目录 */
+  createKnowledgeFolder(kbId: string, payload: { name: string; parentId?: string; sortNo?: number }) {
+    return request<KnowledgeFolderView>(`/v1/knowledge-bases/${encodeURIComponent(kbId)}/folders`, {
+      method: 'POST',
+      body: payload
+    })
+  },
+
+  /** 重命名 / 移动文件夹：moveToRoot 为 true 时移到根目录 */
+  updateKnowledgeFolder(
+    kbId: string,
+    folderId: string,
+    payload: { name?: string; parentId?: string; sortNo?: number; moveToRoot?: boolean }
+  ) {
+    return request<KnowledgeFolderView>(
+      `/v1/knowledge-bases/${encodeURIComponent(kbId)}/folders/${encodeURIComponent(folderId)}`,
+      { method: 'PUT', body: payload }
+    )
+  },
+
+  /** 删除文件夹：仅允许删除空文件夹 */
+  deleteKnowledgeFolder(kbId: string, folderId: string) {
+    return request<void>(
+      `/v1/knowledge-bases/${encodeURIComponent(kbId)}/folders/${encodeURIComponent(folderId)}`,
+      { method: 'DELETE' }
+    )
+  },
+
+  /** 标签清单（租户级） */
+  listKnowledgeTags() {
+    return request<KnowledgeTagView[]>('/v1/knowledge-bases/tags')
+  },
+
+  /** 新建标签 */
+  createKnowledgeTag(payload: { name: string; color?: string }) {
+    return request<KnowledgeTagView>('/v1/knowledge-bases/tags', { method: 'POST', body: payload })
+  },
+
+  /** 更新标签 */
+  updateKnowledgeTag(tagId: string, payload: { name?: string; color?: string }) {
+    return request<KnowledgeTagView>(`/v1/knowledge-bases/tags/${encodeURIComponent(tagId)}`, {
+      method: 'PUT',
+      body: payload
+    })
+  },
+
+  /** 删除标签：同时清理文档关联 */
+  deleteKnowledgeTag(tagId: string) {
+    return request<void>(`/v1/knowledge-bases/tags/${encodeURIComponent(tagId)}`, { method: 'DELETE' })
+  },
+
+  /** 批量移动文档到文件夹：folderId 为空表示移到根目录 */
+  moveKnowledgeDocs(kbId: string, docIds: string[], folderId?: string) {
+    return request<void>(`/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents/batch-move`, {
+      method: 'POST',
+      body: { docIds, folderId }
+    })
+  },
+
+  /** 批量设置文档标签：以传入列表覆盖原标签，空列表表示清空 */
+  tagKnowledgeDocs(kbId: string, docIds: string[], tagIds: string[]) {
+    return request<void>(`/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents/batch-tags`, {
+      method: 'POST',
+      body: { docIds, tagIds }
+    })
+  },
+
+  /** 设置文档自定义元数据：整体覆盖，最多 20 项 */
+  updateKnowledgeDocMetadata(kbId: string, docId: string, metadata: Record<string, string>) {
+    return request<void>(
+      `/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(docId)}/metadata`,
+      { method: 'PUT', body: { metadata } }
+    )
+  },
+
+  /* ---- T-KB-07 分块编辑 / 版本 / 回滚 ---- */
+
+  /** 文档切片列表 */
+  listKnowledgeChunks(kbId: string, docId: string) {
+    return request<KnowledgeChunkView[]>(
+      `/v1/knowledge-bases/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(docId)}/chunks`
+    )
+  },
+
+  /** 编辑切片：expectedVersion 与当前版本不一致时后端返回 409 冲突 */
+  updateKnowledgeChunk(chunkId: string, content: string, expectedVersion: number) {
+    return request<KnowledgeChunkView>(`/v1/knowledge-bases/chunks/${encodeURIComponent(chunkId)}`, {
+      method: 'PUT',
+      body: { content, expectedVersion }
+    })
+  },
+
+  /** 切片历史版本：新版本在前 */
+  listKnowledgeChunkVersions(chunkId: string) {
+    return request<KnowledgeChunkVersionView[]>(
+      `/v1/knowledge-bases/chunks/${encodeURIComponent(chunkId)}/versions`
+    )
+  },
+
+  /** 回滚切片到指定历史版本（生成新版本，历史保留） */
+  rollbackKnowledgeChunk(chunkId: string, targetVersion: number, expectedVersion: number) {
+    return request<KnowledgeChunkView>(
+      `/v1/knowledge-bases/chunks/${encodeURIComponent(chunkId)}/rollback`,
+      { method: 'POST', body: { targetVersion, expectedVersion } }
+    )
+  },
+
+  /* ---- T-KB-08 配额 / T-KB-10 活动流 ---- */
+
+  /** 当前租户知识库配额与用量 */
+  getKnowledgeQuota() {
+    return request<KnowledgeQuota>('/v1/knowledge-bases/quota')
+  },
+
+  /** 调整配额：仅管理员可改，0 表示不限量 */
+  updateKnowledgeQuota(payload: { storageBytes?: number; docCount?: number; retrievePerDay?: number }) {
+    return request<KnowledgeQuota>('/v1/knowledge-bases/quota', { method: 'PUT', body: payload })
+  },
+
+  /** 知识库活动流：建库/改配置/上传/删除/重建索引/检索等事件 */
+  listKnowledgeActivities(kbId: string, limit = 50) {
+    return request<KnowledgeActivity[]>(
+      `/v1/knowledge-bases/${encodeURIComponent(kbId)}/activities?limit=${limit}`
     )
   },
 

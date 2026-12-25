@@ -1,5 +1,6 @@
 package com.omnisynth.mcp;
 
+import com.omnisynth.common.ActorContext;
 import com.omnisynth.common.ApiResult;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -12,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * MCP 网关接口（P2-C）。
@@ -122,6 +124,30 @@ public class McpController {
             return ApiResult.ok(result);
         }
         return ApiResult.ok(gatewayService.invoke(id, request, true));
+    }
+
+    /**
+     * 平台 MCP 端点（T-KB-11）：外部 IDE / Agent 以 Streamable HTTP 方式接入。
+     *
+     * <p>请求体为标准 JSON-RPC 2.0（initialize / tools/list / tools/call）。
+     * 鉴权支持两种方式：平台登录令牌（Authorization: Bearer）或开发者
+     * {@code X-App-Key}；后者由本接口校验并计入月度用量，调用统一进入 MCP 调用审计。</p>
+     */
+    @PostMapping("/services/{id}/rpc")
+    public Map<String, Object> rpc(
+            @PathVariable String id,
+            @RequestBody Map<String, Object> body,
+            @org.springframework.web.bind.annotation.RequestHeader(
+                    value = "X-App-Key", required = false) String appKey) {
+        if (appKey != null && !appKey.isBlank()) {
+            var verified = developerService.verify(appKey);
+            // 以应用身份执行，审计与配额按应用留痕，而不是冒用登录用户
+            ActorContext.set(verified.app().getName());
+            Map<String, Object> response = gatewayService.handleRpc(id, body);
+            developerService.recordUsage(verified.app().getId(), verified.key().getId(), 0);
+            return response;
+        }
+        return gatewayService.handleRpc(id, body);
     }
 
     /** 手动体检：验证端点连通性并回写健康状态 */

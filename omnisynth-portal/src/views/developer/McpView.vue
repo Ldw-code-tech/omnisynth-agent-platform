@@ -46,6 +46,7 @@
           <a-radio-group v-model="source" type="button" size="small">
             <a-radio value="全部">全部</a-radio>
             <a-radio value="MCP 服务">MCP 服务</a-radio>
+            <a-radio value="平台内置">平台内置</a-radio>
             <a-radio value="组件">组件</a-radio>
             <a-radio value="原子能力">原子能力</a-radio>
           </a-radio-group>
@@ -121,26 +122,29 @@
           <a-table-column title="操作" :width="250" fixed="right">
             <template #cell="{ record }">
               <!-- 组件与原子能力走各自的编辑页，MCP 服务在详情抽屉里管理 -->
-              <template v-if="record.source === 'MCP 服务'">
+              <template v-if="record.source === 'MCP 服务' || record.source === '平台内置'">
                 <a-button size="mini" type="primary" @click="openDetail(record.id)">管理</a-button>
                 <a-button size="mini" style="margin-left: 6px" @click="checkHealth(record)"
                   >体检</a-button
                 >
-                <a-button
-                  size="mini"
-                  style="margin-left: 6px"
-                  :status="record.status === '已上架' ? 'normal' : 'success'"
-                  @click="toggleStatus(record)"
-                >
-                  {{ record.status === '已上架' ? '下架' : '上架' }}
-                </a-button>
-                <a-button
-                  size="mini"
-                  status="danger"
-                  style="margin-left: 6px"
-                  @click="removeService(record)"
-                  >删除</a-button
-                >
+                <!-- 平台内置服务由后端启动时登记，不允许下架或删除 -->
+                <template v-if="record.source === 'MCP 服务'">
+                  <a-button
+                    size="mini"
+                    style="margin-left: 6px"
+                    :status="record.status === '已上架' ? 'normal' : 'success'"
+                    @click="toggleStatus(record)"
+                  >
+                    {{ record.status === '已上架' ? '下架' : '上架' }}
+                  </a-button>
+                  <a-button
+                    size="mini"
+                    status="danger"
+                    style="margin-left: 6px"
+                    @click="removeService(record)"
+                    >删除</a-button
+                  >
+                </template>
               </template>
               <a-button v-else size="mini" @click="goComponents">去组件管理</a-button>
             </template>
@@ -410,7 +414,7 @@ const keyword = ref('')
 const source = ref<SourceFilter>('全部')
 
 /** 清单行：MCP 服务与组件统一成同一套列 */
-type SourceKind = 'MCP 服务' | '组件' | '原子能力'
+type SourceKind = 'MCP 服务' | '平台内置' | '组件' | '原子能力'
 type SourceFilter = '全部' | SourceKind
 
 interface CapabilityRow {
@@ -437,7 +441,7 @@ function serviceRow(s: McpService): CapabilityRow {
   return {
     key: s.id,
     id: s.id,
-    source: 'MCP 服务',
+    source: s.source === '平台内置' ? '平台内置' : 'MCP 服务',
     name: s.name,
     group: s.system,
     transport: s.transport,
@@ -472,9 +476,11 @@ const filteredServices = computed(() => {
   })
 })
 
-/** 来源标签配色：MCP 服务为主色，组件与原子能力用中性色区分 */
+/** 来源标签配色：MCP 服务为主色，平台内置用成功色，组件与原子能力用中性色区分 */
 function sourceClass(s: SourceKind): string {
-  return s === 'MCP 服务' ? 'primary' : s === '组件' ? 'cyan' : 'purple'
+  if (s === 'MCP 服务') return 'primary'
+  if (s === '平台内置') return 'success'
+  return s === '组件' ? 'cyan' : 'purple'
 }
 
 

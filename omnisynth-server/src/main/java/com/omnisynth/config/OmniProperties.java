@@ -745,6 +745,10 @@ public class OmniProperties {
         private String milvusCollectionPrefix = "omni_kb_";
         /** Milvus 健康探测结果缓存秒数（T-M17-11） */
         private int milvusHealthSeconds = 30;
+        /** 检索审计口径（T-KB-10）：secret-only 仅机密等级非「普通」的库留痕 / sample 按比例采样 / all 全量 / off 关闭 */
+        private String retrieveAuditMode = "secret-only";
+        /** 检索审计采样比例（0~1）：retrieveAuditMode=sample 时生效 */
+        private double retrieveAuditSampleRate = 0.1;
 
         public boolean isVectorEnabled() {
             return vectorEnabled;
@@ -864,6 +868,22 @@ public class OmniProperties {
 
         public void setMilvusHealthSeconds(int milvusHealthSeconds) {
             this.milvusHealthSeconds = milvusHealthSeconds;
+        }
+
+        public String getRetrieveAuditMode() {
+            return retrieveAuditMode;
+        }
+
+        public void setRetrieveAuditMode(String retrieveAuditMode) {
+            this.retrieveAuditMode = retrieveAuditMode;
+        }
+
+        public double getRetrieveAuditSampleRate() {
+            return retrieveAuditSampleRate;
+        }
+
+        public void setRetrieveAuditSampleRate(double retrieveAuditSampleRate) {
+            this.retrieveAuditSampleRate = retrieveAuditSampleRate;
         }
     }
 

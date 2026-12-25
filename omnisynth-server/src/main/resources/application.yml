@@ -50,6 +50,15 @@ spring:
       org.quartz.threadPool.threadCount: 10
       org.quartz.threadPool.threadNamePrefix: omni-sched-
       org.quartz.jobStore.misfireThreshold: 60000
+  # T-KB-09 知识库持久化任务队列：Redis 列表仅做「提交后即时唤醒」，
+  # 任务状态以数据库 os_knowledge_task 为唯一事实源；Redis 不可用时
+  # 自动退化为数据库轮询，不阻塞启动与上传接口。
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      timeout: ${REDIS_TIMEOUT:2s}
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:2s}
 
 # -----------------------------------------------------------------------------
 # 平台自有配置
@@ -127,6 +136,11 @@ omnisynth:
     file-store-dir: ${OMNI_KB_FILE_STORE_DIR:/app/data/knowledge-files}
     # 僵尸任务判定阈值（T-KB-03）：处理中超过该分钟数无进展则置失败
     zombie-timeout-minutes: ${OMNI_KB_ZOMBIE_TIMEOUT_MINUTES:30}
+    # 持久化任务队列轮询间隔（T-KB-09）：扫描到期任务与补偿 Redis 队列
+    task-poll-ms: ${OMNI_KB_TASK_POLL_MS:1000}
+    # 检索审计口径（T-KB-10）：secret-only 仅机密库留痕 / sample 采样 / all 全量 / off 关闭
+    retrieve-audit-mode: ${OMNI_KB_RETRIEVE_AUDIT_MODE:secret-only}
+    retrieve-audit-sample-rate: ${OMNI_KB_RETRIEVE_AUDIT_SAMPLE_RATE:0.1}
   # P2-C MCP 网关：限流、熔断、调用超时与准入控制
   mcp:
     call-timeout-ms: ${OMNI_MCP_TIMEOUT:8000}

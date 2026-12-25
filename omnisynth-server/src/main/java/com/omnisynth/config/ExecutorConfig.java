@@ -75,8 +75,9 @@ public class ExecutorConfig {
         executor.setMaxPoolSize(4);
         executor.setQueueCapacity(200);
         executor.setThreadNamePrefix("omni-kb-");
-        // 队列满时由调用线程执行，保证已提交的入库任务不丢失
-        executor.setRejectedExecutionHandler(new java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy());
+        // T-KB-09：任务已持久化到 os_knowledge_task，队列满时直接拒绝，
+        // 由派发器把任务退回「待执行」等待下一轮，避免 CallerRunsPolicy 占用调用线程
+        executor.setRejectedExecutionHandler(new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(20);
         executor.initialize();

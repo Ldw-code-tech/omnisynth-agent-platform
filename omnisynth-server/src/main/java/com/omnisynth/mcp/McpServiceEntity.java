@@ -37,6 +37,10 @@ public class McpServiceEntity {
     @Column(name = "system_name", length = 60)
     private String system;
 
+    /** 服务来源：平台内置 / 外部接入（T-KB-11 区分内置知识库服务） */
+    @Column(length = 20)
+    private String source = "外部接入";
+
     /** 传输协议：Streamable HTTP / SSE / stdio */
     @Column(nullable = false, length = 20)
     private String transport = "Streamable HTTP";

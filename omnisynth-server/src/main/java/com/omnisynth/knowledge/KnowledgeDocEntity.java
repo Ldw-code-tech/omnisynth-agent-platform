@@ -128,4 +128,21 @@ public class KnowledgeDocEntity {
      */
     @Column(columnDefinition = "TEXT")
     private String tablesJson;
+
+    /**
+     * 所属文件夹 ID（T-KB-06）：为空表示根目录。
+     *
+     * <p>文件夹树形结构与路径由 {@code os_knowledge_folder} 维护，
+     * 文档只记归属，移动文件夹不需要改写文档路径。</p>
+     */
+    @Column(length = 64)
+    private String folderId;
+
+    /**
+     * 自定义元数据 JSON（T-KB-06）：如 {"部门":"研发部","密级":"内部","版本号":"v1.2"}。
+     *
+     * <p>最多 20 项，检索命中时随 HitView 一并返回，便于业务侧按部门/密级/版本号过滤或展示。</p>
+     */
+    @Column(columnDefinition = "TEXT")
+    private String metadataJson;
 }

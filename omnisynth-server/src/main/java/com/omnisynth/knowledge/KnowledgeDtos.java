@@ -116,7 +116,181 @@ public final class KnowledgeDtos {
             int versionNo,
             String chunkStrategy,
             String embeddingModel,
-            String parsedAt
+            String parsedAt,
+            /* ---- T-KB-06 追加：治理字段 ---- */
+            String folderId,
+            java.util.Map<String, String> metadata,
+            java.util.List<TagView> tags
+    ) {
+    }
+
+    /* ============================================================
+     * 文件夹 / 标签 / 自定义元数据（T-KB-06）
+     * ============================================================ */
+
+    /** 文件夹视图：path 为完整路径，docCount 为直属文档数 */
+    public record FolderView(
+            String id,
+            String kbId,
+            String parentId,
+            String path,
+            String name,
+            int sortNo,
+            long docCount
+    ) {
+    }
+
+    /** 新建文件夹：parentId 为空表示根目录 */
+    public record FolderCreateRequest(
+            @NotBlank(message = "文件夹名称不能为空") String name,
+            String parentId,
+            Integer sortNo
+    ) {
+    }
+
+    /** 更新/移动文件夹：name、parentId、sortNo 均可选 */
+    public record FolderUpdateRequest(
+            String name,
+            String parentId,
+            Integer sortNo,
+            Boolean moveToRoot
+    ) {
+    }
+
+    /** 标签视图：docCount 为该标签覆盖的文档数 */
+    public record TagView(
+            String id,
+            String name,
+            String color,
+            long docCount
+    ) {
+    }
+
+    /** 新建标签 */
+    public record TagCreateRequest(
+            @NotBlank(message = "标签名称不能为空") String name,
+            String color
+    ) {
+    }
+
+    /** 更新标签 */
+    public record TagUpdateRequest(
+            String name,
+            String color
+    ) {
+    }
+
+    /** 批量移动文档到文件夹：folderId 为空表示移到根目录 */
+    public record DocBatchMoveRequest(
+            java.util.List<String> docIds,
+            String folderId
+    ) {
+    }
+
+    /** 批量设置文档标签：以传入列表覆盖原标签，空列表表示清空 */
+    public record DocBatchTagRequest(
+            java.util.List<String> docIds,
+            java.util.List<String> tagIds
+    ) {
+    }
+
+    /** 设置文档自定义元数据：整体覆盖，最多 20 项 */
+    public record DocMetadataRequest(
+            java.util.Map<String, String> metadata
+    ) {
+    }
+
+    /* ============================================================
+     * 切片编辑 / 版本快照 / 回滚（T-KB-07）
+     * ============================================================ */
+
+    /** 切片视图：文档详情抽屉的分块编辑区 */
+    public record ChunkView(
+            String id,
+            String kbId,
+            String docId,
+            String docName,
+            int seq,
+            String content,
+            String chunkType,
+            int pageFrom,
+            int pageTo,
+            String headingPath,
+            int charStart,
+            int charEnd,
+            int versionNo
+    ) {
+    }
+
+    /** 编辑切片：expectedVersion 为乐观锁版本号，不一致返回 409 */
+    public record ChunkUpdateRequest(
+            @NotBlank(message = "切片内容不能为空") String content,
+            Integer expectedVersion
+    ) {
+    }
+
+    /** 切片历史版本 */
+    public record ChunkVersionView(
+            int versionNo,
+            String content,
+            String editor,
+            String createdAt
+    ) {
+    }
+
+    /** 回滚切片到指定历史版本（生成新版本，不删除历史） */
+    public record ChunkRollbackRequest(
+            Integer targetVersion,
+            Integer expectedVersion
+    ) {
+    }
+
+    /* ============================================================
+     * 存储配额与检索限流（T-KB-08）
+     * ============================================================ */
+
+    /**
+     * 知识库配额与用量视图。
+     *
+     * <p>上限为 0 表示不限量；对应剩余额度返回 -1，前端据此显示「不限」。</p>
+     */
+    public record QuotaView(
+            String tenantId,
+            long storageLimitBytes,
+            long storageUsedBytes,
+            long storageRemainingBytes,
+            int storagePercent,
+            int docLimit,
+            int docUsed,
+            int docRemaining,
+            int docPercent,
+            int retrievePerDay,
+            int retrieveUsedToday,
+            int retrieveRemainingToday
+    ) {
+    }
+
+    /** 调整当前租户知识库配额：字段为空表示不改，0 表示不限量 */
+    public record QuotaUpdateRequest(
+            Long storageBytes,
+            Integer docCount,
+            Integer retrievePerDay
+    ) {
+    }
+
+    /* ============================================================
+     * 知识库活动流（T-KB-10）
+     * ============================================================ */
+
+    /** 知识库活动条目：按时间倒序聚合建库/改配置/上传/删除/重建索引/检索等事件 */
+    public record ActivityView(
+            String id,
+            String time,
+            String actor,
+            String action,
+            String result,
+            String resource,
+            String detail
     ) {
     }
 
@@ -312,13 +486,24 @@ public final class KnowledgeDtos {
             int charStart,
             int charEnd,
             String sourceUri,
-            String sourceType
+            String sourceType,
+            /* ---- T-KB-06 追加：文档自定义元数据（部门/密级/版本号等） ---- */
+            java.util.Map<String, String> metadata
     ) {
         /** 兼容一期构造：只给基础字段时，扩展字段填默认值 */
         public HitView(String kbId, String kbName, String docId, String docName,
                        int chunkNo, double similarity, String text) {
             this(kbId, kbName, docId, docName, chunkNo, similarity, text,
-                    null, 0, 0, null, 0, 0, null, null);
+                    null, 0, 0, null, 0, 0, null, null, null);
+        }
+
+        /** 兼容 M17 构造：不带文档元数据 */
+        public HitView(String kbId, String kbName, String docId, String docName,
+                       int chunkNo, double similarity, String text, String chunkId,
+                       int pageFrom, int pageTo, String headingPath, int charStart, int charEnd,
+                       String sourceUri, String sourceType) {
+            this(kbId, kbName, docId, docName, chunkNo, similarity, text, chunkId,
+                    pageFrom, pageTo, headingPath, charStart, charEnd, sourceUri, sourceType, null);
         }
     }
 
