@@ -16,67 +16,76 @@
       <a-form-item label="描述">
         <a-input v-model="form.description" placeholder="一句话说明该库收录范围" allow-clear />
       </a-form-item>
-      <div class="form-grid">
-        <a-form-item label="归属部门">
-          <a-input v-model="form.department" placeholder="例如：综合管理部" allow-clear />
-        </a-form-item>
-        <a-form-item label="检索方式">
-          <a-select v-model="form.retrieval">
-            <a-option v-for="r in RETRIEVALS" :key="r" :value="r">{{ r }}</a-option>
-          </a-select>
-        </a-form-item>
-      </div>
-      <div class="form-grid">
-        <a-form-item label="切分策略">
-          <a-select v-model="form.chunkStrategy" @change="onStrategyChange">
-            <a-option v-for="s in STRATEGIES" :key="s.value" :value="s.value">{{ s.label }}</a-option>
-          </a-select>
-        </a-form-item>
-        <a-form-item label="向量后端">
-          <a-select v-model="form.vectorBackend">
-            <a-option value="memory">内置内存（默认，免部署）</a-option>
-            <a-option value="pgvector">pgvector（万级切片以内推荐，免装 Milvus）</a-option>
-            <a-option value="milvus">Milvus（需配置服务地址）</a-option>
-          </a-select>
-        </a-form-item>
-      </div>
-      <div class="form-grid">
-        <a-form-item label="切片长度（字符）">
-          <a-input-number v-model="form.chunkSize" :min="120" :max="4000" :step="100" />
-        </a-form-item>
-        <a-form-item label="切片重叠（字符）">
-          <a-input-number v-model="form.chunkOverlap" :min="0" :max="1000" :step="20" />
-        </a-form-item>
-      </div>
-      <div class="form-grid">
-        <a-form-item label="可见性">
-          <a-select v-model="form.visibility" @change="onVisibilityChange">
-            <a-option v-for="v in VISIBILITIES" :key="v" :value="v">{{ v }}</a-option>
-          </a-select>
-        </a-form-item>
-        <a-form-item label="数据密级">
-          <a-select v-model="form.secretLevel">
-            <a-option value="普通">普通</a-option>
-            <a-option value="内部">内部</a-option>
-            <a-option value="机密">机密</a-option>
-          </a-select>
-        </a-form-item>
-      </div>
-      <a-form-item label="授权部门（逗号分隔，留空表示不限）">
-        <a-input v-model="form.allowedDepartments" placeholder="例如：法务部,审计部" allow-clear />
+      <a-form-item label="归属部门">
+        <a-input v-model="form.department" placeholder="例如：综合管理部" allow-clear />
       </a-form-item>
-      <a-form-item label="授权角色（逗号分隔，留空表示不限）">
-        <a-input v-model="form.allowedRoles" placeholder="例如：admin,auditor" allow-clear />
-      </a-form-item>
-      <a-form-item label="父子块检索">
-        <div class="row gap8">
-          <a-switch v-model="form.parentChild" size="small" />
-          <span class="small muted">开启后入库额外生成父块，命中子块时返回父块完整上下文（存量文档需重建索引生效）</span>
+
+      <!-- 高级选项：检索、切分、向量后端、权限与密级等低频配置默认收起 -->
+      <div class="advanced-toggle" role="button" tabindex="0" @click="advancedOpen = !advancedOpen" @keydown.enter="advancedOpen = !advancedOpen">
+        <span class="arrow">{{ advancedOpen ? '▾' : '▸' }}</span>
+        <span>高级选项</span>
+        <span class="small muted">检索方式 / 切分策略 / 向量后端 / 权限与密级</span>
+      </div>
+      <div v-show="advancedOpen" class="advanced-body">
+        <div class="form-grid">
+          <a-form-item label="检索方式">
+            <a-select v-model="form.retrieval">
+              <a-option v-for="r in RETRIEVALS" :key="r" :value="r">{{ r }}</a-option>
+            </a-select>
+          </a-form-item>
+          <a-form-item label="切分策略">
+            <a-select v-model="form.chunkStrategy" @change="onStrategyChange">
+              <a-option v-for="s in STRATEGIES" :key="s.value" :value="s.value">{{ s.label }}</a-option>
+            </a-select>
+          </a-form-item>
         </div>
-      </a-form-item>
-      <div class="notice info">
-        <icon-info-circle />
-        机密库仅对授权部门 / 角色、负责人、管理员与审计员开放，命中后强制记录检索审计。
+        <div class="form-grid">
+          <a-form-item label="向量后端">
+            <a-select v-model="form.vectorBackend">
+              <a-option value="memory">内置内存（默认，免部署）</a-option>
+              <a-option value="pgvector">pgvector（万级切片以内推荐，免装 Milvus）</a-option>
+              <a-option value="milvus">Milvus（需配置服务地址）</a-option>
+            </a-select>
+          </a-form-item>
+          <a-form-item label="切片长度（字符）">
+            <a-input-number v-model="form.chunkSize" :min="120" :max="4000" :step="100" />
+          </a-form-item>
+        </div>
+        <div class="form-grid">
+          <a-form-item label="切片重叠（字符）">
+            <a-input-number v-model="form.chunkOverlap" :min="0" :max="1000" :step="20" />
+          </a-form-item>
+          <a-form-item label="可见性">
+            <a-select v-model="form.visibility" @change="onVisibilityChange">
+              <a-option v-for="v in VISIBILITIES" :key="v" :value="v">{{ v }}</a-option>
+            </a-select>
+          </a-form-item>
+        </div>
+        <div class="form-grid">
+          <a-form-item label="数据密级">
+            <a-select v-model="form.secretLevel">
+              <a-option value="普通">普通</a-option>
+              <a-option value="内部">内部</a-option>
+              <a-option value="机密">机密</a-option>
+            </a-select>
+          </a-form-item>
+          <a-form-item label="父子块检索">
+            <div class="row gap8">
+              <a-switch v-model="form.parentChild" size="small" />
+              <span class="small muted">命中子块时返回父块完整上下文（存量文档需重建索引生效）</span>
+            </div>
+          </a-form-item>
+        </div>
+        <a-form-item label="授权部门（逗号分隔，留空表示不限）">
+          <a-input v-model="form.allowedDepartments" placeholder="例如：法务部,审计部" allow-clear />
+        </a-form-item>
+        <a-form-item label="授权角色（逗号分隔，留空表示不限）">
+          <a-input v-model="form.allowedRoles" placeholder="例如：admin,auditor" allow-clear />
+        </a-form-item>
+        <div class="notice info">
+          <icon-info-circle />
+          机密库仅对授权部门 / 角色、负责人、管理员与审计员开放，命中后强制记录检索审计。
+        </div>
       </div>
     </a-form>
   </a-modal>
@@ -111,6 +120,8 @@ const emit = defineEmits<{
 }>()
 
 const submitting = ref(false)
+/** 高级选项折叠状态：每次打开弹窗默认收起，只展示名称、描述、部门三项 */
+const advancedOpen = ref(false)
 
 const form = reactive({
   name: '',
@@ -134,6 +145,7 @@ watch(
   () => props.visible,
   shown => {
     if (!shown) return
+    advancedOpen.value = false
     const kb = props.modelValue
     form.name = kb?.name ?? ''
     form.description = kb?.description ?? ''
@@ -214,5 +226,26 @@ async function submit() {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0 16px;
+}
+.advanced-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  margin: 4px 0 12px;
+  border-top: 1px dashed var(--line-2, #e5e6eb);
+  cursor: pointer;
+  user-select: none;
+  font-weight: 500;
+}
+.advanced-toggle:hover {
+  color: var(--primary, #165dff);
+}
+.advanced-toggle .arrow {
+  width: 12px;
+  font-size: 12px;
+}
+.advanced-body {
+  padding-left: 4px;
 }
 </style>
