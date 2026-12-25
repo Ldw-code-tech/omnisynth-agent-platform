@@ -476,9 +476,9 @@ function isPlainText(file: File): boolean {
   return /\.(txt|md|markdown|csv|tsv|json|yml|yaml|log|xml|html?|sql|properties|ini|conf)$/i.test(file.name)
 }
 
-/** 服务端可解析正文的文档（pdf / docx / xlsx / pptx），与文本类走同一抽取通道 */
+/** 服务端可解析正文的文档（pdf / doc / docx / xlsx / pptx），与文本类走同一抽取通道 */
 function isExtractableDoc(file: File): boolean {
-  return isPlainText(file) || /\.(pdf|docx|xlsx|pptx)$/i.test(file.name)
+  return isPlainText(file) || /\.(pdf|docx?|xlsx|pptx)$/i.test(file.name)
 }
 
 /** 文件转内容片段：图片走视觉通道，音频走语音识别，其余走文件抽取 */

@@ -20,6 +20,7 @@ import java.util.zip.ZipInputStream;
  * <ul>
  *   <li>纯文本 / Markdown / CSV：按 UTF-8 解码；</li>
  *   <li>DOCX：解压 OOXML，读取 {@code word/document.xml} 并提取段落文本；</li>
+ *   <li>DOC：委托 {@code LegacyDocParser} 按 Word 97-2003 二进制格式解析；</li>
  *   <li>PDF：解析内容流中的文本绘制指令（Tj / TJ），对 Flate 压缩流先解压。</li>
  * </ul>
  *
@@ -41,8 +42,8 @@ public class DocumentTextExtractor {
         String text = switch (type) {
             case "docx" -> extractDocx(content);
             case "pdf" -> extractPdf(content);
-            case "doc" -> throw BizException.badRequest(
-                    "暂不支持旧版 .doc 二进制格式，请另存为 .docx 后上传");
+            case "doc" -> new com.omnisynth.knowledge.parse.LegacyDocParser()
+                    .parse(fileName, "doc", content).text();
             default -> new String(content, StandardCharsets.UTF_8);
         };
         String cleaned = text == null ? "" : text.replace("\u0000", "").trim();

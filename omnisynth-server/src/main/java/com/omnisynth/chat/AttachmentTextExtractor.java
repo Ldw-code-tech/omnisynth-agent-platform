@@ -14,8 +14,8 @@ import java.util.Locale;
  * <p>对话场景的附件用于给模型提供上下文，不做格式保真：</p>
  * <ul>
  *   <li>文本类：txt / md / csv / json / yml / log / html 按 UTF-8 解码（非法字节以替换符兜底）；</li>
- *   <li>文档类：pdf / docx / xlsx / pptx 复用知识库解析器抽取正文；</li>
- *   <li>旧版二进制（doc / xls / ppt）明确提示另存为新格式。</li>
+ *   <li>文档类：pdf / doc / docx / xlsx / pptx 复用知识库解析器抽取正文；</li>
+ *   <li>旧版二进制（xls / ppt）明确提示另存为新格式。</li>
  * </ul>
  */
 @Component
@@ -51,7 +51,7 @@ public class AttachmentTextExtractor {
             return truncate(text);
         }
         boolean officeLike = switch (ext) {
-            case "pdf", "docx", "xlsx", "pptx" -> true;
+            case "pdf", "doc", "docx", "xlsx", "pptx" -> true;
             default -> false;
         };
         if (officeLike) {
@@ -70,14 +70,14 @@ public class AttachmentTextExtractor {
             return truncate(text);
         }
         boolean legacyOffice = switch (ext) {
-            case "doc", "xls", "ppt" -> true;
+            case "xls", "ppt" -> true;
             default -> false;
         };
         if (legacyOffice) {
             throw new IllegalArgumentException("暂不支持旧版 ." + ext + " 格式，请另存为 ." + ext + "x 后重新上传");
         }
         throw new IllegalArgumentException("暂不支持 ." + (ext.isEmpty() ? "未知" : ext)
-                + " 格式，请上传 txt / md / csv / json / pdf / docx / xlsx / pptx 等文件");
+                + " 格式，请上传 txt / md / csv / json / pdf / doc / docx / xlsx / pptx 等文件");
     }
 
     private String truncate(String text) {

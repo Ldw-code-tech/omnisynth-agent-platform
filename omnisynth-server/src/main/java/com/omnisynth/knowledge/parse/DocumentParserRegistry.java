@@ -56,7 +56,7 @@ public class DocumentParserRegistry {
     /** 已支持的类型清单，供前端 accept 属性与帮助文案使用 */
     public List<String> supportedTypes() {
         List<String> types = new ArrayList<>(List.of(
-                "pdf", "docx", "xlsx", "pptx", "html", "htm"));
+                "pdf", "doc", "docx", "xlsx", "pptx", "html", "htm"));
         // 图片类型（T-KB-13）：整张图片入库，正文由图片描述与 OCR 文本构成
         types.addAll(List.of("png", "jpg", "jpeg", "gif", "bmp", "webp"));
         types.addAll(List.of("txt", "md", "markdown", "csv", "tsv", "json", "yml", "yaml",
@@ -78,7 +78,7 @@ public class DocumentParserRegistry {
                 .findFirst()
                 .orElseThrow(() -> BizException.badRequest(
                         "暂不支持该文件类型：." + type
-                                + "（支持 PDF / DOCX / XLSX / PPTX / HTML / PNG / JPG / 文本）"));
+                                + "（支持 PDF / DOC / DOCX / XLSX / PPTX / HTML / PNG / JPG / 文本）"));
         KnowledgeDtos.ParsedContent parsed = parser.parse(fileName, type, content);
 
         // 无文本层（扫描件 / 图片型 PDF）→ OCR 兜底

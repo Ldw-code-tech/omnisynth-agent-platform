@@ -27,8 +27,8 @@ import java.util.zip.ZipInputStream;
  *   <li>PPTX：{@code ppt/slides/slide*.xml}，每张幻灯片一页，页码即幻灯片序号。</li>
  * </ul>
  *
- * <p>不引入 Apache POI，保证内网离线可部署；旧版 .doc / .xls / .ppt 二进制格式
- * 给出明确的「另存为新格式」提示，不静默失败。</p>
+ * <p>不引入 Apache POI，保证内网离线可部署；旧版 .doc 由 {@link LegacyDocParser} 解析，
+ * 旧版 .xls / .ppt 二进制格式给出明确的「另存为新格式」提示，不静默失败。</p>
  */
 @Component
 public class OfficeParser implements DocumentParser {

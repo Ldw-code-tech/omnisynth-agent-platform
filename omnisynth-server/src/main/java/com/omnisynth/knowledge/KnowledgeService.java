@@ -734,7 +734,7 @@ public class KnowledgeService {
     /**
      * 上传文件（T-M17-02 / T-M17-04 / T-M17-05）。
      *
-     * <p>支持 PDF / DOCX / XLSX / PPTX / HTML 与各类文本格式，按扩展名路由解析器；
+     * <p>支持 PDF / DOC / DOCX / XLSX / PPTX / HTML 与各类文本格式，按扩展名路由解析器；
      * 解析失败（如加密 PDF、无文本层扫描件且未配 OCR）直接返回可读原因，
      * 不落「处理中」脏记录。</p>
      */
