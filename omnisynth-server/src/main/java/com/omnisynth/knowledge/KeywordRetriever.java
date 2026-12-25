@@ -59,8 +59,8 @@ public class KeywordRetriever implements RetrievalEngine {
         if (terms.isEmpty() || chunks == null || chunks.isEmpty()) {
             return List.of();
         }
-        // BM25 的长度因子与词频表在检索时按正文现算：切片表不保存这两列，
-        // 保证「库里没落库的位置/词频信息」不会让打分失真。
+        // BM25 的长度因子与词频表：T-KB-02 起已随切片落库，老数据缺失时
+        // 在 bm25 内回退到子串统计，保证打分不失真。
         Map<String, Map<String, Integer>> freqCache = new HashMap<>();
         for (KnowledgeChunkEntity chunk : chunks) {
             freqCache.put(chunk.getId(), parseTermFreq(chunk.getTermFreqJson()));

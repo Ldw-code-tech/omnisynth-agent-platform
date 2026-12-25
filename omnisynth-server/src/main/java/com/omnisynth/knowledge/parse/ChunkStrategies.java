@@ -56,7 +56,7 @@ public class ChunkStrategies {
         int seq = 1;
         for (KnowledgeDtos.ChunkPreviewItem item : items) {
             result.add(new KnowledgeDtos.ChunkPreviewItem(seq++, item.content(), item.chars(),
-                    item.pageFrom(), item.pageTo(), item.headingPath()));
+                    item.pageFrom(), item.pageTo(), item.headingPath(), item.chunkType()));
         }
         return result;
     }
@@ -306,13 +306,13 @@ public class ChunkStrategies {
             StringBuilder buffer = new StringBuilder();
             for (String row : rows) {
                 if (buffer.length() + row.length() > size && buffer.length() > 0) {
-                    items.add(item(buffer.toString().trim(), 0, 0, spans, "表格"));
+                    items.add(item(buffer.toString().trim(), 0, 0, spans, "表格", "table"));
                     buffer.setLength(0);
                 }
                 buffer.append(row).append('\n');
             }
             if (buffer.length() > 0) {
-                items.add(item(buffer.toString().trim(), 0, 0, spans, "表格"));
+                items.add(item(buffer.toString().trim(), 0, 0, spans, "表格", "table"));
             }
         }
         // 表格之外的正文按段落补齐，保证正文不丢
@@ -333,13 +333,20 @@ public class ChunkStrategies {
      * 工具
      * ============================================================ */
 
-    /** 构造切片：按偏移计算起止页码 */
+    /** 构造切片：按偏移计算起止页码（默认普通文本切片） */
     private KnowledgeDtos.ChunkPreviewItem item(String content, int start, int end,
                                                List<KnowledgeDtos.PageSpan> spans, String headingPath) {
+        return item(content, start, end, spans, headingPath, "text");
+    }
+
+    /** 构造切片：显式指定切片类型（T-KB-05，表格策略用 table） */
+    private KnowledgeDtos.ChunkPreviewItem item(String content, int start, int end,
+                                               List<KnowledgeDtos.PageSpan> spans,
+                                               String headingPath, String chunkType) {
         int pageFrom = LinePageSpans.pageOf(spans, Math.max(0, start));
         int pageTo = LinePageSpans.pageOf(spans, Math.max(0, end - 1));
         return new KnowledgeDtos.ChunkPreviewItem(0, content, content.length(),
-                pageFrom, pageTo, headingPath);
+                pageFrom, pageTo, headingPath, chunkType);
     }
 
     /** 标题层级：Markdown 井号数优先，中文编号按「章/节/条」粗判 */

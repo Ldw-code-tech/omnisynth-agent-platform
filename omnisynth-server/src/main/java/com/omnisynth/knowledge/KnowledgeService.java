@@ -65,6 +65,8 @@ public class KnowledgeService {
     private final EmbeddingClient embeddingClient;
     private final KnowledgeReranker reranker;
     private final KnowledgeIngestWorker ingestWorker;
+    /** 原始文件留存（T-KB-04）：支撑上传类文档失败重试 */
+    private final KnowledgeFileStore fileStore;
     private final TenantScope tenantScope;
     /* ---- M17 新增依赖 ---- */
     private final DocumentParserRegistry parserRegistry;
@@ -76,6 +78,8 @@ public class KnowledgeService {
     private final KnowledgePermissionService permissionService;
     /** 工作空间服务（T-M17-25 反向回写）：把知识库文档复制回工作空间 */
     private final com.omnisynth.workspace.WorkspaceService workspaceService;
+    /** JSON 序列化（T-KB-05）：表格块随文档留存 */
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     public KnowledgeService(KnowledgeBaseRepository baseRepository,
                             KnowledgeDocRepository docRepository,
@@ -88,6 +92,7 @@ public class KnowledgeService {
                             EmbeddingClient embeddingClient,
                             KnowledgeReranker reranker,
                             KnowledgeIngestWorker ingestWorker,
+                            KnowledgeFileStore fileStore,
                             TenantScope tenantScope,
                             DocumentParserRegistry parserRegistry,
                             ChunkStrategies chunkStrategies,
@@ -95,7 +100,8 @@ public class KnowledgeService {
                             UrlFetcher urlFetcher,
                             VectorStoreRouter vectorStoreRouter,
                             KnowledgePermissionService permissionService,
-                            com.omnisynth.workspace.WorkspaceService workspaceService) {
+                            com.omnisynth.workspace.WorkspaceService workspaceService,
+                            com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
         this.baseRepository = baseRepository;
         this.docRepository = docRepository;
         this.chunkRepository = chunkRepository;
@@ -107,6 +113,7 @@ public class KnowledgeService {
         this.embeddingClient = embeddingClient;
         this.reranker = reranker;
         this.ingestWorker = ingestWorker;
+        this.fileStore = fileStore;
         this.tenantScope = tenantScope;
         this.parserRegistry = parserRegistry;
         this.chunkStrategies = chunkStrategies;
@@ -115,6 +122,7 @@ public class KnowledgeService {
         this.vectorStoreRouter = vectorStoreRouter;
         this.permissionService = permissionService;
         this.workspaceService = workspaceService;
+        this.objectMapper = objectMapper;
     }
 
     /* ============================================================
@@ -352,8 +360,19 @@ public class KnowledgeService {
         }
         KnowledgeDtos.ParsedContent parsed =
                 parserRegistry.parse(fileName, fileType, request.content());
-        return ingestParsed(kb, fileName, fileType, request.content().length, parsed, "upload",
-                fileName, null, request.chunkStrategy(), request.chunkSize(), request.chunkOverlap());
+        // T-KB-04：留存原始文件，使上传类文档失败后可重试
+        String contentHash = fileStore.hashOf(request.content());
+        String sourcePath = fileStore.save(kbId, fileName, request.content(), contentHash);
+        KnowledgeDtos.DocView view = ingestParsed(kb, fileName, fileType, request.content().length, parsed,
+                "upload", fileName, null, request.chunkStrategy(), request.chunkSize(), request.chunkOverlap());
+        if (sourcePath != null) {
+            docRepository.findById(view.id()).ifPresent(doc -> {
+                doc.setSourcePath(sourcePath);
+                doc.setContentHash(contentHash);
+                docRepository.save(doc);
+            });
+        }
+        return view;
     }
 
     /**
@@ -618,6 +637,8 @@ public class KnowledgeService {
                 ? null : chunkStrategies.normalize(strategy));
         doc.setChunkSize(chunkSize == null || chunkSize <= 0 ? 0 : chunkSize);
         doc.setChunkOverlap(chunkOverlap == null || chunkOverlap < 0 ? 0 : chunkOverlap);
+        // 表格块随文档留存（T-KB-05）：异步切分时表格策略据此生效
+        doc.setTablesJson(tablesJsonOf(parsed.tables()));
         doc.setUploadedAt(LocalDateTime.now());
         docRepository.save(doc);
 
@@ -631,6 +652,23 @@ public class KnowledgeService {
         auditService.success("上传知识文档", kb.getName(), "知识库",
                 fileName + " · 来源=" + sourceType + " · 已提交异步入库");
         return toDocView(doc);
+    }
+
+    /**
+     * 表格块序列化为 JSON（T-KB-05）。
+     *
+     * <p>无表格时返回 null，避免写入无意义的 "[]"。</p>
+     */
+    private String tablesJsonOf(List<String> tables) {
+        if (tables == null || tables.isEmpty()) {
+            return null;
+        }
+        try {
+            return objectMapper.writeValueAsString(tables);
+        } catch (Exception e) {
+            log.warn("表格块序列化失败，按无表格处理：{}", e.getMessage());
+            return null;
+        }
     }
 
     /**
@@ -720,7 +758,13 @@ public class KnowledgeService {
         return toDocView(doc);
     }
 
-    /** 按来源重新取数：上传类无法回溯，其余回到原位置重抓 */
+    /**
+     * 按来源重新取数。
+     *
+     * <p>上传类此前无法回溯（原始字节随请求丢弃），T-KB-04 起上传时
+     * 已按内容哈希留存原始文件，这里读回后重新走一遍解析器即可。
+     * 仅当留存文件缺失（如历史数据或落盘失败）时才提示重新上传。</p>
+     */
     private KnowledgeDtos.ParsedContent refetch(KnowledgeDocEntity doc) {
         String sourceType = doc.getSourceType() == null ? "upload" : doc.getSourceType();
         return switch (sourceType) {
@@ -729,9 +773,21 @@ public class KnowledgeService {
                     .fetch(doc.getSourceUri(), Map.of("path", doc.getSourceUri()));
             case "datasource" -> sourceRegistry.require(doc.getSourceCode() == null ? "local" : doc.getSourceCode())
                     .fetch(doc.getSourceUri(), Map.of("itemId", doc.getSourceUri()));
-            default -> throw BizException.badRequest(
-                    "本地上传的文档无法回溯原始文件，请重新上传：" + doc.getFileName());
+            default -> reparseFromStore(doc);
         };
+    }
+
+    /** 从留存文件重新解析（T-KB-04 上传类重试路径） */
+    private KnowledgeDtos.ParsedContent reparseFromStore(KnowledgeDocEntity doc) {
+        byte[] content = fileStore.read(doc.getSourcePath());
+        if (content == null || content.length == 0) {
+            throw BizException.badRequest(
+                    "原始文件未留存，无法重试。请重新上传：" + doc.getFileName()
+                            + "（该文档在此功能上线前上传）");
+        }
+        String fileType = doc.getFileType() == null
+                ? parserRegistry.fileTypeOf(doc.getFileName(), null) : doc.getFileType();
+        return parserRegistry.parse(doc.getFileName(), fileType, content);
     }
 
     /**

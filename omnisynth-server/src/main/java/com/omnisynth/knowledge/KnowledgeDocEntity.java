@@ -99,4 +99,33 @@ public class KnowledgeDocEntity {
 
     /** 最近一次解析开始时间：超时未完成的任务据此判定为「僵尸任务」并可重试 */
     private LocalDateTime parsedAt;
+
+    /**
+     * 原始文件留存路径（T-KB-04）。
+     *
+     * <p>本地上传的文档此前失败后无法重试，因为原始文件随请求结束即丢弃。
+     * 上传时把文件落到本地卷（按内容哈希命名），这里记录相对路径，
+     * 重试时直接读回即可重新解析，用户无需重新找文件上传。</p>
+     */
+    @Column(length = 500)
+    private String sourcePath;
+
+    /**
+     * 内容哈希（SHA-256 前 32 位，T-KB-04）。
+     *
+     * <p>两个用途：① 留存文件按哈希命名，相同内容只落一份；
+     * ② 同一知识库内重复上传可识别并提示，避免重复入库占用配额。</p>
+     */
+    @Column(length = 64)
+    private String contentHash;
+
+    /**
+     * 表格块留存（T-KB-05）：解析阶段抽出的表格，JSON 数组字符串。
+     *
+     * <p>此前解析结果里的 {@code tables} 只在内存中传递，进入异步切分时
+     * 被写成 {@code List.of()}，导致表格策略永远拿不到表格、形同空转。
+     * 这里随文档记录落库，异步切分与重建索引都能取回。</p>
+     */
+    @Column(columnDefinition = "TEXT")
+    private String tablesJson;
 }

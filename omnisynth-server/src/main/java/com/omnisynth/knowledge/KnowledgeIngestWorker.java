@@ -1,5 +1,6 @@
 package com.omnisynth.knowledge;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.omnisynth.common.Ids;
 import com.omnisynth.knowledge.parse.ChunkStrategies;
 import com.omnisynth.knowledge.vector.VectorStore;
@@ -47,6 +48,7 @@ public class KnowledgeIngestWorker {
     private final ChunkStrategies chunkStrategies;
     private final VectorStoreRouter vectorStoreRouter;
     private final TransactionTemplate transactionTemplate;
+    private final ObjectMapper objectMapper;
 
     public KnowledgeIngestWorker(KnowledgeDocRepository docRepository,
                                  KnowledgeChunkRepository chunkRepository,
@@ -55,7 +57,8 @@ public class KnowledgeIngestWorker {
                                  EmbeddingClient embeddingClient,
                                  ChunkStrategies chunkStrategies,
                                  VectorStoreRouter vectorStoreRouter,
-                                 PlatformTransactionManager transactionManager) {
+                                 PlatformTransactionManager transactionManager,
+                                 ObjectMapper objectMapper) {
         this.docRepository = docRepository;
         this.chunkRepository = chunkRepository;
         this.baseRepository = baseRepository;
@@ -64,6 +67,7 @@ public class KnowledgeIngestWorker {
         this.chunkStrategies = chunkStrategies;
         this.vectorStoreRouter = vectorStoreRouter;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.objectMapper = objectMapper;
     }
 
     /**
@@ -110,7 +114,7 @@ public class KnowledgeIngestWorker {
             List<KnowledgeDtos.PageSpan> spans = pageSpans == null || pageSpans.isEmpty()
                     ? List.of() : pageSpans;
             KnowledgeDtos.ParsedContent parsed = new KnowledgeDtos.ParsedContent(
-                    content, Math.max(1, spans.size()), spans, List.of(), List.of(), doc.getFileName());
+                    content, Math.max(1, spans.size()), spans, tablesOf(doc), List.of(), doc.getFileName());
             List<KnowledgeDtos.ChunkPreviewItem> items =
                     chunkStrategies.split(parsed, strategy, size, overlap);
             if (items.isEmpty()) {
@@ -190,12 +194,15 @@ public class KnowledgeIngestWorker {
             chunk.setSeq(seq);
             chunk.setContent(item.content());
             chunk.setKeywords(textProcessor.keywords(item.content()));
-            // BM25 双字段（T-M17-17）：词频表与词项总数在内存中参与打分，不落库
+            // BM25 双字段（T-M17-17）：词频表与词项总数已随 V39 迁移落库（T-KB-02）
             chunk.setTermFreqJson(textProcessor.termFreqJson(item.content()));
             chunk.setTermCount(textProcessor.termCount(item.content()));
             chunk.setPageFrom(item.pageFrom());
             chunk.setPageTo(item.pageTo());
             chunk.setHeadingPath(truncate(item.headingPath(), 480));
+            // 切片类型（T-KB-05）：表格策略产出的切片标记为 table
+            chunk.setChunkType(item.chunkType() == null || item.chunkType().isBlank()
+                    ? "text" : item.chunkType());
             // 字符偏移：用于「跳转原文位置」，按累计长度推算，保证与切分顺序一致
             chunk.setCharStart(offset);
             offset += item.content().length();
@@ -322,6 +329,27 @@ public class KnowledgeIngestWorker {
             return second;
         }
         return fallback;
+    }
+
+    /**
+     * 读取解析阶段留存的表格块（T-KB-05）。
+     *
+     * <p>表格 JSON 由 {@code KnowledgeService.ingestParsed} 写入文档记录；
+     * 缺失或解析失败时返回空列表，此时表格策略回退到段落切分，不影响正文入库。</p>
+     */
+    private List<String> tablesOf(KnowledgeDocEntity doc) {
+        String json = doc.getTablesJson();
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            List<String> tables = objectMapper.readValue(json,
+                    objectMapper.getTypeFactory().constructCollectionType(List.class, String.class));
+            return tables == null ? List.of() : tables;
+        } catch (Exception e) {
+            log.warn("表格块 JSON 解析失败，按无表格处理：doc={} err={}", doc.getId(), e.getMessage());
+            return List.of();
+        }
     }
 
     private String truncate(String text, int max) {

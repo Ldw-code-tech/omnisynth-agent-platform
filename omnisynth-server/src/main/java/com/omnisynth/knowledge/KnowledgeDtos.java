@@ -252,8 +252,15 @@ public final class KnowledgeDtos {
             int chars,
             int pageFrom,
             int pageTo,
-            String headingPath
+            String headingPath,
+            /** 切片类型（T-KB-05）：text / table，表格策略产出的切片标记为 table */
+            String chunkType
     ) {
+        /** 兼容旧调用：不显式指定类型时按普通文本切片处理 */
+        public ChunkPreviewItem(int seq, String content, int chars,
+                                int pageFrom, int pageTo, String headingPath) {
+            this(seq, content, chars, pageFrom, pageTo, headingPath, "text");
+        }
     }
 
     /** 切分预览响应 */

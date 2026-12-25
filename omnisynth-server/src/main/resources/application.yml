@@ -123,6 +123,10 @@ omnisynth:
     # 扫描件 OCR 兜底服务（T-M17-05）：留空则扫描 PDF 仅提示无文本层
     ocr-url: ${OMNI_KB_OCR_URL:}
     ocr-lang: ${OMNI_KB_OCR_LANG:chi_sim+eng}
+    # 原始文件留存目录（T-KB-04）：上传类文档失败后据此重试；容器内落在 /app/data 卷
+    file-store-dir: ${OMNI_KB_FILE_STORE_DIR:/app/data/knowledge-files}
+    # 僵尸任务判定阈值（T-KB-03）：处理中超过该分钟数无进展则置失败
+    zombie-timeout-minutes: ${OMNI_KB_ZOMBIE_TIMEOUT_MINUTES:30}
   # P2-C MCP 网关：限流、熔断、调用超时与准入控制
   mcp:
     call-timeout-ms: ${OMNI_MCP_TIMEOUT:8000}
