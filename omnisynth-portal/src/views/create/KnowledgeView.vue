@@ -46,27 +46,62 @@
       </div>
     </div>
 
-    <!-- 配额用量（T-KB-08）：存储 / 文档数 / 今日检索次数，超限时后端直接拦截 -->
-    <div v-if="quota" class="quota-bar">
-      <div class="row between">
-        <span class="small">
-          存储 {{ formatBytes(quota.storageUsedBytes) }} /
-          {{ quota.storageLimitBytes ? formatBytes(quota.storageLimitBytes) : '不限' }}
-          <span class="muted">（{{ quota.storagePercent }}%）</span>
-        </span>
-        <span class="small">
-          文档 {{ quota.docUsed }} / {{ quota.docLimit || '不限' }} 篇
-        </span>
-        <span class="small">
-          今日检索 {{ quota.retrieveUsedToday }} / {{ quota.retrievePerDay || '不限' }} 次
-        </span>
+    <!-- 配额用量（T-KB-08）：存储 / 文档 / 今日检索拆成三块，各自用进度条展示，超限时后端直接拦截 -->
+    <div v-if="quota" class="quota-grid">
+      <div class="quota-card">
+        <div class="quota-head">
+          <span class="quota-label">存储空间</span>
+          <span class="quota-pct" :class="quotaLevel(quota.storagePercent)">
+            {{ quota.storageLimitBytes ? quota.storagePercent + '%' : '不限' }}
+          </span>
+        </div>
+        <div class="quota-val">
+          {{ formatBytes(quota.storageUsedBytes) }}
+          <span class="muted">/ {{ quota.storageLimitBytes ? formatBytes(quota.storageLimitBytes) : '不限' }}</span>
+        </div>
+        <a-progress
+          :percent="Math.min(100, quota.storagePercent) / 100"
+          :show-text="false"
+          size="small"
+          :color="quotaColor(quota.storagePercent)"
+        />
       </div>
-      <a-progress
-        :percent="Math.min(100, quota.storagePercent) / 100"
-        :show-text="false"
-        size="small"
-        class="mt8"
-      />
+      <div class="quota-card">
+        <div class="quota-head">
+          <span class="quota-label">文档数量</span>
+          <span class="quota-pct" :class="quotaLevel(quota.docPercent)">
+            {{ quota.docLimit ? quota.docPercent + '%' : '不限' }}
+          </span>
+        </div>
+        <div class="quota-val">
+          {{ quota.docUsed }}
+          <span class="muted">/ {{ quota.docLimit || '不限' }} 篇</span>
+        </div>
+        <a-progress
+          :percent="Math.min(100, quota.docPercent) / 100"
+          :show-text="false"
+          size="small"
+          :color="quotaColor(quota.docPercent)"
+        />
+      </div>
+      <div class="quota-card">
+        <div class="quota-head">
+          <span class="quota-label">今日检索</span>
+          <span class="quota-pct" :class="quotaLevel(retrievePercent)">
+            {{ quota.retrievePerDay ? retrievePercent + '%' : '不限' }}
+          </span>
+        </div>
+        <div class="quota-val">
+          {{ quota.retrieveUsedToday }}
+          <span class="muted">/ {{ quota.retrievePerDay || '不限' }} 次</span>
+        </div>
+        <a-progress
+          :percent="Math.min(100, retrievePercent) / 100"
+          :show-text="false"
+          size="small"
+          :color="quotaColor(retrievePercent)"
+        />
+      </div>
     </div>
 
     <!-- 列表区域（T-KB-18 原型还原）：左侧空间筛选栏 + 右侧卡片视图 -->
@@ -254,6 +289,27 @@ async function loadQuota() {
   } catch {
     quota.value = null
   }
+}
+
+/** 今日检索配额占用百分比：与后端存储/文档口径一致（向下取整、上限 100），不限量时为 0 */
+const retrievePercent = computed(() => {
+  const q = quota.value
+  if (!q || !q.retrievePerDay) return 0
+  return Math.min(100, Math.floor((q.retrieveUsedToday * 100) / q.retrievePerDay))
+})
+
+/** 配额进度条颜色：已用尽红色、接近上限橙色、其余主题蓝 */
+function quotaColor(percent: number): string {
+  if (percent >= 100) return '#f53f3f'
+  if (percent >= 80) return '#ff7d00'
+  return '#165dff'
+}
+
+/** 配额百分比文字状态：与进度条颜色阈值保持一致 */
+function quotaLevel(percent: number): string {
+  if (percent >= 100) return 'danger'
+  if (percent >= 80) return 'warn'
+  return ''
 }
 
 /** 字节转可读体积：配额条展示用 */
@@ -478,12 +534,49 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.quota-bar {
+.quota-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.quota-card {
   border: 1px solid var(--line-2);
   background: var(--fill-1);
   border-radius: 8px;
-  padding: 10px 14px;
-  margin-bottom: 12px;
+  padding: 10px 14px 12px;
+}
+.quota-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 2px;
+}
+.quota-label {
+  font-size: 12px;
+  color: var(--ink-2, #4e5969);
+}
+.quota-pct {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-1, #1d2129);
+}
+.quota-pct.warn {
+  color: #ff7d00;
+}
+.quota-pct.danger {
+  color: #f53f3f;
+}
+.quota-val {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink-1, #1d2129);
+  line-height: 22px;
+  margin-bottom: 6px;
+}
+.quota-val .muted {
+  font-size: 12px;
+  font-weight: 400;
 }
 /* 列表区域（T-KB-18 原型还原）：左侧空间筛选栏 + 右侧卡片网格 */
 .kb-layout {
@@ -558,6 +651,9 @@ onMounted(async () => {
   color: var(--ink-2, #4e5969);
 }
 @media (max-width: 900px) {
+  .quota-grid {
+    grid-template-columns: 1fr;
+  }
   .kb-layout {
     flex-direction: column;
   }
