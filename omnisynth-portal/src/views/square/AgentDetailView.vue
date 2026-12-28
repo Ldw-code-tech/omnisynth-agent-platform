@@ -505,6 +505,14 @@ onMounted(load)
 
 <style scoped>
 .loading-box { display: flex; align-items: center; justify-content: center; padding: 80px 0; }
+/* 头部左侧区域覆盖全局 .page-head > div:first-child 的纵向布局，让头像 / 名称 / 状态同一行 */
+.page-head > .head-left {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
 .head-left {
   display: flex;
   flex-direction: row;
